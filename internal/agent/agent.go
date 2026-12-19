@@ -227,6 +227,9 @@ func New(root string, cfg config.Config) (*Agent, error) {
 		return nil, err
 	}
 	workspace := tools.New(root, cfg.ApprovalMode)
+	if err := workspace.SetShellBackend(cfg.ShellBackend); err != nil {
+		return nil, err
+	}
 	mcpManager := mcp.NewManager(root, cfg.MCPServers)
 	workspace.AllowNonWorkspaceAccess = cfg.AllowNonWorkspaceAccess
 	workspace.EnableTerminalSandbox = cfg.EnableTerminalSandbox
@@ -488,6 +491,9 @@ func (a *Agent) Close() error {
 		return err
 	}
 	a.stopProactiveCompactionWorker(true)
+	if a.tools != nil {
+		a.tools.CloseShellSession()
+	}
 	if a.mcp != nil {
 		a.mcp.Close()
 	}
@@ -1648,7 +1654,10 @@ func (a *Agent) UpdateConfig(cfg config.Config) error {
 	a.cfg = cfg
 	a.activeRole = nextRole
 	a.syncPersistentApprovalRules()
-	return a.SaveConfig()
+	if err := a.SaveConfig(); err != nil {
+		return err
+	}
+	return a.tools.SetShellBackend(cfg.ShellBackend)
 }
 
 func (a *Agent) SetTerminalSandbox(enabled bool) error {
