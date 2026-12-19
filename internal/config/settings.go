@@ -9,11 +9,92 @@ import (
 )
 
 type Setting struct {
-	Key         string
-	Label       string
+	Key             string
+	Label           string
+	Description     string
+	Kind            string
+	Options         []string
+	Category        string
+	Default         string
+	RequiresRestart bool
+	Secret          bool
+}
+
+type SettingCategory struct {
+	ID          string
+	Title       string
 	Description string
-	Kind        string
-	Options     []string
+}
+
+var settingCategories = []SettingCategory{
+	{ID: "provider", Title: "Provider & credentials", Description: "Provider identity, authentication and API endpoints."},
+	{ID: "model", Title: "Model & reasoning", Description: "Active model, context limits, search filters and reasoning controls."},
+	{ID: "limits", Title: "API rate limits", Description: "Provider-specific request pacing, token budgets and retry behavior."},
+	{ID: "session", Title: "Session & execution", Description: "History compression, request budgets and teamwork concurrency."},
+	{ID: "output", Title: "Output & visibility", Description: "Tool output, thought summaries and transcript detail."},
+	{ID: "mcp", Title: "MCP integrations", Description: "Remote MCP server processes and discovery."},
+	{ID: "permissions", Title: "Permissions & security", Description: "Tool approval, workspace access and terminal isolation."},
+	{ID: "safety", Title: "Safety filters", Description: "Provider-side content safety thresholds."},
+	{ID: "interface", Title: "Interface & appearance", Description: "Theme, terminal behavior, status, notifications and mouse support."},
+	{ID: "shell", Title: "Shell & terminal", Description: "Select the shell backend used by agent shell commands."},
+	{ID: "editor", Title: "Editor & input", Description: "Configure the external editor used for prompts and file editing."},
+	{ID: "keyboard", Title: "Keyboard shortcuts", Description: "Remap or unbind interactive TUI actions."},
+	{ID: "system", Title: "System prompt", Description: "Additional system instruction sent to the model."},
+}
+
+func SettingCategories() []SettingCategory {
+	return append([]SettingCategory(nil), settingCategories...)
+}
+
+func SettingCategoryByID(id string) (SettingCategory, bool) {
+	for _, category := range settingCategories {
+		if category.ID == id {
+			return category, true
+		}
+	}
+	return SettingCategory{}, false
+}
+
+func settingCategoryForKey(key string) string {
+	switch {
+	case key == "modelProvider" || key == "credentials" || key == "modelBaseURL":
+		return "provider"
+	case key == "nvidiaRPM" || key == "nvidiaTPM" || key == "nvidiaMaxOutputTokens" ||
+		key == "nvidiaRetryOn429" || key == "nvidiaMaxBackoff" ||
+		strings.HasPrefix(key, "groq"):
+		return "limits"
+	case key == "model" || key == "effort" || key == "temperature" ||
+		strings.HasPrefix(key, "modelFilter:") || key == "modelFilters" ||
+		strings.HasPrefix(key, "context"):
+		return "model"
+	case key == "sessionCompression" || key == "maxTurns" || key == "maxToolCalls" ||
+		key == "maxRunSeconds" || key == "maxWorkers":
+		return "session"
+	case key == "verboseTools" || key == "verboseNVIDIA" || key == "verboseGemini" || key == "showThoughts":
+		return "output"
+	case key == "mcpEnabled":
+		return "mcp"
+	case key == "approvalMode" || key == "approvalRules" ||
+		key == "enableTerminalSandbox" || key == "allowNonWorkspaceAccess":
+		return "permissions"
+	case strings.HasPrefix(key, "safetySettings:"):
+		return "safety"
+	case key == "theme" || key == "colorScheme" || key == "altScreenMode" ||
+		key == "streamingMode" || key == "notifications" || key == "showTips" ||
+		key == "verbosity" || key == "runningLightSpeed" || key == "showStatus" ||
+		key == "trajectory" || key == "mouseMode":
+		return "interface"
+	case key == "shellBackend":
+		return "shell"
+	case key == "editor" || key == "editorMode":
+		return "editor"
+	case key == "hotkeys":
+		return "keyboard"
+	case key == "systemPrompt":
+		return "system"
+	default:
+		return "session"
+	}
 }
 
 func Settings() []Setting {
@@ -35,6 +116,7 @@ func Settings() []Setting {
 		{Key: "hotkeys", Label: "Keyboard shortcuts", Description: "JSON object mapping action names to terminal key names (for example CTRL-O, ALT-O, CTRL-M, TAB, UP). Leave a value empty to unbind it. Edit multiple bindings together to avoid key collisions.", Kind: "text-multiline"},
 		{Key: "sessionCompression", Label: "Session compression", Description: "Compression for new history files (default: gzip). Legacy lzo settings are normalized to zstd.", Kind: "enum", Options: []string{"gzip", "zstd", "none"}},
 		{Key: "mcpEnabled", Label: "MCP integrations", Description: "Master switch for remote MCP server processes and requests. Off prevents server startup, tool discovery, and tool calls during regular chat. Use /mcp on or /mcp off for an explicit global toggle.", Kind: "bool"},
+		{Key: "shellBackend", Label: "Shell backend", Description: "Shell used by the agent shell tool. Auto detects the launching shell where possible; explicit choices are cmd, powershell, pwsh, bash or sh.", Kind: "enum", Options: []string{"auto", "cmd", "powershell", "pwsh", "bash", "sh"}},
 		{Key: "modelProvider", Label: "Model provider", Description: "Select one of the ten isolated provider identities and its matching model catalogue and authentication.", Kind: "enum", Options: []string{"gemini", "gemini-api", "ai-studio", "gemini-live", "openai", "openai-api", "openai-compatible", "openrouter", "groq", "nvidia"}},
 		{Key: "credentials", Label: "Provider credentials", Description: "Manage provider API keys. Input is masked and keys are stored separately from settings and OAuth.", Kind: "credentials"},
 		{Key: "modelBaseURL", Label: "Local model API URL", Description: "OpenAI-compatible API base URL, usually ending in /v1. Examples: Ollama :11434/v1, llama.cpp :8080/v1, vLLM :8000/v1, LM Studio :1234/v1.", Kind: "text"},
@@ -96,11 +178,24 @@ func Settings() []Setting {
 			Options:     []string{"BLOCK_NONE", "BLOCK_LOW_AND_ABOVE", "BLOCK_MEDIUM_AND_ABOVE", "BLOCK_HIGH_AND_ABOVE"},
 		})
 	}
+	defaults := defaults()
+	for i := range settings {
+		settings[i].Category = settingCategoryForKey(settings[i].Key)
+		settings[i].Secret = settings[i].Kind == "credentials"
+		if value, err := SettingValue(defaults, settings[i].Key); err == nil {
+			settings[i].Default = value
+		}
+	}
 	return settings
 }
 
 func SettingValue(cfg Config, key string) (string, error) {
 	switch key {
+	case "shellBackend":
+		if cfg.ShellBackend == "" {
+			return "auto", nil
+		}
+		return cfg.ShellBackend, nil
 	case "sessionCompression":
 		if strings.EqualFold(cfg.SessionCompression, "lzo") {
 			return "zstd", nil
