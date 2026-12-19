@@ -1083,7 +1083,7 @@ func parseUnifiedPatch(patchText string) ([]unifiedPatchHunk, error) {
 		if seenOld != oldCount || seenNew != newCount {
 			return nil, fmt.Errorf("hunk at old line %d declares -%d/+%d lines but contains -%d/+%d", oldStart, oldCount, newCount, seenOld, seenNew)
 		}
-		hunks = append(hunks, thunk)
+		hunks = append(hunks, hunk)
 	}
 	if len(hunks) == 0 {
 		return nil, errors.New("patch contains no unified diff hunks")
@@ -1515,15 +1515,6 @@ func (w *Workspace) restrictedShell(ctx context.Context, command string) Result 
 	}
 	commandArgs := args[1:]
 	if name == "git" {
-		gitArgs := []string{
-			"-c", "core.hooksPath=/dev/null",
-			"-c", "core.fsmonitor=false",
-			"-c", "core.pager=cat",
-			"-c", "core.editor=/bin/false",
-			"-c", "commit.gpgsign=false",
-			"-c", "credential.helper=",
-			"-c", "diff.external=",
-		}
 		commandArgs = platformGitArguments(name, commandArgs)
 	}
 	var cmd *exec.Cmd
