@@ -935,9 +935,20 @@ func (w *Workspace) EditFile(path, oldText, newText string, replaceAll bool) Res
 }
 
 func (w *Workspace) EditFileContext(ctx context.Context, path, oldText, newText string, replaceAll bool) Result {
-	if ctx == nil { ctx = context.Background() }
+	return w.EditFileWithHashContext(ctx, path, oldText, newText, replaceAll, "")
+}
+
+// EditFileWithHashContext rejects stale edits when expectedSHA256 is supplied.
+// The replacement is prepared in the target directory and atomically renamed.
+func (w *Workspace) EditFileWithHashContext(ctx context.Context, path, oldText, newText string, replaceAll bool, expectedSHA256 string) Result {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if !w.AuthorizeContext(ctx, "edit_file", path, true) || ctx.Err() != nil {
 		return Result{Output: "PERMISSION_DENIED: edit_file", OK: false}
+	}
+	if oldText == "" {
+		return Result{Output: "old_text must not be empty", OK: false}
 	}
 	p, err := w.safe(path)
 	if err != nil {
@@ -947,9 +958,20 @@ func (w *Workspace) EditFileContext(ctx context.Context, path, oldText, newText 
 	if err != nil {
 		return Result{Output: err.Error(), OK: false}
 	}
+	if !info.Mode().IsRegular() {
+		return Result{Output: "edit_file only supports regular files", OK: false}
+	}
 	data, err := os.ReadFile(p)
 	if err != nil {
 		return Result{Output: err.Error(), OK: false}
+	}
+	if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
+		return Result{Output: "refusing to edit a binary or non-UTF-8 file", OK: false}
+	}
+	originalHash := sha256.Sum256(data)
+	originalHashText := hex.EncodeToString(originalHash[:])
+	if expectedSHA256 != "" && !strings.EqualFold(strings.TrimSpace(expectedSHA256), originalHashText) {
+		return Result{Output: fmt.Sprintf("file changed since it was read (expected SHA-256 %s, current %s)", expectedSHA256, originalHashText), OK: false}
 	}
 	text := string(data)
 	count := strings.Count(text, oldText)
@@ -964,19 +986,57 @@ func (w *Workspace) EditFileContext(ctx context.Context, path, oldText, newText 
 	} else {
 		text = strings.Replace(text, oldText, newText, 1)
 	}
-	if err := ctx.Err(); err != nil { return Result{Output: err.Error(), OK: false} }
-	if err := os.WriteFile(p, []byte(text), info.Mode().Perm()); err != nil {
+	if err := writeFileAtomicIfUnchanged(ctx, p, []byte(text), info.Mode().Perm(), originalHash); err != nil {
 		return Result{Output: err.Error(), OK: false}
 	}
-	replaced := 1
-	if replaceAll {
-		replaced = count
+	newHash := sha256.Sum256([]byte(text))
+	replaced := count
+	if !replaceAll {
+		replaced = 1
 	}
 	suffix := ""
 	if replaced != 1 {
 		suffix = "s"
 	}
-	return Result{Output: fmt.Sprintf("edited %s (%d replacement%s)", rel(w.workspaceRoot(), p), replaced, suffix), OK: true}
+	return Result{Output: fmt.Sprintf("edited %s (%d replacement%s; SHA-256 %s)", rel(w.workspaceRoot(), p), replaced, suffix, hex.EncodeToString(newHash[:])), OK: true}
+}
+
+func writeFileAtomicIfUnchanged(ctx context.Context, filePath string, data []byte, mode os.FileMode, originalHash [32]byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(filePath), ".agy-edit-*")
+	if err != nil {
+		return fmt.Errorf("create temporary edit file: %w", err)
+	}
+	tempPath := tmp.Name()
+	defer os.Remove(tempPath)
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("preserve file permissions: %w", err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write temporary edit file: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("flush temporary edit file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close temporary edit file: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	current, err := os.ReadFile(filePath)
+	if err != nil {
+		return fmt.Errorf("recheck original file before replacement: %w", err)
+	}
+	if sha256.Sum256(current) != originalHash {
+		return errors.New("file changed while edit was being prepared; refusing to overwrite concurrent changes")
+	}
+	if err := os.Rename(tempPath, filePath); err != nil {
+		return fmt.Errorf("atomically replace edited file: %w", err)
+	}
+	return nil
 }
 
 func (w *Workspace) WriteFile(path, content string) Result {
