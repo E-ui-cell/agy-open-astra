@@ -13,7 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
+
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -259,7 +259,7 @@ func (m *Manager) refresh(ctx context.Context, t *tokenFile) (string, error) {
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := oauthHTTPClient.Do(req)
 	if err != nil {
 		return "", WrapNetworkError("Antigravity OAuth refresh", err)
 	}
@@ -301,7 +301,7 @@ func (m *Manager) fetchUserInfo(ctx context.Context, accessToken string) (struct
 		return profile, err
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := oauthHTTPClient.Do(req)
 	if err != nil {
 		return profile, WrapNetworkError("Google user-info request", err)
 	}
@@ -414,17 +414,6 @@ func randomString(n int) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
-func openBrowser(target string) error {
-	for _, cmd := range []string{"xdg-open", "gio", "sensible-browser"} {
-		if _, err := exec.LookPath(cmd); err != nil {
-			continue
-		}
-		if err := exec.Command(cmd, target).Start(); err == nil {
-			return nil
-		}
-	}
-	return errors.New("browser launcher not found")
-}
 
 func isSSHSession() bool {
 	return os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != ""
