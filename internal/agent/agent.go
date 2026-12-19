@@ -2027,6 +2027,10 @@ func declarations() []map[string]any {
 			"path":    map[string]any{"type": "string"},
 			"content": map[string]any{"type": "string"},
 		}, []string{"path", "content"}),
+		fn("apply_patch", "Apply a single-file unified diff with exact context matching.", map[string]any{
+			"path": map[string]any{"type": "string"},
+			"patch": map[string]any{"type": "string"},
+		}, []string{"path", "patch"}),
 		fn("edit_file", "Replace existing text inside a UTF-8 text file.", map[string]any{
 			"path":        map[string]any{"type": "string"},
 			"old_text":    map[string]any{"type": "string"},
@@ -2659,6 +2663,8 @@ func (a *Agent) callToolWithMCPActivation(ctx context.Context, name string, args
 	case "edit_file":
 		replaceAll, _ := args["replace_all"].(bool)
 		return a.tools.EditFileWithHashContext(ctx, s("path"), s("old_text"), s("new_text"), replaceAll, s("sha"))
+	case "apply_patch":
+		return a.tools.ApplyPatchContext(ctx, s("path"), s("patch"))
 	case "shell":
 		return a.runShellWithArtifacts(ctx, s("command"))
 	case mcpSearchToolName:
