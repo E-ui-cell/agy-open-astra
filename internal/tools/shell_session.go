@@ -149,7 +149,7 @@ func startPersistentShell(backend, dir string) (*persistentShellSession, error) 
 			return nil, markerErr
 		}
 		bootCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_, bootErr := session.runFramed(bootCtx, "prompt $S\r\necho "+marker+":ready\r\n", marker, nil)
+		_, bootErr := session.runFramed(bootCtx, "chcp 65001 >nul 2>&1\r\nprompt $S\r\necho "+marker+":ready\r\n", marker, nil)
 		cancel()
 		if bootErr != nil {
 			session.terminate()
