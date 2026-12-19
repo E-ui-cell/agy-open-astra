@@ -258,7 +258,6 @@ type Workspace struct {
 	Confirm                func(action, target string) ApprovalDecision
 	ConfirmContext         func(context.Context, string, string) ApprovalDecision
 
-	ShellBackend           string
 	shellMu                sync.Mutex
 	shellSession           *persistentShellSession
 	shellBackend           string
