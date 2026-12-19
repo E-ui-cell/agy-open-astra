@@ -2012,7 +2012,7 @@ func declarations() []map[string]any {
 			"pattern": map[string]any{"type": "string"},
 			"offset": map[string]any{"type": "integer"},
 		}, nil),
-		fn("read_file", "Read bounded UTF-8 text; returns file_sha256 for a safe edit_file precondition when the file is within the hash limit. Use search and start_line/max_lines for large files.", map[string]any{
+		fn("read_file", "Read bounded UTF-8; file_sha256 supports edit_file sha. Use search and start_line/max_lines for large files.", map[string]any{
 			"path":       map[string]any{"type": "string"},
 			"start_line": map[string]any{"type": "integer"},
 			"max_lines":  map[string]any{"type": "integer"},
@@ -2031,7 +2031,7 @@ func declarations() []map[string]any {
 			"path": map[string]any{"type": "string"},
 			"patch": map[string]any{"type": "string"},
 		}, []string{"path", "patch"}),
-		fn("edit_file", "Replace existing text inside a UTF-8 text file. Pass file_sha256 from read_file as sha to reject stale edits.", map[string]any{
+		fn("edit_file", "Replace UTF-8 text; pass read_file file_sha256 as sha for stale-edit checks.", map[string]any{
 			"path":        map[string]any{"type": "string"},
 			"old_text":    map[string]any{"type": "string"},
 			"new_text":    map[string]any{"type": "string"},
