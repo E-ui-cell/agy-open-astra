@@ -178,11 +178,11 @@ func Settings() []Setting {
 			Options:     []string{"BLOCK_NONE", "BLOCK_LOW_AND_ABOVE", "BLOCK_MEDIUM_AND_ABOVE", "BLOCK_HIGH_AND_ABOVE"},
 		})
 	}
-	defaults := defaults()
+	defaultConfig := defaults()
 	for i := range settings {
 		settings[i].Category = settingCategoryForKey(settings[i].Key)
 		settings[i].Secret = settings[i].Kind == "credentials"
-		if value, err := SettingValue(defaults, settings[i].Key); err == nil {
+		if value, err := SettingValue(defaultConfig, settings[i].Key); err == nil {
 			settings[i].Default = value
 		}
 	}
@@ -374,6 +374,8 @@ func SetSetting(cfg *Config, key, value string) error {
 			return fmt.Errorf("MCP integrations must be true or false")
 		}
 		cfg.MCPEnabled = enabled
+	case "shellBackend":
+		return cfg.SetShellBackend(value)
 	case "modelProvider":
 		if !IsSupportedModelProvider(value) {
 			return fmt.Errorf("unsupported model provider %q", value)
