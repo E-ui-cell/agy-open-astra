@@ -2461,10 +2461,16 @@ func (a *Agent) RunContext(ctx context.Context, prompt string, out io.Writer) er
 		gemini.MergeGroundingMetadata(&groundingMetadata, content.Grounding)
 
 		modelContent, thoughtParts := splitThoughtParts(content)
-		if a.thoughtSummariesEnabled() && a.textSink == nil && out != nil {
+		if a.thoughtSummariesEnabled() {
 			for _, part := range thoughtParts {
-				if strings.TrimSpace(part.Text) != "" {
-					fmt.Fprintf(out, "[thought] %s\n", strings.TrimSpace(part.Text))
+				thought := strings.TrimSpace(part.Text)
+				if thought == "" {
+					continue
+				}
+				if a.eventSink != nil {
+					a.notify(Event{RunGeneration: runGeneration, Kind: "thought_summary", Output: thought, At: time.Now()})
+				} else if a.textSink == nil && out != nil {
+					fmt.Fprintf(out, "[thought] %s\n", thought)
 				}
 			}
 		}
