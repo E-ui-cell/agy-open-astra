@@ -386,6 +386,52 @@ func isWindowsPlatform() bool {
 	return os.PathSeparator == '\\'
 }
 
+func interactiveShellSpec(backend string) (string, []string, error) {
+	switch backend {
+	case "cmd":
+		name := strings.TrimSpace(os.Getenv("COMSPEC"))
+		if name == "" {
+			root := strings.TrimSpace(os.Getenv("SystemRoot"))
+			if root != "" {
+				name = filepath.Join(root, "System32", "cmd.exe")
+			} else {
+				name = "cmd.exe"
+			}
+		}
+		return name, []string{"/d"}, nil
+	case "powershell":
+		return "powershell.exe", []string{"-NoLogo", "-NoProfile"}, nil
+	case "pwsh":
+		return "pwsh", []string{"-NoLogo", "-NoProfile"}, nil
+	case "bash":
+		return "bash", []string{"-i"}, nil
+	case "sh":
+		return "sh", []string{"-i"}, nil
+	default:
+		return "", nil, fmt.Errorf("unsupported interactive shell backend %q", backend)
+	}
+}
+
+// InteractiveShellCommand resolves the configured backend for terminal handoff.
+// It intentionally returns an interactive process, separate from the persistent
+// non-interactive session used by agent shell tool calls.
+func InteractiveShellCommand(preference string) (string, []string, error) {
+	backend, err := resolvePersistentShellBackend(preference)
+	if err != nil {
+		return "", nil, err
+	}
+	name, args, err := interactiveShellSpec(backend)
+	if err != nil {
+		return "", nil, err
+	}
+	resolved, err := exec.LookPath(name)
+	if err != nil {
+		return "", nil, fmt.Errorf("interactive shell backend %q is not available: %w", backend, err)
+	}
+	return resolved, args, nil
+}
+
+
 func (w *Workspace) SetShellBackend(backend string) error {
 	backend = strings.ToLower(strings.TrimSpace(backend))
 	if backend == "" {

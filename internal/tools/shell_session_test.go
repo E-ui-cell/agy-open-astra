@@ -88,3 +88,32 @@ func TestPersistentShPreservesOutputWithoutTrailingNewline(t *testing.T) {
 func shellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
+
+func TestInteractiveShellSpecSelectsBackendArguments(t *testing.T) {
+	tests := []struct {
+		backend string
+		name    string
+		args    []string
+	}{
+		{backend: "cmd", name: "cmd.exe", args: []string{"/d"}},
+		{backend: "powershell", name: "powershell.exe", args: []string{"-NoLogo", "-NoProfile"}},
+		{backend: "pwsh", name: "pwsh", args: []string{"-NoLogo", "-NoProfile"}},
+		{backend: "bash", name: "bash", args: []string{"-i"}},
+		{backend: "sh", name: "sh", args: []string{"-i"}},
+	}
+	for _, test := range tests {
+		name, args, err := interactiveShellSpec(test.backend)
+		if err != nil {
+			t.Fatalf("%s spec: %v", test.backend, err)
+		}
+		if !strings.EqualFold(filepath.Base(name), test.name) {
+			t.Errorf("%s executable = %q, want %q", test.backend, name, test.name)
+		}
+		if strings.Join(args, "\x00") != strings.Join(test.args, "\x00") {
+			t.Errorf("%s args = %#v, want %#v", test.backend, args, test.args)
+		}
+	}
+	if _, _, err := interactiveShellSpec("unknown"); err == nil {
+		t.Fatal("unknown interactive shell backend was accepted")
+	}
+}
