@@ -4,23 +4,17 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"errors"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 )
 
 const (
@@ -43,13 +37,11 @@ var blockedTeamWorkerCommands = []*regexp.Regexp{
 
 var blockedRunnerProcessCommands = []*regexp.Regexp{
 	regexp.MustCompile("(?i)(^|[;&|]\\s*)(sudo\\s+)?(\\S*/)?(kill|pkill|killall)\\b[^;&|]*(agy|agy-open|(^|\\s)1($|\\s))"),
-	regexp.MustCompile(`(?i)(^|[;&|]\\s*)(taskkill|stop-process|tskill)\\b[^;&|]*(agy|agy-open)`),
 }
 
 var confirmedSystemLifecycleCommands = []*regexp.Regexp{
 	regexp.MustCompile("(?i)(^|[;&|]\\s*)(sudo\\s+)?((\\S*/)?(systemctl|loginctl)\\s+)?(\\S*/)?(poweroff|reboot|shutdown|halt|suspend|hibernate)(\\s|$)"),
 	regexp.MustCompile("(?i)(^|[;&|]\\s*)(sudo\\s+)?(init\\s+[06]|telinit\\s+[06])(\\s|$)"),
-	regexp.MustCompile(`(?i)(^|[;&|]\\s*)(shutdown(?:\\.exe)?\\s+/[srh]|stop-computer|restart-computer)\\b`),
 }
 
 var explicitApprovalCommands = []*regexp.Regexp{
@@ -64,8 +56,6 @@ var explicitApprovalCommands = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\bsystemctl\s+(start|stop|restart|enable|disable|daemon-reload)\b`),
 	regexp.MustCompile(`(?i)\b(chmod|chown)\s+-R\b`),
 	regexp.MustCompile(`(?i)\brsync\b[^;&|]*--delete\b`),
-	regexp.MustCompile(`(?i)(^|[;&|]\s*)(del|erase|rd|rmdir|format(?:\.com)?|diskpart|remove-item|clear-content)\b`),
-	regexp.MustCompile(`(?i)\breg(?:\.exe)?\s+(add|delete)\b`),
 }
 
 // RequiresShellMutationApproval returns true unless the command is a known,
@@ -79,7 +69,7 @@ func RequiresShellMutationApproval(command string) bool {
 	if err != nil || len(args) == 0 {
 		return true
 	}
-	name := normalizeCommandBase(args[0])
+	name := filepath.Base(args[0])
 	switch name {
 	case "date":
 		for _, arg := range args[1:] {
@@ -263,11 +253,6 @@ type Workspace struct {
 	SessionAllowRules      []CommandApprovalRule
 	Confirm                func(action, target string) ApprovalDecision
 	ConfirmContext         func(context.Context, string, string) ApprovalDecision
-
-	shellMu                sync.Mutex
-	shellSession           *persistentShellSession
-	shellBackend           string
-
 	responseApproved       atomic.Bool
 	responseDenied         atomic.Bool
 }
@@ -433,7 +418,8 @@ func (w *Workspace) safe(path string) (string, error) {
 	}
 
 	if w.EnforceWorkspaceBoundary || (NormalizeApprovalMode(w.ApprovalMode) != ModeAuto && !w.AllowNonWorkspaceAccess) {
-		if !pathWithinRoot(root, resolved) {
+		rel, relErr := filepath.Rel(root, resolved)
+		if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return "", fmt.Errorf("path escapes workspace")
 		}
 	}
@@ -491,191 +477,6 @@ func (w *Workspace) ListFilesContext(ctx context.Context, path string) Result {
 	}
 	if visible < len(entries) {
 		out = append(out, fmt.Sprintf("[listing limited to %d entries; request a narrower subdirectory for more]", maxDirectoryEntries))
-	}
-	return Result{Output: strings.Join(out, "\n"), OK: true}
-}
-
-var skippedFindDirectories = map[string]bool{
-	".git": true, ".agy": true, ".venv": true, "venv": true,
-	"node_modules": true, "vendor": true, "target": true, "dist": true,
-	"build": true, ".cache": true, "__pycache__": true, ".tox": true,
-}
-
-// globPathMatch matches slash-separated repository paths. A ** segment matches
-// zero or more path segments; a single * or ? never crosses a directory edge.
-func globPathMatch(pattern, name string) (bool, error) {
-	pattern = strings.Trim(filepath.ToSlash(strings.TrimSpace(pattern)), "/")
-	name = strings.Trim(filepath.ToSlash(name), "/")
-	if pattern == "" || pattern == "**" {
-		return true, nil
-	}
-	parts := strings.Split(pattern, "/")
-	for _, part := range parts {
-		if part == "**" {
-			continue
-		}
-		if _, err := path.Match(part, ""); err != nil {
-			return false, err
-		}
-	}
-	if len(parts) == 1 {
-		return path.Match(parts[0], path.Base(name))
-	}
-	type pair struct{ p, n int }
-	memo := make(map[pair]bool)
-	seen := make(map[pair]bool)
-	var match func(int, int) (bool, error)
-	match = func(pi, ni int) (bool, error) {
-		key := pair{pi, ni}
-		if seen[key] {
-			return memo[key], nil
-		}
-		seen[key] = true
-		var ok bool
-		if pi == len(parts) {
-			ok = ni == len(strings.Split(name, "/"))
-		} else if parts[pi] == "**" {
-			var err error
-			ok, err = match(pi+1, ni)
-			if err == nil && !ok {
-				nameParts := strings.Split(name, "/")
-				if ni < len(nameParts) {
-					ok, err = match(pi, ni+1)
-				}
-			}
-			if err != nil {
-				return false, err
-			}
-		} else {
-			nameParts := strings.Split(name, "/")
-			if ni < len(nameParts) {
-				segmentMatch, err := path.Match(parts[pi], nameParts[ni])
-				if err != nil {
-					return false, err
-				}
-				if segmentMatch {
-					ok, err = match(pi+1, ni+1)
-					if err != nil {
-						return false, err
-					}
-				}
-			}
-		}
-		memo[key] = ok
-		return ok, nil
-	}
-	return match(0, 0)
-}
-
-// FindFilesContext recursively discovers workspace files using a bounded glob
-// query. offset/maxResults provide stable continuation without returning a
-// repository-sized tree in one model context window.
-func (w *Workspace) FindFilesContext(ctx context.Context, root, pattern string, maxDepth, maxResults, offset int, includeHidden bool) Result {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if !w.AuthorizeContext(ctx, "find_files", root, false) || ctx.Err() != nil {
-		return Result{Output: "PERMISSION_DENIED: find_files", OK: false}
-	}
-	if pattern == "" {
-		pattern = "**"
-	}
-	if maxDepth <= 0 {
-		maxDepth = 12
-	}
-	if maxDepth > 32 {
-		maxDepth = 32
-	}
-	if maxResults <= 0 {
-		maxResults = 100
-	}
-	if maxResults > 500 {
-		maxResults = 500
-	}
-	if offset < 0 {
-		return Result{Output: "offset must be zero or greater", OK: false}
-	}
-	base, err := w.safe(root)
-	if err != nil {
-		return Result{Output: err.Error(), OK: false}
-	}
-	// Validate the glob before walking, including on an empty directory.
-	if _, err := globPathMatch(pattern, "validation.txt"); err != nil {
-		return Result{Output: "invalid file glob: " + err.Error(), OK: false}
-	}
-	var out []string
-	matched := 0
-	truncated := false
-	walkErr := filepath.WalkDir(base, func(name string, entry os.DirEntry, walkErr error) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if walkErr != nil {
-			return nil
-		}
-		if name != base && entry.IsDir() {
-			if skippedFindDirectories[entry.Name()] || (!includeHidden && strings.HasPrefix(entry.Name(), ".")) {
-				return filepath.SkipDir
-			}
-			relPath, err := filepath.Rel(base, name)
-			if err != nil {
-				return err
-			}
-			depth := len(strings.Split(filepath.ToSlash(relPath), "/"))
-			if depth >= maxDepth {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if entry.IsDir() {
-			return nil
-		}
-		if entry.Type()&os.ModeSymlink != 0 {
-			return nil
-		}
-		if !includeHidden && strings.HasPrefix(entry.Name(), ".") {
-			return nil
-		}
-		info, err := entry.Info()
-		if err != nil || !info.Mode().IsRegular() {
-			return nil
-		}
-		relSearch, err := filepath.Rel(base, name)
-		if err != nil {
-			return err
-		}
-		matchedGlob, err := globPathMatch(pattern, relSearch)
-		if err != nil {
-			return err
-		}
-		if !matchedGlob {
-			return nil
-		}
-		if _, err := w.safe(name); err != nil {
-			return nil
-		}
-		matched++
-		if matched <= offset {
-			return nil
-		}
-		if len(out) >= maxResults {
-			truncated = true
-			return filepath.SkipAll
-		}
-		out = append(out, fmt.Sprintf("%s (%s, %s)", rel(w.workspaceRoot(), name), humanSize(info.Size()), info.ModTime().Format("2006-01-02 15:04")))
-		return nil
-	})
-	if walkErr != nil && !errors.Is(walkErr, filepath.SkipAll) && !errors.Is(walkErr, context.Canceled) {
-		return Result{Output: "file discovery stopped: " + walkErr.Error(), OK: false}
-	}
-	if err := ctx.Err(); err != nil {
-		return Result{Output: err.Error(), OK: false}
-	}
-	if len(out) == 0 {
-		return Result{Output: "(no files matched)", OK: true}
-	}
-	if truncated || matched > offset+len(out) {
-		out = append(out, fmt.Sprintf("[more matches; continue with offset=%d]", offset+len(out)))
 	}
 	return Result{Output: strings.Join(out, "\n"), OK: true}
 }
@@ -809,38 +610,8 @@ func (w *Workspace) Search(pattern, path string) Result {
 	return w.SearchContext(context.Background(), pattern, path)
 }
 
-type SearchOptions struct {
-	FileGlob     string
-	ContextLines int
-}
-
 func (w *Workspace) SearchContext(ctx context.Context, pattern, path string) Result {
-	return w.SearchContextWithOptions(ctx, pattern, path, SearchOptions{})
-}
-
-func (w *Workspace) SearchContextWithOptions(ctx context.Context, pattern, path string, options SearchOptions) Result {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	literal := strings.HasPrefix(pattern, "literal:")
-	if literal {
-		pattern = strings.TrimPrefix(pattern, "literal:")
-		pattern = regexp.QuoteMeta(pattern)
-	}
-	fileGlob := strings.TrimSpace(options.FileGlob)
-	if fileGlob == "" {
-		fileGlob = "**"
-	}
-	if _, err := globPathMatch(fileGlob, "validation.txt"); err != nil {
-		return Result{Output: "invalid file glob: " + err.Error(), OK: false}
-	}
-	contextLines := options.ContextLines
-	if contextLines < 0 {
-		contextLines = 0
-	}
-	if contextLines > 3 {
-		contextLines = 3
-	}
+	if ctx == nil { ctx = context.Background() }
 	if !w.AuthorizeContext(ctx, "search", path, false) || ctx.Err() != nil {
 		return Result{Output: "PERMISSION_DENIED: search", OK: false}
 	}
@@ -853,7 +624,7 @@ func (w *Workspace) SearchContextWithOptions(ctx context.Context, pattern, path 
 		return Result{Output: err.Error(), OK: false}
 	}
 	var hits []string
-	var scannedFiles, skippedFiles, matchedLines int
+	var scannedFiles, skippedFiles int
 	var scannedBytes int64
 	truncated := false
 	stop := fmt.Errorf("search budget reached")
@@ -871,21 +642,9 @@ func (w *Workspace) SearchContextWithOptions(ctx context.Context, pattern, path 
 			}
 			return nil
 		}
-		if scannedFiles >= maxSearchFiles || scannedBytes >= maxSearchTotalBytes || matchedLines >= maxSearchMatches {
+		if scannedFiles >= maxSearchFiles || scannedBytes >= maxSearchTotalBytes || len(hits) >= maxSearchMatches {
 			truncated = true
 			return stop
-		}
-		relSearchPath, relErr := filepath.Rel(p, name)
-		if relErr != nil {
-			skippedFiles++
-			return nil
-		}
-		matchesGlob, globErr := globPathMatch(fileGlob, relSearchPath)
-		if globErr != nil {
-			return globErr
-		}
-		if !matchesGlob {
-			return nil
 		}
 		info, err := d.Info()
 		if err != nil || !info.Mode().IsRegular() || info.Size() > maxSearchFileBytes {
@@ -923,35 +682,13 @@ func (w *Workspace) SearchContextWithOptions(ctx context.Context, pattern, path 
 			skippedFiles++
 			return nil
 		}
-		fileLines := strings.Split(string(b), "\n")
-		emitted := make(map[int]bool)
-		for i, line := range fileLines {
-			if !rx.MatchString(line) {
-				continue
-			}
-			matchedLines++
-			start := i - contextLines
-			if start < 0 {
-				start = 0
-			}
-			end := i + contextLines
-			if end >= len(fileLines) {
-				end = len(fileLines) - 1
-			}
-			for lineIndex := start; lineIndex <= end; lineIndex++ {
-				if emitted[lineIndex] {
-					continue
+		for i, line := range strings.Split(string(b), "\n") {
+			if rx.MatchString(line) {
+				hits = append(hits, fmt.Sprintf("%s:%d:%s", rel(w.workspaceRoot(), name), i+1, trim(line)))
+				if len(hits) >= maxSearchMatches {
+					truncated = true
+					return stop
 				}
-				emitted[lineIndex] = true
-				marker := "-"
-				if rx.MatchString(fileLines[lineIndex]) {
-					marker = ":"
-				}
-				hits = append(hits, fmt.Sprintf("%s:%d%s%s", rel(w.workspaceRoot(), name), lineIndex+1, marker, trim(fileLines[lineIndex])))
-			}
-			if matchedLines >= maxSearchMatches {
-				truncated = true
-				return stop
 			}
 		}
 		return nil
@@ -971,24 +708,13 @@ func (w *Workspace) SearchContextWithOptions(ctx context.Context, pattern, path 
 }
 
 func (w *Workspace) EditFile(path, oldText, newText string, replaceAll bool) Result {
-	return w.EditFileWithHashContext(context.Background(), path, oldText, newText, replaceAll, "")
+	return w.EditFileContext(context.Background(), path, oldText, newText, replaceAll)
 }
 
 func (w *Workspace) EditFileContext(ctx context.Context, path, oldText, newText string, replaceAll bool) Result {
-	return w.EditFileWithHashContext(ctx, path, oldText, newText, replaceAll, "")
-}
-
-// EditFileWithHashContext performs a unique exact-text edit and atomically
-// replaces the file. expectedSHA256, when supplied, prevents stale model edits.
-func (w *Workspace) EditFileWithHashContext(ctx context.Context, path, oldText, newText string, replaceAll bool, expectedSHA256 string) Result {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	if ctx == nil { ctx = context.Background() }
 	if !w.AuthorizeContext(ctx, "edit_file", path, true) || ctx.Err() != nil {
 		return Result{Output: "PERMISSION_DENIED: edit_file", OK: false}
-	}
-	if oldText == "" {
-		return Result{Output: "old_text must not be empty", OK: false}
 	}
 	p, err := w.safe(path)
 	if err != nil {
@@ -998,20 +724,9 @@ func (w *Workspace) EditFileWithHashContext(ctx context.Context, path, oldText, 
 	if err != nil {
 		return Result{Output: err.Error(), OK: false}
 	}
-	if !info.Mode().IsRegular() {
-		return Result{Output: "edit_file only supports regular files", OK: false}
-	}
 	data, err := os.ReadFile(p)
 	if err != nil {
 		return Result{Output: err.Error(), OK: false}
-	}
-	if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
-		return Result{Output: "refusing to edit a binary or non-UTF-8 file", OK: false}
-	}
-	originalHash := sha256.Sum256(data)
-	originalHashHex := hex.EncodeToString(originalHash[:])
-	if expectedSHA256 != "" && !strings.EqualFold(strings.TrimSpace(expectedSHA256), originalHashHex) {
-		return Result{Output: fmt.Sprintf("file changed since it was read (expected SHA-256 %s, current %s)", expectedSHA256, originalHashHex), OK: false}
 	}
 	text := string(data)
 	count := strings.Count(text, oldText)
@@ -1026,1317 +741,19 @@ func (w *Workspace) EditFileWithHashContext(ctx context.Context, path, oldText, 
 	} else {
 		text = strings.Replace(text, oldText, newText, 1)
 	}
-	if err := ctx.Err(); err != nil {
+	if err := ctx.Err(); err != nil { return Result{Output: err.Error(), OK: false} }
+	if err := os.WriteFile(p, []byte(text), info.Mode().Perm()); err != nil {
 		return Result{Output: err.Error(), OK: false}
 	}
-	if err := writeFileAtomicIfUnchanged(ctx, p, []byte(text), info.Mode().Perm(), originalHash); err != nil {
-		return Result{Output: err.Error(), OK: false}
-	}
-	newHash := sha256.Sum256([]byte(text))
-	replaced := count
-	if !replaceAll {
-		replaced = 1
-	}
-	suffix := ""
-	if replaced != 1 {
-		suffix = "s"
-	}
-	return Result{Output: fmt.Sprintf("edited %s (%d replacement%s; SHA-256 %s)", rel(w.workspaceRoot(), p), replaced, suffix, hex.EncodeToString(newHash[:])), OK: true}
-}
-
-type unifiedPatchLine struct {
-	kind byte
-	text string
-}
-
-type unifiedPatchHunk struct {
-	oldStart int
-	oldCount int
-	newCount int
-	lines []unifiedPatchLine
-}
-
-var unifiedHunkHeader = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: .*)?package tools
-
-import (
-	"bufio"
-	"bytes"
-	"context"
-	"errors"
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
-	"io"
-	"os"
-	"os/exec"
-	"path"
-	"path/filepath"
-	"regexp"
-	"runtime"
-	"strconv"
-	"strings"
-	"sync"
-	"sync/atomic"
-	"time"
-	"unicode/utf8"
-)
-
-const (
-	maxDirectoryEntries  = 200
-	maxReadFileBytes     = 256 << 10
-	maxReadFileLines     = 1000
-	maxSearchFiles       = 2000
-	maxSearchFileBytes   = 256 << 10
-	maxSearchTotalBytes  = 16 << 20
-	maxSearchMatches     = 100
-	maxShellOutputBytes  = 64 << 10
-	shellCommandTimeout  = 30 * time.Minute
-)
-
-var blockedTeamWorkerCommands = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)(^|[;&|]\s*)(sudo|su|doas|pkexec|ssh|scp|sftp|curl|wget|nc|ncat|telnet|socat|kill|pkill|killall)\b`),
-	regexp.MustCompile(`(?i)\bgit\s+(push|fetch|pull|remote|worktree|branch|switch|reset|clean)\b`),
-	regexp.MustCompile(`(?i)\bgh\s+(auth|pr|repo|release|secret|workflow)\b`),
-}
-
-var blockedRunnerProcessCommands = []*regexp.Regexp{
-	regexp.MustCompile("(?i)(^|[;&|]\\s*)(sudo\\s+)?(\\S*/)?(kill|pkill|killall)\\b[^;&|]*(agy|agy-open|(^|\\s)1($|\\s))"),
-	regexp.MustCompile(`(?i)(^|[;&|]\\s*)(taskkill|stop-process|tskill)\\b[^;&|]*(agy|agy-open)`),
-}
-
-var confirmedSystemLifecycleCommands = []*regexp.Regexp{
-	regexp.MustCompile("(?i)(^|[;&|]\\s*)(sudo\\s+)?((\\S*/)?(systemctl|loginctl)\\s+)?(\\S*/)?(poweroff|reboot|shutdown|halt|suspend|hibernate)(\\s|$)"),
-	regexp.MustCompile("(?i)(^|[;&|]\\s*)(sudo\\s+)?(init\\s+[06]|telinit\\s+[06])(\\s|$)"),
-	regexp.MustCompile(`(?i)(^|[;&|]\\s*)(shutdown(?:\\.exe)?\\s+/[srh]|stop-computer|restart-computer)\\b`),
-}
-
-var explicitApprovalCommands = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)(^|[;&|]\s*)(sudo|su)\b`),
-	regexp.MustCompile(`(?i)(^|[;&|]\s*)(rm|rmdir|unlink|truncate|shred|wipefs|mkfs(?:\.[\w-]+)?|dd)\b`),
-	regexp.MustCompile(`(?i)\bfind\b[^;&|]*\s-delete\b`),
-	regexp.MustCompile(`(?i)\bgit\s+(reset\s+--hard|clean\s+-[a-z]*f|restore\b|checkout\s+--)`),
-	regexp.MustCompile(`(?i)\b(curl|wget)\b[^;&|]*(\s-o\s|\s--output\b|\s-O\b|\s--remote-name\b|\s--output-document\b|\|\s*(sh|bash)\b)`),
-	regexp.MustCompile(`(?i)\btar\b[^;&|]*\s-[a-z]*x|\bunzip\b|\b7z\s+x\b`),
-	regexp.MustCompile(`(?i)(^|[;&|]\s*)(go\s+build|make(\s|$)|ninja(\s|$)|cmake\s+--build|cargo\s+build|emerge\b|dpkg-buildpackage|debuild\b)`),
-	regexp.MustCompile(`(?i)\b(apt|apt-get)\s+(install|remove|purge|upgrade|full-upgrade|autoremove)\b`),
-	regexp.MustCompile(`(?i)\bsystemctl\s+(start|stop|restart|enable|disable|daemon-reload)\b`),
-	regexp.MustCompile(`(?i)\b(chmod|chown)\s+-R\b`),
-	regexp.MustCompile(`(?i)\brsync\b[^;&|]*--delete\b`),
-	regexp.MustCompile(`(?i)(^|[;&|]\s*)(del|erase|rd|rmdir|format(?:\.com)?|diskpart|remove-item|clear-content)\b`),
-	regexp.MustCompile(`(?i)\breg(?:\.exe)?\s+(add|delete)\b`),
-}
-
-// RequiresShellMutationApproval returns true unless the command is a known,
-// simple read-only inspection command. Unknown commands and shell syntax are
-// treated as mutating so saved prefix rules cannot authorize them implicitly.
-func RequiresShellMutationApproval(command string) bool {
-	if RequiresLifecycleApproval(command) || RequiresExplicitShellApproval(command) {
-		return true
-	}
-	args, err := splitCommand(command)
-	if err != nil || len(args) == 0 {
-		return true
-	}
-	name := normalizeCommandBase(args[0])
-	switch name {
-	case "date":
-		for _, arg := range args[1:] {
-			if arg == "-s" || strings.HasPrefix(arg, "-s") ||
-				arg == "--set" || strings.HasPrefix(arg, "--set=") ||
-				arg == "-f" || arg == "--file" || strings.HasPrefix(arg, "--file=") {
-				return true
-			}
-		}
-		return false
-	case "cat", "cut", "df", "du", "file", "free", "grep",
-		"head", "id", "ls", "nproc", "ps", "printf", "pwd", "readlink",
-		"realpath", "stat", "tail", "tr", "uname", "uptime", "wc", "whoami":
-		return false
-	case "git":
-		if len(args) < 2 {
-			return true
-		}
-		switch args[1] {
-		case "status", "log", "diff", "show", "rev-parse", "ls-files",
-			"cat-file", "check-ignore", "describe", "grep":
-			return false
-		case "branch":
-			for _, arg := range args[2:] {
-				if strings.HasPrefix(arg, "-") && strings.ContainsAny(arg, "dDmcC") {
-					return true
-				}
-			}
-			return true
-		case "remote":
-			if len(args) >= 3 && (args[2] == "-v" || args[2] == "--verbose" || args[2] == "show") {
-				return false
-			}
-			return true
-		default:
-			return true
-		}
-	case "gh":
-		if len(args) < 2 {
-			return true
-		}
-		switch args[1] {
-		case "status", "search":
-			return false
-		case "repo", "pr", "issue", "run", "release", "workflow":
-			if len(args) >= 3 {
-				switch args[2] {
-				case "view", "list", "status":
-					return false
-				}
-			}
-			return true
-		default:
-			return true
-		}
-	default:
-		return true
-	}
-}
-
-// RequiresExplicitShellApproval classifies higher-impact commands for
-// additional confirmation in permission modes other than unrestricted.
-func RequiresExplicitShellApproval(command string) bool {
-	for _, pattern := range explicitApprovalCommands {
-		if pattern.MatchString(command) {
-			return true
-		}
-	}
-	return false
-}
-
-// RequiresLifecycleApproval marks machine power/lifecycle actions for one-time
-// confirmation even when unrestricted mode is enabled.
-func RequiresLifecycleApproval(command string) bool {
-	for _, pattern := range confirmedSystemLifecycleCommands {
-		if pattern.MatchString(command) {
-			return true
-		}
-	}
-	return false
-}
-
-type boundedOutput struct {
-	mu        sync.Mutex
-	buffer    bytes.Buffer
-	limit     int
-	truncated bool
-}
-
-func (b *boundedOutput) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.limit <= 0 {
-		b.limit = maxShellOutputBytes
-	}
-	remaining := b.limit - b.buffer.Len()
-	if remaining > 0 {
-		if len(p) > remaining {
-			_, _ = b.buffer.Write(p[:remaining])
-			b.truncated = true
-		} else {
-			_, _ = b.buffer.Write(p)
-		}
-	} else if len(p) > 0 {
-		b.truncated = true
-	}
-	return len(p), nil
-}
-
-func (b *boundedOutput) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	text := b.buffer.String()
-	if b.truncated {
-		text += fmt.Sprintf("\n[output truncated at %d bytes]", b.limit)
-	}
-	return text
-}
-
-const (
-	ModeDisabled  = "disabled"
-	ModeReadOnly  = "read-only"
-	ModeWorkspace = "workspace-write"
-	ModeAsk       = "ask"
-	ModeAuto      = "unrestricted"
-)
-
-// NormalizeApprovalMode accepts current names and legacy settings aliases.
-func NormalizeApprovalMode(mode string) string {
-	switch strings.ToLower(strings.TrimSpace(mode)) {
-	case "disabled", "disable":
-		return ModeDisabled
-	case "read-only", "readonly", "strict", "deny":
-		return ModeReadOnly
-	case "workspace", "enable", "enabled", "workspace-write":
-		return ModeWorkspace
-	case "ask", "ask-for-approve", "request-review", "default", "auto-edit", "":
-		return ModeAsk
-	case "auto", "autopilot", "unrestricted", "always-proceed", "yolo":
-		return ModeAuto
-	default:
-		return ""
-	}
-}
-
-
-type Result struct {
-	Output      string
-	OK          bool
-	ExitCode    int
-	HasExitCode bool
-	OutputRef   string
-	OutputBytes int64
-	OutputSHA256 string
-}
-
-type ApprovalDecision int
-
-const (
-	ApprovalDeny ApprovalDecision = iota
-	ApprovalOnce
-	ApprovalForSession
-	ApprovalPersistent
-)
-
-type CommandApprovalRule struct {
-	Action string
-	Prefix string
-}
-
-type Workspace struct {
-	Root                   string
-	BoundaryRoot           string
-	ApprovalMode           string
-	AllowNonWorkspaceAccess bool
-	EnableTerminalSandbox  bool
-	EnforceWorkspaceBoundary bool
-	ReadOnlyWorkspace        bool
-	TeamWorkerMode         bool
-	PersistentAllowRules   []CommandApprovalRule
-	SessionAllowRules      []CommandApprovalRule
-	Confirm                func(action, target string) ApprovalDecision
-	ConfirmContext         func(context.Context, string, string) ApprovalDecision
-
-	shellMu                sync.Mutex
-	shellSession           *persistentShellSession
-	shellBackend           string
-
-	responseApproved       atomic.Bool
-	responseDenied         atomic.Bool
-}
-
-func New(root, approvalMode string) *Workspace {
-	abs, err := filepath.Abs(root)
-	if err == nil {
-		if resolved, resolveErr := filepath.EvalSymlinks(abs); resolveErr == nil {
-			abs = resolved
-		}
-	}
-	mode := NormalizeApprovalMode(approvalMode)
-	if strings.TrimSpace(approvalMode) == "" {
-		mode = ModeAsk
-	} else if mode == "" {
-		mode = ModeDisabled
-	}
-	return &Workspace{Root: abs, ApprovalMode: mode}
-}
-
-func (w *Workspace) BeginResponse() {
-	w.responseApproved.Store(false)
-	w.responseDenied.Store(false)
-}
-
-func (w *Workspace) EndResponse() {
-	w.responseApproved.Store(false)
-	w.responseDenied.Store(false)
-}
-
-func (w *Workspace) AllowResponse() {
-	w.responseApproved.Store(true)
-	w.responseDenied.Store(false)
-}
-
-func (w *Workspace) DenyResponse() {
-	w.responseDenied.Store(true)
-	w.responseApproved.Store(false)
-}
-
-// ResponseApproval reports whether the current response was explicitly
-// allowed or denied as a whole. It is used only for recording audit history.
-func (w *Workspace) ResponseApproval() string {
-	if w.responseDenied.Load() {
-		return "denied_response"
-	}
-	if w.responseApproved.Load() {
-		return "allowed_response"
-	}
-	return ""
-}
-
-
-// Authorize checks a structured tool operation. Read-only mode permits non-mutating
-// operations; ask mode requires approval for every operation unless response-scoped.
-func (w *Workspace) Authorize(action, target string, mutating bool) bool {
-	return w.AuthorizeContext(context.Background(), action, target, mutating)
-}
-
-func (w *Workspace) confirmApproval(ctx context.Context, action, target string) ApprovalDecision {
-	if ctx == nil { ctx = context.Background() }
-	if ctx.Err() != nil { return ApprovalDeny }
-	var decision ApprovalDecision
-	if w.ConfirmContext != nil {
-		decision = w.ConfirmContext(ctx, action, target)
-	} else if w.Confirm != nil {
-		decision = w.Confirm(action, target)
-	} else {
-		return ApprovalDeny
-	}
-	if ctx.Err() != nil { return ApprovalDeny }
-	return decision
-}
-
-// AuthorizeContext observes request cancellation while an approval is pending.
-// A late approval cannot authorize a tool operation after its request was cleared.
-func (w *Workspace) AuthorizeContext(ctx context.Context, action, target string, mutating bool) bool {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if ctx.Err() != nil {
-		return false
-	}
-	switch NormalizeApprovalMode(w.ApprovalMode) {
-	case ModeDisabled:
-		return false
-	case ModeReadOnly:
-		return !mutating && ctx.Err() == nil
-	case ModeWorkspace, ModeAuto:
-		return ctx.Err() == nil
-	case ModeAsk:
-		if w.responseDenied.Load() {
-			return false
-		}
-		if w.responseApproved.Load() {
-			return ctx.Err() == nil
-		}
-		return ctx.Err() == nil && w.confirmApproval(ctx, action, target) == ApprovalOnce
-	default:
-		return false
-	}
-}
-
-func (w *Workspace) unrestricted() bool {
-	return NormalizeApprovalMode(w.ApprovalMode) == ModeAuto
-}
-
-func (w *Workspace) workspaceRoot() string {
-	if strings.TrimSpace(w.BoundaryRoot) != "" {
-		return w.BoundaryRoot
-	}
-	return w.Root
-}
-
-// WorkspaceRoot returns the effective root, including an enforced worker boundary.
-func (w *Workspace) WorkspaceRoot() string {
-	return w.workspaceRoot()
-}
-
-func (w *Workspace) safe(path string) (string, error) {
-	root := w.workspaceRoot()
-	if path == "" {
-		path = "."
-	}
-	var candidate string
-	if filepath.IsAbs(path) {
-		candidate = filepath.Clean(path)
-	} else {
-		candidate = filepath.Join(root, path)
-	}
-	candidate, err := filepath.Abs(candidate)
-	if err != nil {
-		return "", err
-	}
-
-	resolved, err := filepath.EvalSymlinks(candidate)
-	if err != nil {
-		if !os.IsNotExist(err) {
-			return "", err
-		}
-		probe := candidate
-		var missing []string
-		for {
-			if _, statErr := os.Lstat(probe); statErr == nil {
-				resolved, err = filepath.EvalSymlinks(probe)
-				if err != nil {
-					return "", err
-				}
-				break
-			} else if !os.IsNotExist(statErr) {
-				return "", statErr
-			}
-			parent := filepath.Dir(probe)
-			if parent == probe {
-				return "", err
-			}
-			missing = append(missing, filepath.Base(probe))
-			probe = parent
-		}
-		for i := len(missing) - 1; i >= 0; i-- {
-			resolved = filepath.Join(resolved, missing[i])
-		}
-	}
-
-	if w.EnforceWorkspaceBoundary || (NormalizeApprovalMode(w.ApprovalMode) != ModeAuto && !w.AllowNonWorkspaceAccess) {
-		if !pathWithinRoot(root, resolved) {
-			return "", fmt.Errorf("path escapes workspace")
-		}
-	}
-	return resolved, nil
-}
-
-
-func (w *Workspace) ListFiles(path string) Result {
-	return w.ListFilesContext(context.Background(), path)
-}
-
-func (w *Workspace) ListFilesContext(ctx context.Context, path string) Result {
-	if ctx == nil { ctx = context.Background() }
-	if !w.AuthorizeContext(ctx, "list_files", path, false) || ctx.Err() != nil {
-		return Result{Output: "PERMISSION_DENIED: list_files", OK: false}
-	}
-	p, err := w.safe(path)
-	if err != nil {
-		return Result{Output: err.Error(), OK: false}
-	}
-	if err := ctx.Err(); err != nil {
-		return Result{Output: err.Error(), OK: false}
-	}
-	entries, err := os.ReadDir(p)
-	if err != nil {
-		return Result{Output: err.Error(), OK: false}
-	}
-	var out []string
-	visible := 0
-	for _, e := range entries {
-		if e.Name() == ".git" || e.Name() == ".agy" || e.Name() == ".venv" || e.Name() == "node_modules" {
-			continue
-		}
-		if visible >= maxDirectoryEntries {
-			break
-		}
-		visible++
-		info, err := e.Info()
-		if err != nil {
-			out = append(out, "???????? ? "+e.Name()+" [metadata unavailable: "+err.Error()+"]")
-			continue
-		}
-		kind := "f"
-		if e.IsDir() {
-			kind = "d"
-		}
-		line := info.ModTime().Format("2006-01-02 15:04")+" "+kind+" "+e.Name()
-		if !e.IsDir() {
-			line += fmt.Sprintf(" (%s)", humanSize(info.Size()))
-		}
-		out = append(out, line)
-	}
-	if len(out) == 0 {
-		return Result{Output: "(empty)"}
-	}
-	if visible < len(entries) {
-		out = append(out, fmt.Sprintf("[listing limited to %d entries; request a narrower subdirectory for more]", maxDirectoryEntries))
-	}
-	return Result{Output: strings.Join(out, "\n"), OK: true}
-}
-
-var skippedFindDirectories = map[string]bool{
-	".git": true, ".agy": true, ".venv": true, "venv": true,
-	"node_modules": true, "vendor": true, "target": true, "dist": true,
-	"build": true, ".cache": true, "__pycache__": true, ".tox": true,
-}
-
-// globPathMatch matches slash-separated repository paths. A ** segment matches
-// zero or more path segments; a single * or ? never crosses a directory edge.
-func globPathMatch(pattern, name string) (bool, error) {
-	pattern = strings.Trim(filepath.ToSlash(strings.TrimSpace(pattern)), "/")
-	name = strings.Trim(filepath.ToSlash(name), "/")
-	if pattern == "" || pattern == "**" {
-		return true, nil
-	}
-	parts := strings.Split(pattern, "/")
-	for _, part := range parts {
-		if part == "**" {
-			continue
-		}
-		if _, err := path.Match(part, ""); err != nil {
-			return false, err
-		}
-	}
-	if len(parts) == 1 {
-		return path.Match(parts[0], path.Base(name))
-	}
-	type pair struct{ p, n int }
-	memo := make(map[pair]bool)
-	seen := make(map[pair]bool)
-	var match func(int, int) (bool, error)
-	match = func(pi, ni int) (bool, error) {
-		key := pair{pi, ni}
-		if seen[key] {
-			return memo[key], nil
-		}
-		seen[key] = true
-		var ok bool
-		if pi == len(parts) {
-			ok = ni == len(strings.Split(name, "/"))
-		} else if parts[pi] == "**" {
-			var err error
-			ok, err = match(pi+1, ni)
-			if err == nil && !ok {
-				nameParts := strings.Split(name, "/")
-				if ni < len(nameParts) {
-					ok, err = match(pi, ni+1)
-				}
-			}
-			if err != nil {
-				return false, err
-			}
-		} else {
-			nameParts := strings.Split(name, "/")
-			if ni < len(nameParts) {
-				segmentMatch, err := path.Match(parts[pi], nameParts[ni])
-				if err != nil {
-					return false, err
-				}
-				if segmentMatch {
-					ok, err = match(pi+1, ni+1)
-					if err != nil {
-						return false, err
-					}
-				}
-			}
-		}
-		memo[key] = ok
-		return ok, nil
-	}
-	return match(0, 0)
-}
-
-// FindFilesContext recursively discovers workspace files using a bounded glob
-// query. offset/maxResults provide stable continuation without returning a
-// repository-sized tree in one model context window.
-func (w *Workspace) FindFilesContext(ctx context.Context, root, pattern string, maxDepth, maxResults, offset int, includeHidden bool) Result {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if !w.AuthorizeContext(ctx, "find_files", root, false) || ctx.Err() != nil {
-		return Result{Output: "PERMISSION_DENIED: find_files", OK: false}
-	}
-	if pattern == "" {
-		pattern = "**"
-	}
-	if maxDepth <= 0 {
-		maxDepth = 12
-	}
-	if maxDepth > 32 {
-		maxDepth = 32
-	}
-	if maxResults <= 0 {
-		maxResults = 100
-	}
-	if maxResults > 500 {
-		maxResults = 500
-	}
-	if offset < 0 {
-		return Result{Output: "offset must be zero or greater", OK: false}
-	}
-	base, err := w.safe(root)
-	if err != nil {
-		return Result{Output: err.Error(), OK: false}
-	}
-	// Validate the glob before walking, including on an empty directory.
-	if _, err := globPathMatch(pattern, "validation.txt"); err != nil {
-		return Result{Output: "invalid file glob: " + err.Error(), OK: false}
-	}
-	var out []string
-	matched := 0
-	truncated := false
-	walkErr := filepath.WalkDir(base, func(name string, entry os.DirEntry, walkErr error) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if walkErr != nil {
-			return nil
-		}
-		if name != base && entry.IsDir() {
-			if skippedFindDirectories[entry.Name()] || (!includeHidden && strings.HasPrefix(entry.Name(), ".")) {
-				return filepath.SkipDir
-			}
-			relPath, err := filepath.Rel(base, name)
-			if err != nil {
-				return err
-			}
-			depth := len(strings.Split(filepath.ToSlash(relPath), "/"))
-			if depth >= maxDepth {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if entry.IsDir() {
-			return nil
-		}
-		if entry.Type()&os.ModeSymlink != 0 {
-			return nil
-		}
-		if !includeHidden && strings.HasPrefix(entry.Name(), ".") {
-			return nil
-		}
-		info, err := entry.Info()
-		if err != nil || !info.Mode().IsRegular() {
-			return nil
-		}
-		relSearch, err := filepath.Rel(base, name)
-		if err != nil {
-			return err
-		}
-		matchedGlob, err := globPathMatch(pattern, relSearch)
-		if err != nil {
-			return err
-		}
-		if !matchedGlob {
-			return nil
-		}
-		if _, err := w.safe(name); err != nil {
-			return nil
-		}
-		matched++
-		if matched <= offset {
-			return nil
-		}
-		if len(out) >= maxResults {
-			truncated = true
-			return filepath.SkipAll
-		}
-		out = append(out, fmt.Sprintf("%s (%s, %s)", rel(w.workspaceRoot(), name), humanSize(info.Size()), info.ModTime().Format("2006-01-02 15:04")))
-		return nil
-	})
-	if walkErr != nil && !errors.Is(walkErr, filepath.SkipAll) && !errors.Is(walkErr, context.Canceled) {
-		return Result{Output: "file discovery stopped: " + walkErr.Error(), OK: false}
-	}
-	if err := ctx.Err(); err != nil {
-		return Result{Output: err.Error(), OK: false}
-	}
-	if len(out) == 0 {
-		return Result{Output: "(no files matched)", OK: true}
-	}
-	if truncated || matched > offset+len(out) {
-		out = append(out, fmt.Sprintf("[more matches; continue with offset=%d]", offset+len(out)))
-	}
-	return Result{Output: strings.Join(out, "\n"), OK: true}
-}
-
-func humanSize(size int64) string {
-	switch {
-	case size < 1024:
-		return fmt.Sprintf("%d B", size)
-	case size < 1024*1024:
-		return fmt.Sprintf("%.1f KiB", float64(size)/1024)
-	case size < 1024*1024*1024:
-		return fmt.Sprintf("%.1f MiB", float64(size)/(1024*1024))
-	default:
-		return fmt.Sprintf("%.1f GiB", float64(size)/(1024*1024*1024))
-	}
-}
-
-func (w *Workspace) ReadFile(path string) Result {
-	return w.ReadFileLines(path, 1, 0)
-}
-
-// ReadFileLines reads a bounded line range without loading an arbitrarily large file.
-func (w *Workspace) ReadFileLines(path string, startLine, maxLines int) Result {
-	return w.ReadFileLinesWithCapture(path, startLine, maxLines, nil)
-}
-
-// ReadFileLinesWithCapture streams every selected text line to capture while
-// retaining a bounded inline copy for the tool result. The line-range limit
-// remains explicit; the total selected bytes are not silently discarded.
-func (w *Workspace) ReadFileLinesWithCapture(path string, startLine, maxLines int, capture io.Writer) Result {
-	return w.ReadFileLinesWithCaptureContext(context.Background(), path, startLine, maxLines, capture)
-}
-
-func (w *Workspace) ReadFileLinesWithCaptureContext(ctx context.Context, path string, startLine, maxLines int, capture io.Writer) Result {
-	if ctx == nil { ctx = context.Background() }
-	if !w.AuthorizeContext(ctx, "read_file", path, false) || ctx.Err() != nil {
-		return Result{Output: "PERMISSION_DENIED: read_file", OK: false}
-	}
-	p, err := w.safe(path)
-	if err != nil {
-		return Result{Output: err.Error(), OK: false}
-	}
-	f, err := os.Open(p)
-	if err != nil {
-		return Result{Output: err.Error(), OK: false}
-	}
-	defer f.Close()
-
-	if startLine < 1 {
-		startLine = 1
-	}
-	showLimitNotice := (startLine <= 1 && maxLines <= 0) || maxLines > maxReadFileLines
-	if maxLines <= 0 || maxLines > maxReadFileLines {
-		maxLines = maxReadFileLines
-	}
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 64<<10), maxReadFileBytes)
-
-	var inline boundedOutput
-	inline.limit = maxShellOutputBytes
-	var destination io.Writer = &inline
-	if capture != nil {
-		destination = io.MultiWriter(&inline, capture)
-	}
-	var legacyLines []string
-	var bytesRead int
-	lineNo := 0
-	selectedLines := 0
-	truncated := false
-	for scanner.Scan() {
-		if err := ctx.Err(); err != nil {
-			return Result{Output: err.Error(), OK: false}
-		}
-		lineNo++
-		line := scanner.Bytes()
-		bytesRead += len(line) + 1
-		if bytesRead > maxReadFileBytes {
-			truncated = true
-			break
-		}
-		if bytes.IndexByte(line, 0) >= 0 {
-			return Result{Output: "refusing to read binary file (NUL byte detected)", OK: false}
-		}
-		if lineNo < startLine {
-			continue
-		}
-		if selectedLines >= maxLines {
-			truncated = showLimitNotice
-			break
-		}
-		if capture == nil {
-			legacyLines = append(legacyLines, string(line))
-		} else {
-			if selectedLines > 0 {
-				if _, err := destination.Write([]byte{'\n'}); err != nil {
-					return Result{Output: "cannot capture file output: " + err.Error(), OK: false}
-				}
-			}
-			if _, err := destination.Write(line); err != nil {
-				return Result{Output: "cannot capture file output: " + err.Error(), OK: false}
-			}
-		}
-		selectedLines++
-	}
-	if err := scanner.Err(); err != nil {
-		return Result{Output: "cannot read file safely: " + err.Error(), OK: false}
-	}
-	if selectedLines == 0 && lineNo < startLine {
-		return Result{Output: fmt.Sprintf("line %d is beyond end of file", startLine), OK: false}
-	}
-
-	if capture == nil {
-		output := strings.Join(legacyLines, "\n")
-		if truncated {
-			output += fmt.Sprintf("\n[read limited to %d lines / %d bytes; use start_line and max_lines for a specific range]", maxLines, maxReadFileBytes)
-		}
-		return Result{Output: output, OK: true}
-	}
-	if truncated {
-		notice := fmt.Sprintf("[read limited to %d lines / %d bytes; use start_line and max_lines for another range]", maxLines, maxReadFileBytes)
-		if selectedLines > 0 {
-			notice = "\n" + notice
-		}
-		if _, err := destination.Write([]byte(notice)); err != nil {
-			return Result{Output: "cannot capture file limit notice: " + err.Error(), OK: false}
-		}
-	}
-	return Result{Output: inline.String(), OK: true}
-}
-func (w *Workspace) Search(pattern, path string) Result {
-	return w.SearchContext(context.Background(), pattern, path)
-}
-
-type SearchOptions struct {
-	FileGlob     string
-	ContextLines int
-}
-
-func (w *Workspace) SearchContext(ctx context.Context, pattern, path string) Result {
-	return w.SearchContextWithOptions(ctx, pattern, path, SearchOptions{})
-}
-
-func (w *Workspace) SearchContextWithOptions(ctx context.Context, pattern, path string, options SearchOptions) Result {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	literal := strings.HasPrefix(pattern, "literal:")
-	if literal {
-		pattern = strings.TrimPrefix(pattern, "literal:")
-		pattern = regexp.QuoteMeta(pattern)
-	}
-	fileGlob := strings.TrimSpace(options.FileGlob)
-	if fileGlob == "" {
-		fileGlob = "**"
-	}
-	if _, err := globPathMatch(fileGlob, "validation.txt"); err != nil {
-		return Result{Output: "invalid file glob: " + err.Error(), OK: false}
-	}
-	contextLines := options.ContextLines
-	if contextLines < 0 {
-		contextLines = 0
-	}
-	if contextLines > 3 {
-		contextLines = 3
-	}
-	if !w.AuthorizeContext(ctx, "search", path, false) || ctx.Err() != nil {
-		return Result{Output: "PERMISSION_DENIED: search", OK: false}
-	}
-	p, err := w.safe(path)
-	if err != nil {
-		return Result{Output: err.Error(), OK: false}
-	}
-	rx, err := regexp.Compile(pattern)
-	if err != nil {
-		return Result{Output: err.Error(), OK: false}
-	}
-	var hits []string
-	var scannedFiles, skippedFiles, matchedLines int
-	var scannedBytes int64
-	truncated := false
-	stop := fmt.Errorf("search budget reached")
-	walkErr := filepath.WalkDir(p, func(name string, d os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			skippedFiles++
-			return nil
-		}
-		if d.IsDir() {
-			if name != p {
-				switch d.Name() {
-				case ".git", ".agy", ".venv", "venv", "node_modules", "vendor", "target", "dist", "build", ".cache", "__pycache__", ".tox":
-					return filepath.SkipDir
-				}
-			}
-			return nil
-		}
-		if scannedFiles >= maxSearchFiles || scannedBytes >= maxSearchTotalBytes || matchedLines >= maxSearchMatches {
-			truncated = true
-			return stop
-		}
-		relSearchPath, relErr := filepath.Rel(p, name)
-		if relErr != nil {
-			skippedFiles++
-			return nil
-		}
-		matchesGlob, globErr := globPathMatch(fileGlob, relSearchPath)
-		if globErr != nil {
-			return globErr
-		}
-		if !matchesGlob {
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil || !info.Mode().IsRegular() || info.Size() > maxSearchFileBytes {
-			skippedFiles++
-			return nil
-		}
-		safeName, safeErr := w.safe(name)
-		if safeErr != nil {
-			skippedFiles++
-			return nil
-		}
-		f, err := os.Open(safeName)
-		if err != nil {
-			skippedFiles++
-			return nil
-		}
-		limit := int64(maxSearchFileBytes)
-		remaining := int64(maxSearchTotalBytes) - scannedBytes
-		if remaining < limit {
-			limit = remaining
-		}
-		b, readErr := io.ReadAll(io.LimitReader(f, limit+1))
-		_ = f.Close()
-		if readErr != nil {
-			skippedFiles++
-			return nil
-		}
-		if int64(len(b)) > limit {
-			truncated = true
-			return stop
-		}
-		scannedFiles++
-		scannedBytes += int64(len(b))
-		if bytes.IndexByte(b, 0) >= 0 {
-			skippedFiles++
-			return nil
-		}
-		fileLines := strings.Split(string(b), "\n")
-		emitted := make(map[int]bool)
-		for i, line := range fileLines {
-			if !rx.MatchString(line) {
-				continue
-			}
-			matchedLines++
-			start := i - contextLines
-			if start < 0 {
-				start = 0
-			}
-			end := i + contextLines
-			if end >= len(fileLines) {
-				end = len(fileLines) - 1
-			}
-			for lineIndex := start; lineIndex <= end; lineIndex++ {
-				if emitted[lineIndex] {
-					continue
-				}
-				emitted[lineIndex] = true
-				marker := "-"
-				if rx.MatchString(fileLines[lineIndex]) {
-					marker = ":"
-				}
-				hits = append(hits, fmt.Sprintf("%s:%d%s%s", rel(w.workspaceRoot(), name), lineIndex+1, marker, trim(fileLines[lineIndex])))
-			}
-			if matchedLines >= maxSearchMatches {
-				truncated = true
-				return stop
-			}
-		}
-		return nil
-	})
-	if walkErr != nil && !strings.Contains(walkErr.Error(), stop.Error()) {
-		return Result{Output: fmt.Sprintf("search stopped: %v", walkErr), OK: false}
-	}
-	if truncated {
-		hits = append(hits, fmt.Sprintf("[search budget reached: %d files, %s scanned, %d skipped; narrow the path or query to continue]", scannedFiles, humanSize(scannedBytes), skippedFiles))
-	} else if skippedFiles > 0 {
-		hits = append(hits, fmt.Sprintf("[search scanned %d files, %s total; skipped %d oversized, binary, or unreadable files]", scannedFiles, humanSize(scannedBytes), skippedFiles))
-	}
-	if len(hits) == 0 {
-		return Result{Output: fmt.Sprintf("no matches (%d files scanned, %d skipped)", scannedFiles, skippedFiles)}
-	}
-	return Result{Output: strings.Join(hits, "\n"), OK: true}
-}
-
-func (w *Workspace) EditFile(path, oldText, newText string, replaceAll bool) Result {
-	return w.EditFileWithHashContext(context.Background(), path, oldText, newText, replaceAll, "")
-}
-
-func (w *Workspace) EditFileContext(ctx context.Context, path, oldText, newText string, replaceAll bool) Result {
-	return w.EditFileWithHashContext(ctx, path, oldText, newText, replaceAll, "")
-}
-
-// EditFileWithHashContext performs a unique exact-text edit and atomically
-// replaces the file. expectedSHA256, when supplied, prevents stale model edits.
-func (w *Workspace) EditFileWithHashContext(ctx context.Context, path, oldText, newText string, replaceAll bool, expectedSHA256 string) Result {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if !w.AuthorizeContext(ctx, "edit_file", path, true) || ctx.Err() != nil {
-		return Result{Output: "PERMISSION_DENIED: edit_file", OK: false}
-	}
-	if oldText == "" {
-		return Result{Output: "old_text must not be empty", OK: false}
-	}
-	p, err := w.safe(path)
-	if err != nil {
-		return Result{Output: err.Error(), OK: false}
-	}
-	info, err := os.Stat(p)
-	if err != nil {
-		return Result{Output: err.Error(), OK: false}
-	}
-	if !info.Mode().IsRegular() {
-		return Result{Output: "edit_file only supports regular files", OK: false}
-	}
-	data, err := os.ReadFile(p)
-	if err != nil {
-		return Result{Output: err.Error(), OK: false}
-	}
-	if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
-		return Result{Output: "refusing to edit a binary or non-UTF-8 file", OK: false}
-	}
-	originalHash := sha256.Sum256(data)
-	originalHashHex := hex.EncodeToString(originalHash[:])
-	if expectedSHA256 != "" && !strings.EqualFold(strings.TrimSpace(expectedSHA256), originalHashHex) {
-		return Result{Output: fmt.Sprintf("file changed since it was read (expected SHA-256 %s, current %s)", expectedSHA256, originalHashHex), OK: false}
-	}
-	text := string(data)
-	count := strings.Count(text, oldText)
-	if count == 0 {
-		return Result{Output: "old text was not found", OK: false}
-	}
-	if !replaceAll && count != 1 {
-		return Result{Output: fmt.Sprintf("old text matched %d times; use replace_all=true to replace all", count), OK: false}
-	}
+	replaced := 1
 	if replaceAll {
-		text = strings.ReplaceAll(text, oldText, newText)
-	} else {
-		text = strings.Replace(text, oldText, newText, 1)
-	}
-	if err := ctx.Err(); err != nil {
-		return Result{Output: err.Error(), OK: false}
-	}
-	if err := writeFileAtomicIfUnchanged(ctx, p, []byte(text), info.Mode().Perm(), originalHash); err != nil {
-		return Result{Output: err.Error(), OK: false}
-	}
-	newHash := sha256.Sum256([]byte(text))
-	replaced := count
-	if !replaceAll {
-		replaced = 1
+		replaced = count
 	}
 	suffix := ""
 	if replaced != 1 {
 		suffix = "s"
 	}
-	return Result{Output: fmt.Sprintf("edited %s (%d replacement%s; SHA-256 %s)", rel(w.workspaceRoot(), p), replaced, suffix, hex.EncodeToString(newHash[:])), OK: true}
-}
-
-)
-
-func parseUnifiedPatch(patch string) ([]unifiedPatchHunk, error) {
-	patch = strings.ReplaceAll(patch, "\r\n", "\n")
-	lines := strings.Split(patch, "\n")
-	var hunks []unifiedPatchHunk
-	for i := 0; i < len(lines); {
-		line := lines[i]
-		if !strings.HasPrefix(line, "@@ ") {
-			i++
-			continue
-		}
-		match := unifiedHunkHeader.FindStringSubmatch(line)
-		if match == nil {
-			return nil, fmt.Errorf("invalid unified diff hunk header on patch line %d", i+1)
-		}
-		oldStart, err := strconv.Atoi(match[1])
-		if err != nil {
-			return nil, fmt.Errorf("invalid old line number on patch line %d", i+1)
-		}
-		oldCount := 1
-		if match[2] != "" {
-			oldCount, err = strconv.Atoi(match[2])
-			if err != nil {
-				return nil, fmt.Errorf("invalid old line count on patch line %d", i+1)
-			}
-		}
-		newCount := 1
-		if match[4] != "" {
-			newCount, err = strconv.Atoi(match[4])
-			if err != nil {
-				return nil, fmt.Errorf("invalid new line count on patch line %d", i+1)
-			}
-		}
-		if oldStart < 0 || oldCount < 0 || newCount < 0 {
-			return nil, fmt.Errorf("negative line range on patch line %d", i+1)
-		}
-		hunk := unifiedPatchHunk{oldStart: oldStart, oldCount: oldCount, newCount: newCount}
-		i++
-		seenOld, seenNew := 0, 0
-		for i < len(lines) && !strings.HasPrefix(lines[i], "@@ ") {
-			current := lines[i]
-			if strings.HasPrefix(current, "\\ No newline at end of file") {
-				i++
-				continue
-			}
-			if current == "" && i == len(lines)-1 {
-				i++
-				break
-			}
-			if len(current) == 0 {
-				return nil, fmt.Errorf("invalid empty patch line inside hunk at line %d", i+1)
-			}
-			kind := current[0]
-			if kind != ' ' && kind != '+' && kind != '-' {
-				// A new file header or diff trailer is only valid outside a hunk.
-				return nil, fmt.Errorf("invalid hunk line prefix %q at patch line %d", kind, i+1)
-			}
-			hunk.lines = append(hunk.lines, unifiedPatchLine{kind: kind, text: current[1:]})
-			if kind == ' ' || kind == '-' {
-				seenOld++
-			}
-			if kind == ' ' || kind == '+' {
-				seenNew++
-			}
-			i++
-		}
-		if seenOld != oldCount || seenNew != newCount {
-			return nil, fmt.Errorf("hunk at old line %d declares -%d/+%d lines but contains -%d/+%d", oldStart, oldCount, newCount, seenOld, seenNew)
-		}
-		hunks = append(hunks, thunk)
-	}
-	if len(hunks) == 0 {
-		return nil, errors.New("patch contains no unified diff hunks")
-	}
-	return hunks, nil
-}
-
-func applyUnifiedPatch(original []byte, patch string) ([]byte, error) {
-	if bytes.IndexByte(original, 0) >= 0 || !utf8.Valid(original) {
-		return nil, errors.New("refusing to patch a binary or non-UTF-8 file")
-	}
-	hunks, err := parseUnifiedPatch(patch)
-	if err != nil {
-		return nil, err
-	}
-	bom := []byte(nil)
-	data := original
-	if bytes.HasPrefix(data, []byte{0xef, 0xbb, 0xbf}) {
-		bom = []byte{0xef, 0xbb, 0xbf}
-		data = data[len(bom):]
-	}
-	newline := "\n"
-	if bytes.Contains(data, []byte("\r\n")) {
-		newline = "\r\n"
-	}
-	normalized := strings.ReplaceAll(string(data), "\r\n", "\n")
-	finalNewline := strings.HasSuffix(normalized, "\n")
-	var source []string
-	if normalized != "" {
-		source = strings.Split(normalized, "\n")
-		if finalNewline {
-			source = source[:len(source)-1]
-		}
-	}
-
-	output := make([]string, 0, len(source)+32)
-	cursor := 0
-	for _, hunk := range hunks {
-		start := hunk.oldStart - 1
-		if hunk.oldCount == 0 {
-			start = hunk.oldStart
-		}
-		if start < cursor || start > len(source) {
-			return nil, fmt.Errorf("hunk at old line %d overlaps a previous hunk or lies past end of file", hunk.oldStart)
-		}
-		output = append(output, source[cursor:start]...)
-		cursor = start
-		for _, line := range hunk.lines {
-			switch line.kind {
-			case ' ':
-				if cursor >= len(source) || source[cursor] != line.text {
-					actual := "<end of file>"
-					if cursor < len(source) {
-						actual = source[cursor]
-					}
-					return nil, fmt.Errorf("patch context mismatch at file line %d: expected %q, found %q", cursor+1, line.text, actual)
-				}
-				output = append(output, line.text)
-				cursor++
-			case '-':
-				if cursor >= len(source) || source[cursor] != line.text {
-					actual := "<end of file>"
-					if cursor < len(source) {
-						actual = source[cursor]
-					}
-					return nil, fmt.Errorf("patch deletion mismatch at file line %d: expected %q, found %q", cursor+1, line.text, actual)
-				}
-				cursor++
-			case '+':
-				output = append(output, line.text)
-			}
-		}
-	}
-	output = append(output, source[cursor:]...)
-	text := strings.Join(output, "\n")
-	if finalNewline && len(output) > 0 {
-		text += "\n"
-	}
-	if !finalNewline && len(output) == 0 {
-		text = ""
-	}
-	text = strings.ReplaceAll(text, "\n", newline)
-	result := make([]byte, 0, len(bom)+len(text))
-	result = append(result, bom...)
-	result = append(result, []byte(text)...)
-	return result, nil
-}
-
-// ApplyPatchContext applies a single-file unified diff with strict context
-// matching. The path argument, not diff header paths, selects the workspace file.
-func (w *Workspace) ApplyPatchContext(ctx context.Context, filePath, patch string) Result {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if !w.AuthorizeContext(ctx, "apply_patch", filePath, true) || ctx.Err() != nil {
-		return Result{Output: "PERMISSION_DENIED: apply_patch", OK: false}
-	}
-	p, err := w.safe(filePath)
-	if err != nil {
-		return Result{Output: err.Error(), OK: false}
-	}
-	info, err := os.Stat(p)
-	if err != nil {
-		return Result{Output: err.Error(), OK: false}
-	}
-	if !info.Mode().IsRegular() {
-		return Result{Output: "apply_patch only supports regular files", OK: false}
-	}
-	original, err := os.ReadFile(p)
-	if err != nil {
-		return Result{Output: err.Error(), OK: false}
-	}
-	originalHash := sha256.Sum256(original)
-	updated, err := applyUnifiedPatch(original, patch)
-	if err != nil {
-		return Result{Output: err.Error(), OK: false}
-	}
-	if bytes.Equal(original, updated) {
-		return Result{Output: "patch made no changes", OK: false}
-	}
-	if err := writeFileAtomicIfUnchanged(ctx, p, updated, info.Mode().Perm(), originalHash); err != nil {
-		return Result{Output: err.Error(), OK: false}
-	}
-	hash := sha256.Sum256(updated)
-	return Result{Output: fmt.Sprintf("patched %s (SHA-256 %s)", rel(w.workspaceRoot(), p), hex.EncodeToString(hash[:])), OK: true}
-}
-
-func writeFileAtomicIfUnchanged(ctx context.Context, path string, data []byte, mode os.FileMode, originalHash [32]byte) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".agy-edit-*")
-	if err != nil {
-		return fmt.Errorf("create temporary edit file: %w", err)
-	}
-	tempPath := tmp.Name()
-	defer os.Remove(tempPath)
-	if err := tmp.Chmod(mode); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("preserve file permissions: %w", err)
-	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("write temporary edit file: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("flush temporary edit file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close temporary edit file: %w", err)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	current, err := os.ReadFile(path)
-	if err != nil {
-		return fmt.Errorf("recheck original file before replacement: %w", err)
-	}
-	if sha256.Sum256(current) != originalHash {
-		return errors.New("file changed while edit was being prepared; refusing to overwrite concurrent changes")
-	}
-	if err := os.Rename(tempPath, path); err != nil {
-		return fmt.Errorf("atomically replace edited file: %w", err)
-	}
-	return nil
+	return Result{Output: fmt.Sprintf("edited %s (%d replacement%s)", rel(w.workspaceRoot(), p), replaced, suffix), OK: true}
 }
 
 func (w *Workspace) WriteFile(path, content string) Result {
@@ -2444,9 +861,6 @@ func (w *Workspace) ShellContextWithCapture(parent context.Context, command stri
 
 	ctx, cancel := context.WithTimeout(parent, shellCommandTimeout)
 	defer cancel()
-	if !w.EnableTerminalSandbox {
-		return w.runPersistentShell(ctx, command, capture)
-	}
 	var cmd *exec.Cmd
 	if w.EnableTerminalSandbox {
 		if runtime.GOOS == "windows" {
@@ -2579,17 +993,12 @@ func (w *Workspace) restrictedShell(ctx context.Context, command string) Result 
 	if len(args) == 0 {
 		return Result{Output: "empty command", OK: false}
 	}
-	if err := isPlatformBlockedProcess(args[0]); err != nil {
-		return Result{Output: "PERMISSION_DENIED: " + err.Error(), OK: false}
+	name := args[0]
+	if filepath.Base(name) != name {
+		return Result{Output: "PERMISSION_DENIED: executable paths are not allowed in workspace mode", OK: false}
 	}
-	name := normalizeCommandBase(args[0])
-	if !platformWorkspaceCommands[name] {
-		return Result{Output: "PERMISSION_DENIED: workspace mode allows only the platform's read-command allowlist, git and gh; arbitrary shell commands are disabled", OK: false}
-	}
-	// Platform-native built-ins (for example Windows dir) must run through
-	// their own path validation rather than POSIX command argument rules.
-	if result, handled := platformBuiltIn(w, name, args[1:]); handled {
-		return result
+	if !workspaceCommands[name] {
+		return Result{Output: "PERMISSION_DENIED: workspace mode allows only basic read commands, git and gh; sudo and arbitrary shell commands are disabled", OK: false}
 	}
 	if err := validateWorkspaceCommand(name, args[1:]); err != nil {
 		return Result{Output: "PERMISSION_DENIED: " + err.Error(), OK: false}
@@ -2606,13 +1015,22 @@ func (w *Workspace) restrictedShell(ctx context.Context, command string) Result 
 		}
 	}
 
-	executable, err := platformExecutable(name)
+	executable, err := restrictedExecutable(name)
 	if err != nil {
 		return Result{Output: err.Error(), OK: false}
 	}
 	commandArgs := args[1:]
 	if name == "git" {
-		commandArgs = platformGitArguments(name, commandArgs)
+		gitArgs := []string{
+			"-c", "core.hooksPath=/dev/null",
+			"-c", "core.fsmonitor=false",
+			"-c", "core.pager=cat",
+			"-c", "core.editor=/bin/false",
+			"-c", "commit.gpgsign=false",
+			"-c", "credential.helper=",
+			"-c", "diff.external=",
+		}
+		commandArgs = append(gitArgs, commandArgs...)
 	}
 	var cmd *exec.Cmd
 	if w.EnableTerminalSandbox {
@@ -2631,8 +1049,8 @@ func (w *Workspace) restrictedShell(ctx context.Context, command string) Result 
 		}
 	} else {
 		cmd = exec.CommandContext(ctx, executable, commandArgs...)
-		cmd.Dir = w.workspaceRoot()
-		cmd.Env = platformCommandEnvironment(true)
+		cmd.Dir = w.Root
+		cmd.Env = commandEnvironment(true)
 	}
 	isolateNonInteractiveCommand(cmd)
 	return w.collectBoundedCommand(cmd, ctx, nil)
