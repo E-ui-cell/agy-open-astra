@@ -1329,14 +1329,16 @@ func (w *Workspace) restrictedShell(ctx context.Context, command string) Result 
 	if !platformWorkspaceCommands[name] {
 		return Result{Output: "PERMISSION_DENIED: workspace mode allows only the platform's read-command allowlist, git and gh; arbitrary shell commands are disabled", OK: false}
 	}
+	// Platform-native built-ins (for example Windows dir) must run through
+	// their own path validation rather than POSIX command argument rules.
+	if result, handled := platformBuiltIn(w, name, args[1:]); handled {
+		return result
+	}
 	if err := validateWorkspaceCommand(name, args[1:]); err != nil {
 		return Result{Output: "PERMISSION_DENIED: " + err.Error(), OK: false}
 	}
 	if err := w.validateCommandPaths(name, args[1:]); err != nil {
 		return Result{Output: "PERMISSION_DENIED: " + err.Error(), OK: false}
-	}
-	if result, handled := platformBuiltIn(w, name, args[1:]); handled {
-		return result
 	}
 
 	// Workspace mode allows a narrow executable set, but Git/GitHub state
