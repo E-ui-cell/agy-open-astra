@@ -1380,6 +1380,14 @@ func (a *Agent) SetToolGroupEnabled(group string, enabled bool) error {
 	return a.UpdateConfig(cfg)
 }
 
+func (a *Agent) SetShellBackend(backend string) error {
+	cfg := a.cfg
+	if err := cfg.SetShellBackend(backend); err != nil {
+		return err
+	}
+	return a.UpdateConfig(cfg)
+}
+
 func (a *Agent) Config() config.Config {
 	return a.cfg
 }
@@ -1477,6 +1485,26 @@ func (a *Agent) CallMCPTool(ctx context.Context, name string, arguments map[stri
 
 // UpdateConfig applies and persists a complete settings snapshot.
 func (a *Agent) UpdateConfig(cfg config.Config) error {
+	if strings.TrimSpace(cfg.ShellBackend) == "" {
+		cfg.ShellBackend = "auto"
+	}
+	if err := cfg.SetShellBackend(cfg.ShellBackend); err != nil {
+		return err
+	}
+	validatedSwitches := config.Config{}
+	for _, name := range cfg.DisabledTools {
+		if err := validatedSwitches.SetToolEnabled(name, false); err != nil {
+			return err
+		}
+	}
+	for _, group := range cfg.DisabledToolGroups {
+		if err := validatedSwitches.SetToolGroupEnabled(group, false); err != nil {
+			return err
+		}
+	}
+	cfg.DisabledTools = validatedSwitches.DisabledTools
+	cfg.DisabledToolGroups = validatedSwitches.DisabledToolGroups
+
 	normalizedApprovalMode, err := normalizePermissionMode(cfg.ApprovalMode)
 	if err != nil {
 		return err
