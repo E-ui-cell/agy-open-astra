@@ -4957,12 +4957,22 @@ func (u *UI) openShell() {
 func (u *UI) openEditor() {
 	f, err := os.CreateTemp("", "agy-prompt-*.txt")
 	if err != nil {
-		u.lines = append(u.lines, message{"error", err.Error()})
+		u.notifyMessage("error", "create prompt editor file: "+err.Error())
 		return
 	}
 	name := f.Name()
-	_, _ = f.WriteString(string(u.input))
-	_ = f.Close()
+	if _, err := f.WriteString(string(u.input)); err != nil {
+		_ = f.Close()
+		_ = os.Remove(name)
+		u.notifyMessage("error", "write prompt editor file: "+err.Error())
+		return
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(name)
+		u.notifyMessage("error", "close prompt editor file: "+err.Error())
+		return
+	}
+	defer os.Remove(name)
 	u.suspendAndRun(editorName(u.cfg), []string{name}, name)
 }
 
@@ -5030,10 +5040,13 @@ inputDrained:
 		}
 	}
 	if editPath != "" {
-		defer os.Remove(editPath)
 		if b, readErr := os.ReadFile(editPath); readErr == nil {
-			u.input = []rune(strings.TrimSuffix(string(b), "\n"))
+			text := normalizePastedText(string(b))
+			text = strings.TrimSuffix(text, "\n")
+			u.input = []rune(text)
 			u.cursor = len(u.input)
+		} else {
+			u.notifyMessage("error", "read edited prompt file: "+readErr.Error())
 		}
 	}
 	u.streamMu.Lock()
