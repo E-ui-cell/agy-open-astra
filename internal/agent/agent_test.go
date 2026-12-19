@@ -51,12 +51,13 @@ func TestNormalizeApprovalMode(t *testing.T) {
 
 func TestDeclarations(t *testing.T) {
 	groups := declarations()
-	if len(groups) != 9 {
-		t.Fatalf("expected 9 default tool groups, got %d", len(groups))
+	if len(groups) != 10 {
+		t.Fatalf("expected 10 default tool groups, got %d", len(groups))
 	}
 
 	want := map[string]bool{
 		"list_files":        true,
+		"find_files":        true,
 		"read_file":         true,
 		"search":            true,
 		"write_file":        true,
@@ -447,7 +448,7 @@ func TestReadOnlyModeOnlyAdvertisesReadTools(t *testing.T) {
 		}
 	}
 	want := map[string]bool{
-		"list_files": true, "read_file": true, "search": true,
+		"list_files": true, "find_files": true, "read_file": true, "search": true,
 		"web_search": true, "web_fetch": true, "research": true,
 	}
 	if len(got) != len(want) {
