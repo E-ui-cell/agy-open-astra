@@ -489,6 +489,173 @@ func (w *Workspace) ListFilesContext(ctx context.Context, path string) Result {
 	return Result{Output: strings.Join(out, "\n"), OK: true}
 }
 
+
+var skippedFindDirectories = map[string]bool{
+	".git": true, ".agy": true, ".venv": true, "venv": true,
+	"node_modules": true, "vendor": true, "target": true, "dist": true,
+	"build": true, ".cache": true, "__pycache__": true, ".tox": true,
+}
+
+func globPathMatch(pattern, name string) (bool, error) {
+	pattern = strings.Trim(filepath.ToSlash(strings.TrimSpace(pattern)), "/")
+	name = strings.Trim(filepath.ToSlash(name), "/")
+	if pattern == "" || pattern == "**" {
+		return true, nil
+	}
+	parts := strings.Split(pattern, "/")
+	if len(parts) == 1 {
+		return path.Match(parts[0], path.Base(name))
+	}
+	nameParts := strings.Split(name, "/")
+	type position struct{ pattern, name int }
+	memo := make(map[position]bool)
+	seen := make(map[position]bool)
+	var match func(int, int) (bool, error)
+	match = func(patternIndex, nameIndex int) (bool, error) {
+		key := position{patternIndex, nameIndex}
+		if seen[key] {
+			return memo[key], nil
+		}
+		seen[key] = true
+		ok := false
+		if patternIndex == len(parts) {
+			ok = nameIndex == len(nameParts)
+		} else if parts[patternIndex] == "**" {
+			var err error
+			ok, err = match(patternIndex+1, nameIndex)
+			if err != nil {
+				return false, err
+			}
+			if !ok && nameIndex < len(nameParts) {
+				ok, err = match(patternIndex, nameIndex+1)
+				if err != nil {
+					return false, err
+				}
+			}
+		} else if nameIndex < len(nameParts) {
+			segmentMatch, err := path.Match(parts[patternIndex], nameParts[nameIndex])
+			if err != nil {
+				return false, err
+			}
+			if segmentMatch {
+				ok, err = match(patternIndex+1, nameIndex+1)
+				if err != nil {
+					return false, err
+				}
+			}
+		}
+		memo[key] = ok
+		return ok, nil
+	}
+	return match(0, 0)
+}
+
+func (w *Workspace) FindFilesContext(ctx context.Context, root, pattern string, maxDepth, maxResults, offset int, includeHidden bool) Result {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !w.AuthorizeContext(ctx, "find_files", root, false) || ctx.Err() != nil {
+		return Result{Output: "PERMISSION_DENIED: find_files", OK: false}
+	}
+	if pattern == "" {
+		pattern = "**"
+	}
+	if maxDepth <= 0 {
+		maxDepth = 12
+	}
+	if maxDepth > 32 {
+		maxDepth = 32
+	}
+	if maxResults <= 0 {
+		maxResults = 100
+	}
+	if maxResults > 500 {
+		maxResults = 500
+	}
+	if offset < 0 {
+		return Result{Output: "offset must be zero or greater", OK: false}
+	}
+	base, err := w.safe(root)
+	if err != nil {
+		return Result{Output: err.Error(), OK: false}
+	}
+	if _, err := globPathMatch(pattern, "validation.txt"); err != nil {
+		return Result{Output: "invalid file glob: " + err.Error(), OK: false}
+	}
+	var output []string
+	matched := 0
+	truncated := false
+	walkErr := filepath.WalkDir(base, func(name string, entry os.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if walkErr != nil {
+			return nil
+		}
+		if name != base && entry.IsDir() {
+			if skippedFindDirectories[entry.Name()] || (!includeHidden && strings.HasPrefix(entry.Name(), ".")) {
+				return filepath.SkipDir
+			}
+			relPath, err := filepath.Rel(base, name)
+			if err != nil {
+				return err
+			}
+			depth := len(strings.Split(filepath.ToSlash(relPath), "/"))
+			if depth >= maxDepth {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		if !includeHidden && strings.HasPrefix(entry.Name(), ".") {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			return nil
+		}
+		relSearch, err := filepath.Rel(base, name)
+		if err != nil {
+			return err
+		}
+		matches, err := globPathMatch(pattern, relSearch)
+		if err != nil {
+			return err
+		}
+		if !matches {
+			return nil
+		}
+		if _, err := w.safe(name); err != nil {
+			return nil
+		}
+		matched++
+		if matched <= offset {
+			return nil
+		}
+		if len(output) >= maxResults {
+			truncated = true
+			return filepath.SkipAll
+		}
+		output = append(output, fmt.Sprintf("%s (%s, %s)", rel(w.workspaceRoot(), name), humanSize(info.Size()), info.ModTime().Format("2006-01-02 15:04")))
+		return nil
+	})
+	if walkErr != nil && !errors.Is(walkErr, filepath.SkipAll) && !errors.Is(walkErr, context.Canceled) {
+		return Result{Output: "file discovery stopped: " + walkErr.Error(), OK: false}
+	}
+	if err := ctx.Err(); err != nil {
+		return Result{Output: err.Error(), OK: false}
+	}
+	if len(output) == 0 {
+		return Result{Output: "(no files matched)", OK: true}
+	}
+	if truncated || matched > offset+len(output) {
+		output = append(output, fmt.Sprintf("[more matches; continue with offset=%d]", offset+len(output)))
+	}
+	return Result{Output: strings.Join(output, "\n"), OK: true}
+}
+
 func humanSize(size int64) string {
 	switch {
 	case size < 1024:
@@ -618,8 +785,32 @@ func (w *Workspace) Search(pattern, path string) Result {
 	return w.SearchContext(context.Background(), pattern, path)
 }
 
+type SearchOptions struct {
+	FileGlob string
+	ContextLines int
+}
+
 func (w *Workspace) SearchContext(ctx context.Context, pattern, path string) Result {
-	if ctx == nil { ctx = context.Background() }
+	return w.SearchContextWithOptions(ctx, pattern, path, SearchOptions{})
+}
+
+func (w *Workspace) SearchContextWithOptions(ctx context.Context, pattern, path string, options SearchOptions) Result {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if strings.HasPrefix(pattern, "literal:") {
+		pattern = regexp.QuoteMeta(strings.TrimPrefix(pattern, "literal:"))
+	}
+	fileGlob := strings.TrimSpace(options.FileGlob)
+	if fileGlob == "" {
+		fileGlob = "**"
+	}
+	if _, err := globPathMatch(fileGlob, "validation.txt"); err != nil {
+		return Result{Output: "invalid file glob: " + err.Error(), OK: false}
+	}
+	contextLines := options.ContextLines
+	if contextLines < 0 { contextLines = 0 }
+	if contextLines > 3 { contextLines = 3 }
 	if !w.AuthorizeContext(ctx, "search", path, false) || ctx.Err() != nil {
 		return Result{Output: "PERMISSION_DENIED: search", OK: false}
 	}
@@ -632,7 +823,7 @@ func (w *Workspace) SearchContext(ctx context.Context, pattern, path string) Res
 		return Result{Output: err.Error(), OK: false}
 	}
 	var hits []string
-	var scannedFiles, skippedFiles int
+	var scannedFiles, skippedFiles, matchedLines int
 	var scannedBytes int64
 	truncated := false
 	stop := fmt.Errorf("search budget reached")
@@ -650,9 +841,21 @@ func (w *Workspace) SearchContext(ctx context.Context, pattern, path string) Res
 			}
 			return nil
 		}
-		if scannedFiles >= maxSearchFiles || scannedBytes >= maxSearchTotalBytes || len(hits) >= maxSearchMatches {
+		if scannedFiles >= maxSearchFiles || scannedBytes >= maxSearchTotalBytes || matchedLines >= maxSearchMatches {
 			truncated = true
 			return stop
+		}
+		relSearchPath, relErr := filepath.Rel(p, name)
+		if relErr != nil {
+			skippedFiles++
+			return nil
+		}
+		matchesGlob, globErr := globPathMatch(fileGlob, relSearchPath)
+		if globErr != nil {
+			return globErr
+		}
+		if !matchesGlob {
+			return nil
 		}
 		info, err := d.Info()
 		if err != nil || !info.Mode().IsRegular() || info.Size() > maxSearchFileBytes {
@@ -690,13 +893,25 @@ func (w *Workspace) SearchContext(ctx context.Context, pattern, path string) Res
 			skippedFiles++
 			return nil
 		}
-		for i, line := range strings.Split(string(b), "\n") {
-			if rx.MatchString(line) {
-				hits = append(hits, fmt.Sprintf("%s:%d:%s", rel(w.workspaceRoot(), name), i+1, trim(line)))
-				if len(hits) >= maxSearchMatches {
-					truncated = true
-					return stop
-				}
+		fileLines := strings.Split(string(b), "\n")
+		emitted := make(map[int]bool)
+		for i, line := range fileLines {
+			if !rx.MatchString(line) { continue }
+			matchedLines++
+			start := i - contextLines
+			if start < 0 { start = 0 }
+			end := i + contextLines
+			if end >= len(fileLines) { end = len(fileLines)-1 }
+			for lineIndex := start; lineIndex <= end; lineIndex++ {
+				if emitted[lineIndex] { continue }
+				emitted[lineIndex] = true
+				marker := "-"
+				if rx.MatchString(fileLines[lineIndex]) { marker = ":" }
+				hits = append(hits, fmt.Sprintf("%s:%d%s%s", rel(w.workspaceRoot(), name), lineIndex+1, marker, trim(fileLines[lineIndex])))
+			}
+			if matchedLines >= maxSearchMatches {
+				truncated = true
+				return stop
 			}
 		}
 		return nil
