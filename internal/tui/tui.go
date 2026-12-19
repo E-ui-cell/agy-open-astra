@@ -137,7 +137,7 @@ var commandNames = []string{
 	"/max-turns", "/permissions", "/plan", "/planning", "/plugin", "/plugins", "/quit",
 	"/remote-control", "/rename", "/resume", "/rewind", "/schedule", "/settings", "/branch",
 	"/sandbox", "/skills", "/statusline", "/system-prompt", "/switch", "/tasks", "/theme", "/teamwork", "/teamwork-preview", "/teamwork-recover", "/temperature",
-	"/title", "/undo", "/usage", "/quota", "/verbose", "/voice", "/record", "/browser", "/tools",
+	"/title", "/undo", "/usage", "/quota", "/verbose", "/voice", "/record", "/browser", "/tools", "/thoughts",
 }
 
 var commandDescription = map[string]string{
@@ -198,6 +198,7 @@ var commandDescription = map[string]string{
 	"/switch": "Alias for /resume",
 	"/theme": "Select color theme; terminal uses your terminal's default foreground/background and configured ANSI 16-color palette",
 	"/tools": "Enable or disable built-in tool groups and individual tools",
+	"/thoughts": "Collapse or expand provider thought summaries in the transcript",
 	"/tasks": "Open scheduled task manager",
 	"/teamwork": "Run a collaborative team task",
 	"/teamwork-preview": "Preview a worker plan without executing it",
@@ -272,6 +273,7 @@ type UI struct {
 	resize chan os.Signal
 
 	showStatus bool
+	showThoughtDetails bool
 	title      bool
 	mouseMode  bool
 	trajectory      bool
@@ -1613,7 +1615,12 @@ func (u *UI) handleEvent(ev uiEvent) {
 		u.handleLineEvent(ev)
 		return
 	}
-	switch ev.kind {
+ 	switch ev.kind {
+	case "thought_summary":
+		if strings.TrimSpace(ev.output) != "" {
+			u.lines = append(u.lines, message{kind: "thought", text: ev.output})
+			u.visualCacheValid = false
+		}
 	case "text_delta":
 		if ev.text != "" {
 			u.appendStreamText(ev.text)
@@ -1760,6 +1767,11 @@ func runCompletionNotice(ok bool, output string) (kind, text string, show bool) 
 
 func (u *UI) handleLineEvent(ev uiEvent) {
 	switch ev.kind {
+	case "thought_summary":
+		if summary := strings.TrimSpace(ev.output); summary != "" {
+			u.lines = append(u.lines, message{kind: "thought", text: summary})
+			u.termWrite(u.paint("thought", thoughtPreview(summary)) + "\n")
+		}
 	case "text_delta":
 		if ev.text != "" {
 			u.appendStreamText(ev.text)
@@ -2631,6 +2643,8 @@ func (u *UI) command(raw string, ctx context.Context) {
 			u.clearPrompt()
 			u.renderLineOverlay()
 		}
+	case "/thoughts":
+		u.setThoughtDetails(arg)
 	case "/exit", "/quit":
 		u.exit = true
 	case "/keybindings":
@@ -5894,6 +5908,49 @@ func (u *UI) renderPromptOnly(cols int) {
 	_, _ = os.Stdout.Write([]byte(b.String()))
 }
 
+func thoughtPreview(text string) string {
+	first := strings.TrimSpace(strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")[0])
+	if first == "" {
+		first = "Reasoning summary"
+	}
+	if len([]rune(first)) > 100 {
+		first = string([]rune(first)[:97]) + "…"
+	}
+	return "◇ Thought summary · " + first + "  (/thoughts to expand)"
+}
+
+func (u *UI) setThoughtDetails(argument string) {
+	argument = strings.ToLower(strings.TrimSpace(argument))
+	switch argument {
+	case "on", "show", "expand":
+		u.showThoughtDetails = true
+	case "off", "hide", "collapse":
+		u.showThoughtDetails = false
+	case "":
+		u.showThoughtDetails = !u.showThoughtDetails
+	default:
+		u.notifyMessage("error", "usage: /thoughts [on|off]")
+		return
+	}
+	state := "collapsed"
+	if u.showThoughtDetails {
+		state = "expanded"
+	}
+	if u.lineMode {
+		u.notifyMessage("info", "Thought summaries are now "+state+". Existing scrollback cannot be redrawn; new summaries use this setting.")
+		return
+	}
+	u.visualCacheValid = false
+	u.render()
+}
+
+func (u *UI) transcriptMessageLines(line message, cols int) []message {
+	if line.kind == "thought" && !u.showThoughtDetails {
+		line.text = thoughtPreview(line.text)
+	}
+	return renderedMessageLines(line.kind, line.text, cols, u.col)
+}
+
 func (u *UI) visualLines(cols int) []message {
 	sourceLen := len(u.lines)
 	lastText, lastKind := "", ""
@@ -5920,7 +5977,7 @@ func (u *UI) visualLines(cols int) []message {
 		u.visualCacheLines == sourceLen {
 		u.visualCache = u.visualCache[:u.visualCacheLastStart]
 		if sourceLen > 0 {
-			for _, wrapped := range renderedMessageLines(lastKind, lastText, cols, u.col) {
+			for _, wrapped := range u.transcriptMessageLines(message{kind: lastKind, text: lastText}, cols) {
 				u.visualCache = append(u.visualCache, message{kind: lastKind, text: wrapped})
 			}
 		}
@@ -5931,7 +5988,7 @@ func (u *UI) visualLines(cols int) []message {
 			if i == sourceLen-1 {
 				u.visualCacheLastStart = len(u.visualCache)
 			}
-			for _, wrapped := range renderedMessageLines(line.kind, line.text, cols, u.col) {
+			for _, wrapped := range u.transcriptMessageLines(line, cols) {
 				u.visualCache = append(u.visualCache, message{kind: line.kind, text: wrapped})
 			}
 		}
@@ -6115,6 +6172,8 @@ func (u *UI) paint(kind, text string) string {
 		return u.col.red + text + u.col.reset
 	case "warning":
 		return u.col.yellow + text + u.col.reset
+	case "thought":
+		return u.col.dim + text + u.col.reset
 	case "tool-output":
 		return u.col.toolOutput + text + u.col.reset
 	case "hint", "dim":
