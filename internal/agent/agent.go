@@ -2017,9 +2017,11 @@ func declarations() []map[string]any {
 			"start_line": map[string]any{"type": "integer", "description": "1-based first line to read; default 1"},
 			"max_lines":  map[string]any{"type": "integer", "description": "Maximum lines to return, up to 1000; default 1000"},
 		}, []string{"path"}),
-		fn("search", "Search workspace text using a regular expression.", map[string]any{
+		fn("search", "Search text with regex; use literal:prefix for literal matching. Optional glob and context.", map[string]any{
 			"pattern": map[string]any{"type": "string"},
 			"path":    map[string]any{"type": "string"},
+			"file_glob": map[string]any{"type": "string"},
+			"context_lines": map[string]any{"type": "integer"},
 		}, []string{"pattern"}),
 		fn("write_file", "Write a complete UTF-8 text file.", map[string]any{
 			"path":    map[string]any{"type": "string"},
@@ -2598,7 +2600,10 @@ func (a *Agent) callToolWithMCPActivation(ctx context.Context, name string, args
 		maxLines, _ := args["max_lines"].(float64)
 		return a.runReadFileWithArtifacts(ctx, s("path"), int(startLine), int(maxLines))
 	case "search":
-		return a.tools.SearchContext(ctx, s("pattern"), s("path"))
+		contextLines, _ := args["context_lines"].(float64)
+		return a.tools.SearchContextWithOptions(ctx, s("pattern"), s("path"), tools.SearchOptions{
+			FileGlob: s("file_glob"), ContextLines: int(contextLines),
+		})
 	case "read_tool_output":
 		if a.history == nil {
 			return tools.Result{Output: "session artifact storage is unavailable", OK: false}
