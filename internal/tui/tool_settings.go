@@ -19,6 +19,7 @@ var builtInToolSwitches = []toolSwitchOption{
 	{name: "read_file", group: "files", label: "Read file"},
 	{name: "write_file", group: "files", label: "Write file"},
 	{name: "edit_file", group: "files", label: "Edit file"},
+	{name: "apply_patch", group: "files", label: "Apply patch"},
 	{name: "search", group: "search", label: "Search files"},
 	{name: "shell", group: "shell", label: "Shell command"},
 	{name: "web_search", group: "web", label: "Web search"},
