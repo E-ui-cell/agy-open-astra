@@ -209,79 +209,6 @@ var commandDescription = map[string]string{
 }
 
 var permissionModeNames = []string{"disable", "read-only", "workspace-write", "ask", "autopilot"}
-type settingsGroup struct {
-	id          string
-	title       string
-	parent      string
-	description string
-	keys        []string
-}
-
-var settingsGroups = []settingsGroup{
-	{id: "provider", title: "Provider & credentials", description: "Select the active model provider and manage its authentication.", keys: []string{"modelProvider", "credentials", "modelBaseURL"}},
-	{id: "model", title: "Model & reasoning", description: "Select the active model and reasoning options. Search backend is configured per model in the model picker.", keys: []string{"model", "effort", "temperature"}},
-	{id: "verbose", title: "Verbose output", description: "Independently control visible tool results and provider thought summaries.", keys: []string{"verboseTools", "verboseNVIDIA", "verboseGemini", "showThoughts"}},
-	{id: "rate-limits", title: "API rate limits", description: "Provider-specific request pacing, token budgets and retry behavior."},
-	{id: "nvidia", title: "NVIDIA API Catalog", parent: "rate-limits", keys: []string{"nvidiaRPM", "nvidiaTPM", "nvidiaMaxOutputTokens", "nvidiaRetryOn429", "nvidiaMaxBackoff"}},
-	{id: "groq", title: "Groq API", parent: "rate-limits", keys: []string{"groqRPM", "groqRPD", "groqITPM", "groqOTPM", "groqTPM", "groqTPD", "groqMaxOutputTokens", "groqRetryOn429", "groqMaxBackoff"}},
-	{id: "model-filters", title: "Provider model filters", description: "Persistent search filters for each provider's model catalogue."},
-	{id: "filter-gemini", title: "Google Antigravity", parent: "model-filters", keys: []string{"modelFilter:gemini"}},
-	{id: "filter-gemini-api", title: "Gemini Developer API", parent: "model-filters", keys: []string{"modelFilter:gemini-api"}},
-	{id: "filter-ai-studio", title: "Google AI Studio", parent: "model-filters", keys: []string{"modelFilter:ai-studio"}},
-	{id: "filter-gemini-live", title: "Gemini Live", parent: "model-filters", keys: []string{"modelFilter:gemini-live"}},
-	{id: "filter-openai", title: "ChatGPT", parent: "model-filters", keys: []string{"modelFilter:openai"}},
-	{id: "filter-openai-api", title: "OpenAI API", parent: "model-filters", keys: []string{"modelFilter:openai-api"}},
-	{id: "filter-openai-compatible", title: "OpenAI-compatible", parent: "model-filters", keys: []string{"modelFilter:openai-compatible"}},
-	{id: "filter-openrouter", title: "OpenRouter", parent: "model-filters", keys: []string{"modelFilter:openrouter"}},
-	{id: "filter-groq", title: "Groq", parent: "model-filters", keys: []string{"modelFilter:groq"}},
-	{id: "filter-nvidia", title: "NVIDIA", parent: "model-filters", keys: []string{"modelFilter:nvidia"}},
-	{id: "filter-json", title: "All filters · JSON", parent: "model-filters", keys: []string{"modelFilters"}},
-	{id: "session", title: "Session & execution limits", description: "History compression, context management, request limits and teamwork concurrency.", keys: []string{"sessionCompression", "contextWindowTokens", "contextOutputReserveTokens", "contextSafetyHeadroomTokens", "maxTurns", "maxToolCalls", "maxRunSeconds", "maxWorkers"}},
-	{id: "mcp", title: "MCP integrations", description: "Global control of remote MCP server processes and tool discovery.", keys: []string{"mcpEnabled"}},
-	{id: "permissions", title: "Permissions & security", description: "Control tool access, workspace boundaries and command approvals.", keys: []string{"approvalMode", "approvalRules", "enableTerminalSandbox", "allowNonWorkspaceAccess"}},
-	{id: "safety", title: "Gemini safety filters", description: "Provider-side content safety thresholds for Gemini API models.", keys: []string{"safetySettings:HARM_CATEGORY_HARASSMENT", "safetySettings:HARM_CATEGORY_HATE_SPEECH", "safetySettings:HARM_CATEGORY_SEXUALLY_EXPLICIT", "safetySettings:HARM_CATEGORY_DANGEROUS_CONTENT"}},
-	{id: "interface", title: "Interface & appearance", description: "Themes, terminal behavior, status, notifications and tool output.", keys: []string{"theme", "colorScheme", "altScreenMode", "streamingMode", "notifications", "showTips", "verbosity", "runningLightSpeed", "showStatus", "trajectory", "mouseMode"}},
-	{id: "editor", title: "External editor", description: "Configure the editor used for prompts and file editing.", keys: []string{"editor", "editorMode"}},
-	{id: "keyboard", title: "Keyboard shortcuts", description: "Remap or unbind interactive TUI actions.", keys: []string{"hotkeys"}},
-	{id: "system", title: "System prompt", description: "Edit the additional system instruction sent to the model.", keys: []string{"systemPrompt"}},
-}
-
-func settingsGroupByID(id string) (settingsGroup, bool) {
-	for _, group := range settingsGroups {
-		if group.id == id {
-			return group, true
-		}
-	}
-	return settingsGroup{}, false
-}
-
-func settingsGroupChildren(parent string) []settingsGroup {
-	var children []settingsGroup
-	for _, group := range settingsGroups {
-		if group.parent == parent {
-			children = append(children, group)
-		}
-	}
-	return children
-}
-
-func settingsGroupPath(id string) string {
-	group, ok := settingsGroupByID(id)
-	if !ok {
-		return "Configuration"
-	}
-	var parts []string
-	for ok {
-		parts = append([]string{group.title}, parts...)
-		if group.parent == "" {
-			break
-		}
-		group, ok = settingsGroupByID(group.parent)
-	}
-	return "Configuration › " + strings.Join(parts, " › ")
-}
-
-
 type UI struct {
 	agent *agent.Agent
 	cfg   config.Config
@@ -3387,69 +3314,58 @@ func (u *UI) backOverlay() {
 }
 
 func (u *UI) buildSettingsOverlay() *overlay {
-	groups := settingsGroupChildren("")
-	items := make([]string, 0, len(groups))
-	values := make([]string, 0, len(groups))
-	for _, group := range groups {
-		items = append(items, group.title)
-		values = append(values, group.id)
+	categories := config.SettingCategories()
+	items := make([]string, 0, len(categories))
+	values := make([]string, 0, len(categories))
+	for _, category := range categories {
+		hasSettings := false
+		for _, field := range config.Settings() {
+			if field.Category == category.ID {
+				hasSettings = true
+				break
+			}
+		}
+		if !hasSettings {
+			continue
+		}
+		items = append(items, category.Title)
+		values = append(values, category.ID)
 	}
 	return &overlay{
 		title:  "Configuration",
 		items:  items,
 		values: values,
 		kind:   "settings",
-		footer: "j/k or ↑/↓ move · Enter open · Esc close",
+		footer: " / search · j/k or ↑/↓ move · Enter open · Esc close",
 	}
 }
 
 func (u *UI) buildSettingsCategoryOverlay(id string) *overlay {
-	group, ok := settingsGroupByID(id)
+	category, ok := config.SettingCategoryByID(id)
 	if !ok {
 		return &overlay{title: "Configuration", items: []string{"(unknown settings section)"}, kind: "info", footer: "Esc back"}
 	}
-	children := settingsGroupChildren(id)
-	if len(children) > 0 {
-		items := make([]string, 0, len(children))
-		values := make([]string, 0, len(children))
-		for _, child := range children {
-			items = append(items, child.title)
-			values = append(values, child.id)
-		}
-		return &overlay{
-			title:      settingsGroupPath(id),
-			items:      items,
-			values:     values,
-			settingKey: id,
-			kind:       "settings-category",
-			footer:     "j/k or ↑/↓ move · Enter open · Esc back",
-		}
-	}
-
 	fields := config.Settings()
-	items := make([]string, 0, len(group.keys))
-	keys := make([]string, 0, len(group.keys))
-	for _, key := range group.keys {
-		for _, field := range fields {
-			if field.Key != key {
-				continue
-			}
-			value, err := config.SettingValue(u.cfg, field.Key)
-			if err != nil {
-				value = "unavailable"
-			}
-			items = append(items, fmt.Sprintf("%-30s %s", field.Label, settingValueLabel(field, value)))
-			keys = append(keys, field.Key)
-			break
+	items := make([]string, 0, len(fields))
+	keys := make([]string, 0, len(fields))
+	for _, field := range fields {
+		if field.Category != id {
+			continue
 		}
+		value, err := config.SettingValue(u.cfg, field.Key)
+		if err != nil {
+			value = "unavailable"
+		}
+		items = append(items, fmt.Sprintf("%-30s %s", field.Label, settingValueLabel(field, value)))
+		keys = append(keys, field.Key)
 	}
 	return &overlay{
-		title:      settingsGroupPath(id),
+		title:      "Configuration › " + category.Title,
 		items:      items,
 		keys:       keys,
 		settingKey: id,
 		kind:       "settings-category",
-		footer:     "j/k or ↑/↓ move · Enter edit · Esc back",
+		footer:     category.Description + " · / search · Enter edit · Esc back",
 	}
 }
 
