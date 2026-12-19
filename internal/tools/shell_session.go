@@ -259,7 +259,7 @@ func (s *persistentShellSession) runFramed(ctx context.Context, input, marker st
 						code = s.command.ProcessState.ExitCode()
 					}
 					message := fmt.Sprintf("exit status %d", code)
-					if preview.Len() > 0 {
+					if preview.String() != "" {
 						message = strings.TrimRight(preview.String(), "\r\n") + "\n" + message
 					}
 					return Result{Output: message, OK: false, ExitCode: code, HasExitCode: true}, fmt.Errorf("%s session exited", s.backend)
