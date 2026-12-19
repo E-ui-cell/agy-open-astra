@@ -92,7 +92,11 @@ func TestReadFileLinesWithCaptureRetainsAllSelectedLines(t *testing.T) {
 		t.Fatalf("ReadFileLinesWithCapture failed: %s", result.Output)
 	}
 	if captured.String() != expected {
-		t.Fatalf("captured bytes=%d, want %d; final bytes=%q", captured.Len(), len(expected), captured.String()[captured.Len()-min(32, captured.Len()):])
+		tailStart := captured.Len() - 32
+		if tailStart < 0 {
+			tailStart = 0
+		}
+		t.Fatalf("captured bytes=%d, want %d; final bytes=%q", captured.Len(), len(expected), captured.String()[tailStart:])
 	}
 	if !strings.Contains(result.Output, "[output truncated at") {
 		t.Fatalf("large inline output was not bounded: %d bytes", len(result.Output))
