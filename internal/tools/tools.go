@@ -69,7 +69,7 @@ func RequiresShellMutationApproval(command string) bool {
 	if err != nil || len(args) == 0 {
 		return true
 	}
-	name := filepath.Base(args[0])
+	name := normalizeCommandBase(args[0])
 	switch name {
 	case "date":
 		for _, arg := range args[1:] {
@@ -418,8 +418,7 @@ func (w *Workspace) safe(path string) (string, error) {
 	}
 
 	if w.EnforceWorkspaceBoundary || (NormalizeApprovalMode(w.ApprovalMode) != ModeAuto && !w.AllowNonWorkspaceAccess) {
-		rel, relErr := filepath.Rel(root, resolved)
-		if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		if !pathWithinRoot(root, resolved) {
 			return "", fmt.Errorf("path escapes workspace")
 		}
 	}
@@ -993,18 +992,21 @@ func (w *Workspace) restrictedShell(ctx context.Context, command string) Result 
 	if len(args) == 0 {
 		return Result{Output: "empty command", OK: false}
 	}
-	name := args[0]
-	if filepath.Base(name) != name {
-		return Result{Output: "PERMISSION_DENIED: executable paths are not allowed in workspace mode", OK: false}
+	if err := isPlatformBlockedProcess(args[0]); err != nil {
+		return Result{Output: "PERMISSION_DENIED: " + err.Error(), OK: false}
 	}
-	if !workspaceCommands[name] {
-		return Result{Output: "PERMISSION_DENIED: workspace mode allows only basic read commands, git and gh; sudo and arbitrary shell commands are disabled", OK: false}
+	name := normalizeCommandBase(args[0])
+	if !platformWorkspaceCommands[name] {
+		return Result{Output: "PERMISSION_DENIED: workspace mode allows only the platform's read-command allowlist, git and gh; arbitrary shell commands are disabled", OK: false}
 	}
 	if err := validateWorkspaceCommand(name, args[1:]); err != nil {
 		return Result{Output: "PERMISSION_DENIED: " + err.Error(), OK: false}
 	}
 	if err := w.validateCommandPaths(name, args[1:]); err != nil {
 		return Result{Output: "PERMISSION_DENIED: " + err.Error(), OK: false}
+	}
+	if result, handled := platformBuiltIn(w, name, args[1:]); handled {
+		return result
 	}
 
 	// Workspace mode allows a narrow executable set, but Git/GitHub state
@@ -1015,22 +1017,13 @@ func (w *Workspace) restrictedShell(ctx context.Context, command string) Result 
 		}
 	}
 
-	executable, err := restrictedExecutable(name)
+	executable, err := platformExecutable(name)
 	if err != nil {
 		return Result{Output: err.Error(), OK: false}
 	}
 	commandArgs := args[1:]
 	if name == "git" {
-		gitArgs := []string{
-			"-c", "core.hooksPath=/dev/null",
-			"-c", "core.fsmonitor=false",
-			"-c", "core.pager=cat",
-			"-c", "core.editor=/bin/false",
-			"-c", "commit.gpgsign=false",
-			"-c", "credential.helper=",
-			"-c", "diff.external=",
-		}
-		commandArgs = append(gitArgs, commandArgs...)
+		commandArgs = platformGitArguments(name, commandArgs)
 	}
 	var cmd *exec.Cmd
 	if w.EnableTerminalSandbox {
@@ -1049,8 +1042,8 @@ func (w *Workspace) restrictedShell(ctx context.Context, command string) Result 
 		}
 	} else {
 		cmd = exec.CommandContext(ctx, executable, commandArgs...)
-		cmd.Dir = w.Root
-		cmd.Env = commandEnvironment(true)
+		cmd.Dir = w.workspaceRoot()
+		cmd.Env = platformCommandEnvironment(true)
 	}
 	isolateNonInteractiveCommand(cmd)
 	return w.collectBoundedCommand(cmd, ctx, nil)
