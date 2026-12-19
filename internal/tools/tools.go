@@ -4,10 +4,13 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -15,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -489,6 +493,191 @@ func (w *Workspace) ListFilesContext(ctx context.Context, path string) Result {
 	return Result{Output: strings.Join(out, "\n"), OK: true}
 }
 
+var skippedFindDirectories = map[string]bool{
+	".git": true, ".agy": true, ".venv": true, "venv": true,
+	"node_modules": true, "vendor": true, "target": true, "dist": true,
+	"build": true, ".cache": true, "__pycache__": true, ".tox": true,
+}
+
+// globPathMatch matches slash-separated repository paths. A ** segment matches
+// zero or more path segments; a single * or ? never crosses a directory edge.
+func globPathMatch(pattern, name string) (bool, error) {
+	pattern = strings.Trim(filepath.ToSlash(strings.TrimSpace(pattern)), "/")
+	name = strings.Trim(filepath.ToSlash(name), "/")
+	if pattern == "" || pattern == "**" {
+		return true, nil
+	}
+	parts := strings.Split(pattern, "/")
+	for _, part := range parts {
+		if part == "**" {
+			continue
+		}
+		if _, err := path.Match(part, ""); err != nil {
+			return false, err
+		}
+	}
+	if len(parts) == 1 {
+		return path.Match(parts[0], path.Base(name))
+	}
+	type pair struct{ p, n int }
+	memo := make(map[pair]bool)
+	seen := make(map[pair]bool)
+	var match func(int, int) (bool, error)
+	match = func(pi, ni int) (bool, error) {
+		key := pair{pi, ni}
+		if seen[key] {
+			return memo[key], nil
+		}
+		seen[key] = true
+		var ok bool
+		if pi == len(parts) {
+			ok = ni == len(strings.Split(name, "/"))
+		} else if parts[pi] == "**" {
+			var err error
+			ok, err = match(pi+1, ni)
+			if err == nil && !ok {
+				nameParts := strings.Split(name, "/")
+				if ni < len(nameParts) {
+					ok, err = match(pi, ni+1)
+				}
+			}
+			if err != nil {
+				return false, err
+			}
+		} else {
+			nameParts := strings.Split(name, "/")
+			if ni < len(nameParts) {
+				segmentMatch, err := path.Match(parts[pi], nameParts[ni])
+				if err != nil {
+					return false, err
+				}
+				if segmentMatch {
+					ok, err = match(pi+1, ni+1)
+					if err != nil {
+						return false, err
+					}
+				}
+			}
+		}
+		memo[key] = ok
+		return ok, nil
+	}
+	return match(0, 0)
+}
+
+// FindFilesContext recursively discovers workspace files using a bounded glob
+// query. offset/maxResults provide stable continuation without returning a
+// repository-sized tree in one model context window.
+func (w *Workspace) FindFilesContext(ctx context.Context, root, pattern string, maxDepth, maxResults, offset int, includeHidden bool) Result {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !w.AuthorizeContext(ctx, "find_files", root, false) || ctx.Err() != nil {
+		return Result{Output: "PERMISSION_DENIED: find_files", OK: false}
+	}
+	if pattern == "" {
+		pattern = "**"
+	}
+	if maxDepth <= 0 {
+		maxDepth = 12
+	}
+	if maxDepth > 32 {
+		maxDepth = 32
+	}
+	if maxResults <= 0 {
+		maxResults = 100
+	}
+	if maxResults > 500 {
+		maxResults = 500
+	}
+	if offset < 0 {
+		return Result{Output: "offset must be zero or greater", OK: false}
+	}
+	base, err := w.safe(root)
+	if err != nil {
+		return Result{Output: err.Error(), OK: false}
+	}
+	// Validate the glob before walking, including on an empty directory.
+	if _, err := globPathMatch(pattern, "validation.txt"); err != nil {
+		return Result{Output: "invalid file glob: " + err.Error(), OK: false}
+	}
+	var out []string
+	matched := 0
+	truncated := false
+	walkErr := filepath.WalkDir(base, func(name string, entry os.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if walkErr != nil {
+			return nil
+		}
+		if name != base && entry.IsDir() {
+			if skippedFindDirectories[entry.Name()] || (!includeHidden && strings.HasPrefix(entry.Name(), ".")) {
+				return filepath.SkipDir
+			}
+			relPath, err := filepath.Rel(base, name)
+			if err != nil {
+				return err
+			}
+			depth := len(strings.Split(filepath.ToSlash(relPath), "/"))
+			if depth >= maxDepth {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		if !includeHidden && strings.HasPrefix(entry.Name(), ".") {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			return nil
+		}
+		relSearch, err := filepath.Rel(base, name)
+		if err != nil {
+			return err
+		}
+		matchedGlob, err := globPathMatch(pattern, relSearch)
+		if err != nil {
+			return err
+		}
+		if !matchedGlob {
+			return nil
+		}
+		if _, err := w.safe(name); err != nil {
+			return nil
+		}
+		matched++
+		if matched <= offset {
+			return nil
+		}
+		if len(out) >= maxResults {
+			truncated = true
+			return filepath.SkipAll
+		}
+		out = append(out, fmt.Sprintf("%s (%s, %s)", rel(w.workspaceRoot(), name), humanSize(info.Size()), info.ModTime().Format("2006-01-02 15:04")))
+		return nil
+	})
+	if walkErr != nil && !errors.Is(walkErr, filepath.SkipAll) && !errors.Is(walkErr, context.Canceled) {
+		return Result{Output: "file discovery stopped: " + walkErr.Error(), OK: false}
+	}
+	if err := ctx.Err(); err != nil {
+		return Result{Output: err.Error(), OK: false}
+	}
+	if len(out) == 0 {
+		return Result{Output: "(no files matched)", OK: true}
+	}
+	if truncated || matched > offset+len(out) {
+		out = append(out, fmt.Sprintf("[more matches; continue with offset=%d]", offset+len(out)))
+	}
+	return Result{Output: strings.Join(out, "\n"), OK: true}
+}
+
 func humanSize(size int64) string {
 	switch {
 	case size < 1024:
@@ -716,13 +905,24 @@ func (w *Workspace) SearchContext(ctx context.Context, pattern, path string) Res
 }
 
 func (w *Workspace) EditFile(path, oldText, newText string, replaceAll bool) Result {
-	return w.EditFileContext(context.Background(), path, oldText, newText, replaceAll)
+	return w.EditFileWithHashContext(context.Background(), path, oldText, newText, replaceAll, "")
 }
 
 func (w *Workspace) EditFileContext(ctx context.Context, path, oldText, newText string, replaceAll bool) Result {
-	if ctx == nil { ctx = context.Background() }
+	return w.EditFileWithHashContext(ctx, path, oldText, newText, replaceAll, "")
+}
+
+// EditFileWithHashContext performs a unique exact-text edit and atomically
+// replaces the file. expectedSHA256, when supplied, prevents stale model edits.
+func (w *Workspace) EditFileWithHashContext(ctx context.Context, path, oldText, newText string, replaceAll bool, expectedSHA256 string) Result {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if !w.AuthorizeContext(ctx, "edit_file", path, true) || ctx.Err() != nil {
 		return Result{Output: "PERMISSION_DENIED: edit_file", OK: false}
+	}
+	if oldText == "" {
+		return Result{Output: "old_text must not be empty", OK: false}
 	}
 	p, err := w.safe(path)
 	if err != nil {
@@ -732,9 +932,20 @@ func (w *Workspace) EditFileContext(ctx context.Context, path, oldText, newText 
 	if err != nil {
 		return Result{Output: err.Error(), OK: false}
 	}
+	if !info.Mode().IsRegular() {
+		return Result{Output: "edit_file only supports regular files", OK: false}
+	}
 	data, err := os.ReadFile(p)
 	if err != nil {
 		return Result{Output: err.Error(), OK: false}
+	}
+	if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
+		return Result{Output: "refusing to edit a binary or non-UTF-8 file", OK: false}
+	}
+	originalHash := sha256.Sum256(data)
+	originalHashHex := hex.EncodeToString(originalHash[:])
+	if expectedSHA256 != "" && !strings.EqualFold(strings.TrimSpace(expectedSHA256), originalHashHex) {
+		return Result{Output: fmt.Sprintf("file changed since it was read (expected SHA-256 %s, current %s)", expectedSHA256, originalHashHex), OK: false}
 	}
 	text := string(data)
 	count := strings.Count(text, oldText)
@@ -749,19 +960,61 @@ func (w *Workspace) EditFileContext(ctx context.Context, path, oldText, newText 
 	} else {
 		text = strings.Replace(text, oldText, newText, 1)
 	}
-	if err := ctx.Err(); err != nil { return Result{Output: err.Error(), OK: false} }
-	if err := os.WriteFile(p, []byte(text), info.Mode().Perm()); err != nil {
+	if err := ctx.Err(); err != nil {
 		return Result{Output: err.Error(), OK: false}
 	}
-	replaced := 1
-	if replaceAll {
-		replaced = count
+	if err := writeFileAtomicIfUnchanged(ctx, p, []byte(text), info.Mode().Perm(), originalHash); err != nil {
+		return Result{Output: err.Error(), OK: false}
+	}
+	newHash := sha256.Sum256([]byte(text))
+	replaced := count
+	if !replaceAll {
+		replaced = 1
 	}
 	suffix := ""
 	if replaced != 1 {
 		suffix = "s"
 	}
-	return Result{Output: fmt.Sprintf("edited %s (%d replacement%s)", rel(w.workspaceRoot(), p), replaced, suffix), OK: true}
+	return Result{Output: fmt.Sprintf("edited %s (%d replacement%s; SHA-256 %s)", rel(w.workspaceRoot(), p), replaced, suffix, hex.EncodeToString(newHash[:])), OK: true}
+}
+
+func writeFileAtomicIfUnchanged(ctx context.Context, path string, data []byte, mode os.FileMode, originalHash [32]byte) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".agy-edit-*")
+	if err != nil {
+		return fmt.Errorf("create temporary edit file: %w", err)
+	}
+	tempPath := tmp.Name()
+	defer os.Remove(tempPath)
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("preserve file permissions: %w", err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write temporary edit file: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("flush temporary edit file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close temporary edit file: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	current, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("recheck original file before replacement: %w", err)
+	}
+	if sha256.Sum256(current) != originalHash {
+		return errors.New("file changed while edit was being prepared; refusing to overwrite concurrent changes")
+	}
+	if err := os.Rename(tempPath, path); err != nil {
+		return fmt.Errorf("atomically replace edited file: %w", err)
+	}
+	return nil
 }
 
 func (w *Workspace) WriteFile(path, content string) Result {
