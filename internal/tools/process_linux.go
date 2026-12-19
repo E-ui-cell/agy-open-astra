@@ -12,6 +12,12 @@ import (
 // inheriting AGY's controlling terminal. It also gives each command its own
 // process group so cancellation can stop shell descendants, not only the
 // immediate shell process.
+func isolatePersistentShellCommand(cmd *exec.Cmd) {
+	if cmd != nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	}
+}
+
 func isolateNonInteractiveCommand(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if cmd.Cancel != nil {

@@ -117,7 +117,7 @@ func startPersistentShell(backend, dir string) (*persistentShellSession, error) 
 	cmd.Stdin = stdinR
 	cmd.Stdout = stdoutW
 	cmd.Stderr = stdoutW
-	isolateNonInteractiveCommand(cmd)
+	isolatePersistentShellCommand(cmd)
 	if err := cmd.Start(); err != nil {
 		_ = stdinR.Close()
 		_ = stdinW.Close()

@@ -17,6 +17,12 @@ var winGenerateConsoleCtrlEvent = winProcessKernel32.NewProc("GenerateConsoleCtr
 
 const winCtrlBreakEvent = 1
 
+func isolatePersistentShellCommand(cmd *exec.Cmd) {
+	if cmd != nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP}
+	}
+}
+
 func isolateNonInteractiveCommand(cmd *exec.Cmd) {
 	if cmd == nil {
 		return
