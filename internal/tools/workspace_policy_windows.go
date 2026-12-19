@@ -8,7 +8,38 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"regexp"
 )
+
+
+var platformExplicitApprovalCommands = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)(^|[;&|]\s*)(del|erase|rd|rmdir|format|diskpart)\b`),
+	regexp.MustCompile(`(?i)\b(remove-item|clear-content|set-content|add-content|out-file)\b`),
+	regexp.MustCompile(`(?i)\b(taskkill(?:\.exe)?|tskill(?:\.exe)?|stop-process)\b`),
+	regexp.MustCompile(`(?i)\breg(?:\.exe)?\s+(add|delete|import|restore|unload)\b`),
+}
+
+var platformLifecycleCommands = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)(^|[;&|]\s*)(shutdown(?:\.exe)?|stop-computer|restart-computer|poweroff|halt)\b`),
+}
+
+func platformRequiresExplicitShellApproval(command string) bool {
+	for _, pattern := range platformExplicitApprovalCommands {
+		if pattern.MatchString(command) {
+			return true
+		}
+	}
+	return false
+}
+
+func platformRequiresLifecycleApproval(command string) bool {
+	for _, pattern := range platformLifecycleCommands {
+		if pattern.MatchString(command) {
+			return true
+		}
+	}
+	return false
+}
 
 var platformWorkspaceCommands = map[string]bool{
 	"dir": true, "find": true, "findstr": true, "gh": true, "git": true,

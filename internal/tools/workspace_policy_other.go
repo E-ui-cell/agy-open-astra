@@ -10,6 +10,10 @@ import (
 
 var platformWorkspaceCommands = workspaceCommands
 
+func platformRequiresExplicitShellApproval(command string) bool { return false }
+
+func platformRequiresLifecycleApproval(command string) bool { return false }
+
 func platformExecutable(name string) (string, error) {
 	return restrictedExecutable(name)
 }

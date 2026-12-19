@@ -76,7 +76,7 @@ func RequiresShellMutationApproval(command string) bool {
 	if err != nil || len(args) == 0 {
 		return true
 	}
-	name := filepath.Base(args[0])
+	name := normalizeCommandBase(args[0])
 	switch name {
 	case "date":
 		for _, arg := range args[1:] {
@@ -95,7 +95,7 @@ func RequiresShellMutationApproval(command string) bool {
 		if len(args) < 2 {
 			return true
 		}
-		switch args[1] {
+		switch strings.ToLower(args[1]) {
 		case "status", "log", "diff", "show", "rev-parse", "ls-files",
 			"cat-file", "check-ignore", "describe", "grep":
 			return false
@@ -118,12 +118,12 @@ func RequiresShellMutationApproval(command string) bool {
 		if len(args) < 2 {
 			return true
 		}
-		switch args[1] {
+		switch strings.ToLower(args[1]) {
 		case "status", "search":
 			return false
 		case "repo", "pr", "issue", "run", "release", "workflow":
 			if len(args) >= 3 {
-				switch args[2] {
+				switch strings.ToLower(args[2]) {
 				case "view", "list", "status":
 					return false
 				}
@@ -145,7 +145,7 @@ func RequiresExplicitShellApproval(command string) bool {
 			return true
 		}
 	}
-	return false
+	return platformRequiresExplicitShellApproval(command)
 }
 
 // RequiresLifecycleApproval marks machine power/lifecycle actions for one-time
@@ -156,7 +156,7 @@ func RequiresLifecycleApproval(command string) bool {
 			return true
 		}
 	}
-	return false
+	return platformRequiresLifecycleApproval(command)
 }
 
 type boundedOutput struct {
