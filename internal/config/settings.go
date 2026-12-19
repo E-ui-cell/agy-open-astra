@@ -40,6 +40,7 @@ var settingCategories = []SettingCategory{
 	{ID: "editor", Title: "Editor & input", Description: "Configure the external editor used for prompts and file editing."},
 	{ID: "keyboard", Title: "Keyboard shortcuts", Description: "Remap or unbind interactive TUI actions."},
 	{ID: "system", Title: "System prompt", Description: "Additional system instruction sent to the model."},
+	{ID: "tools", Title: "Tools & integrations", Description: "Enable or disable built-in tools, remote MCP tools and tool groups."},
 }
 
 func SettingCategories() []SettingCategory {

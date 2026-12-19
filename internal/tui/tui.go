@@ -88,6 +88,7 @@ type overlay struct {
 	filter         string
 	filterActive bool
 	searchItems  []string
+	searchTerms  []string
 	searchValues []string
 	searchKeys   []string
 	searchQuery  string
