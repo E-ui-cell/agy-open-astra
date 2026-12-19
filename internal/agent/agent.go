@@ -686,11 +686,11 @@ func (a *Agent) toolUnavailableReason(name string) string {
 	if !a.toolAllowed(name) {
 		return fmt.Sprintf("PERMISSION_DENIED: tool %q is not allowed by role %q", displayName, a.activeRole.Name)
 	}
-	if a.blockFileMutations && (name == "write_file" || name == "edit_file" || name == "mcp") {
+	if a.blockFileMutations && (name == "write_file" || name == "edit_file" || name == "apply_patch" || name == "mcp") {
 		return "PERMISSION_DENIED: isolated non-writer worker cannot edit files"
 	}
 	if a.activeRole.IsReadOnly() && !a.unrestricted() &&
-		(name == "write_file" || name == "edit_file" || name == "shell" || name == "mcp") {
+		(name == "write_file" || name == "edit_file" || name == "apply_patch" || name == "shell" || name == "mcp") {
 		return fmt.Sprintf("PERMISSION_DENIED: role %q is read-only", a.activeRole.Name)
 	}
 	return ""

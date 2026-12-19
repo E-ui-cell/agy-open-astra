@@ -18,6 +18,7 @@ import (
 )
 
 const maxPersistentShellEvents = 128
+const maxPersistentShellLineBytes = 1 << 20
 
 type shellOutputLine struct {
 	text string
@@ -174,7 +175,7 @@ func (s *persistentShellSession) readOutput() {
 	// Bound individual lines as well as the retained tool preview. A command
 	// which emits a single unbounded line must not force an unbounded allocation.
 	scanner := bufio.NewScanner(s.stdout)
-	scanner.Buffer(make([]byte, 32<<10), 256<<10)
+	scanner.Buffer(make([]byte, 32<<10), maxPersistentShellLineBytes)
 	for scanner.Scan() {
 		line := scanner.Text() + "\n"
 		select {
@@ -185,7 +186,7 @@ func (s *persistentShellSession) readOutput() {
 	}
 	if err := scanner.Err(); err != nil {
 		select {
-		case s.lines <- shellOutputLine{err: fmt.Errorf("shell output line exceeded the 256 KiB reader limit: %w", err)}:
+		case s.lines <- shellOutputLine{err: fmt.Errorf("shell output line exceeded the 1 MiB reader limit: %w", err)}:
 		case <-s.closed:
 		}
 		return
