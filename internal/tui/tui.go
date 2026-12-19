@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -1120,6 +1121,38 @@ func (u *UI) handlePastedKey(key string) bool {
 		return true
 	}
 	return false
+}
+
+func decodeExternalEditorText(data []byte) (string, error) {
+	if bytes.HasPrefix(data, []byte{0xef, 0xbb, 0xbf}) {
+		data = data[3:]
+	}
+	if bytes.HasPrefix(data, []byte{0xff, 0xfe}) {
+		data = data[2:]
+		if len(data)%2 != 0 {
+			return "", fmt.Errorf("UTF-16LE prompt file has an incomplete code unit")
+		}
+		units := make([]uint16, len(data)/2)
+		for i := range units {
+			units[i] = binary.LittleEndian.Uint16(data[i*2:])
+		}
+		return string(utf16.Decode(units)), nil
+	}
+	if bytes.HasPrefix(data, []byte{0xfe, 0xff}) {
+		data = data[2:]
+		if len(data)%2 != 0 {
+			return "", fmt.Errorf("UTF-16BE prompt file has an incomplete code unit")
+		}
+		units := make([]uint16, len(data)/2)
+		for i := range units {
+			units[i] = binary.BigEndian.Uint16(data[i*2:])
+		}
+		return string(utf16.Decode(units)), nil
+	}
+	if !utf8.Valid(data) {
+		return "", fmt.Errorf("prompt editor returned text that is not UTF-8 or BOM-marked UTF-16")
+	}
+	return string(data), nil
 }
 
 func normalizePastedText(text string) string {
@@ -4961,7 +4994,13 @@ func (u *UI) openEditor() {
 		return
 	}
 	name := f.Name()
-	if _, err := f.WriteString(string(u.input)); err != nil {
+	program := editorName(u.cfg)
+	content := []byte(string(u.input))
+	if runtime.GOOS == "windows" && strings.EqualFold(filepath.Base(program), "notepad.exe") {
+		// Windows 7 Notepad otherwise falls back to the active ANSI code page.
+		content = append([]byte{0xef, 0xbb, 0xbf}, content...)
+	}
+	if _, err := f.Write(content); err != nil {
 		_ = f.Close()
 		_ = os.Remove(name)
 		u.notifyMessage("error", "write prompt editor file: "+err.Error())
@@ -4973,7 +5012,7 @@ func (u *UI) openEditor() {
 		return
 	}
 	defer os.Remove(name)
-	u.suspendAndRun(editorName(u.cfg), []string{name}, name)
+	u.suspendAndRun(program, []string{name}, name)
 }
 
 func (u *UI) suspendAndRun(program string, args []string, editPath string) {
@@ -5041,10 +5080,13 @@ inputDrained:
 	}
 	if editPath != "" {
 		if b, readErr := os.ReadFile(editPath); readErr == nil {
-			text := normalizePastedText(string(b))
-			text = strings.TrimSuffix(text, "\n")
-			u.input = []rune(text)
-			u.cursor = len(u.input)
+			text, decodeErr := decodeExternalEditorText(b)
+			if decodeErr != nil {
+				u.notifyMessage("error", "decode edited prompt file: "+decodeErr.Error())
+			} else {
+				u.input = []rune(normalizePastedText(text))
+				u.cursor = len(u.input)
+			}
 		} else {
 			u.notifyMessage("error", "read edited prompt file: "+readErr.Error())
 		}
