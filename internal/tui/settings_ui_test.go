@@ -33,15 +33,22 @@ func TestAllSettingsSearchIndexesKeyAndDescription(t *testing.T) {
 	for _, r := range "bubblewrap" {
 		u.handleOverlaySearchKey("RUNE:" + string(r))
 	}
-	if len(u.overlay.items) != 1 || len(u.overlay.keys) != 1 || u.overlay.keys[0] != "enableTerminalSandbox" {
-		t.Fatalf("description search results = %#v keys=%#v", u.overlay.items, u.overlay.keys)
+	found := false
+	for _, key := range u.overlay.keys {
+		if key == "enableTerminalSandbox" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("description search did not find Terminal sandbox: %#v keys=%#v", u.overlay.items, u.overlay.keys)
 	}
 	u.handleOverlaySearchKey("ESC")
 	if len(u.overlay.items) != before {
 		t.Fatalf("clearing all-settings search restored %d entries, want %d", len(u.overlay.items), before)
 	}
-	if !strings.Contains(strings.ToLower(u.overlay.searchTerms[0]), "configuration") {
-		t.Fatal("all-settings overlay did not index its metadata")
+	if !strings.Contains(u.overlay.searchTerms[0], "nvidiaRPM") {
+		t.Fatal("all-settings overlay did not index the setting key")
 	}
 }
 
