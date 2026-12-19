@@ -833,7 +833,13 @@ func (w *Workspace) SearchContextWithOptions(ctx context.Context, pattern, path 
 	if _, err := globPathMatch(fileGlob, "validation.txt"); err != nil {
 		return Result{Output: "invalid file glob: " + err.Error(), OK: false}
 	}
-	contextLines := max(0, min(options.ContextLines, 3))
+	contextLines := options.ContextLines
+	if contextLines < 0 {
+		contextLines = 0
+	}
+	if contextLines > 3 {
+		contextLines = 3
+	}
 	if !w.AuthorizeContext(ctx, "search", path, false) || ctx.Err() != nil {
 		return Result{Output: "PERMISSION_DENIED: search", OK: false}
 	}
@@ -923,8 +929,14 @@ func (w *Workspace) SearchContextWithOptions(ctx context.Context, pattern, path 
 				continue
 			}
 			matchedLines++
-			start := max(0, i-contextLines)
-			end := min(len(fileLines)-1, i+contextLines)
+			start := i - contextLines
+			if start < 0 {
+				start = 0
+			}
+			end := i + contextLines
+			if end >= len(fileLines) {
+				end = len(fileLines) - 1
+			}
 			for lineIndex := start; lineIndex <= end; lineIndex++ {
 				if emitted[lineIndex] {
 					continue
