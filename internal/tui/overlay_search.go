@@ -40,7 +40,7 @@ func overlaySearchAvailable(o *overlay) bool {
 		return false
 	}
 	switch o.kind {
-	case "settings", "settings-category", "config-choice", "credential-providers", "credential-actions":
+	case "config-choice", "credential-providers", "credential-actions":
 		return false
 	default:
 		return true
