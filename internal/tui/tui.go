@@ -5222,44 +5222,23 @@ inputDrained:
 func (u *UI) copyLast() {
 	text := strings.TrimSpace(u.agent.LastResponse())
 	if text == "" {
-		u.lines = append(u.lines, message{"warning", "No response to copy"})
+		u.notifyMessage("warning", "No response to copy")
 		return
 	}
-	for _, argv := range [][]string{
-		{"wl-copy"},
-		{"xclip", "-selection", "clipboard"},
-		{"xsel", "--clipboard", "--input"},
-	} {
-		if _, err := exec.LookPath(argv[0]); err != nil {
-			continue
-		}
-		cmd := exec.Command(argv[0], argv[1:]...)
-		cmd.Stdin = strings.NewReader(text)
-		if err := cmd.Run(); err == nil {
-			u.lines = append(u.lines, message{"success", "Copied last response"})
-			return
-		}
+	if err := writeClipboard(text); err != nil {
+		u.notifyMessage("warning", err.Error())
+		return
 	}
-	u.lines = append(u.lines, message{"warning", "Clipboard utility not found"})
+	u.notifyMessage("success", "Copied last response")
 }
 
 func (u *UI) paste() {
-	for _, argv := range [][]string{
-		{"wl-paste"},
-		{"xclip", "-selection", "clipboard", "-o"},
-		{"xsel", "--clipboard", "--output"},
-	} {
-		if _, err := exec.LookPath(argv[0]); err != nil {
-			continue
-		}
-		b, err := exec.Command(argv[0], argv[1:]...).Output()
-		if err != nil {
-			continue
-		}
-		u.insertPastedText(string(b))
+	text, err := readClipboard()
+	if err != nil {
+		u.notifyMessage("warning", err.Error())
 		return
 	}
-	u.notifyMessage("warning", "Clipboard utility not found")
+	u.insertPastedText(text)
 }
 
 func (u *UI) complete() {
@@ -5591,6 +5570,9 @@ func editorName(cfg config.Config) string {
 	}
 	if e := os.Getenv("EDITOR"); e != "" {
 		return e
+	}
+	if runtime.GOOS == "windows" {
+		return "notepad.exe"
 	}
 	return "vi"
 }
@@ -6641,6 +6623,8 @@ func readEscape(r terminalRuneReader) (string, error) {
 		return "ALT-Y", nil
 	case 'o', 'O':
 		return "ALT-O", nil
+	case 'p', 'P':
+		return "ALT-P", nil
 	}
 	if ch != '[' {
 		return "ESC", nil
