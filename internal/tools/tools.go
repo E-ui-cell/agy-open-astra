@@ -1363,6 +1363,9 @@ func (w *Workspace) ShellContext(parent context.Context, command string) Result 
 // ShellContextWithCapture streams the complete combined stdout/stderr stream
 // to capture while keeping only a bounded inline preview in Result.Output.
 func (w *Workspace) ShellContextWithCapture(parent context.Context, command string, capture io.Writer) Result {
+	if parent == nil {
+		parent = context.Background()
+	}
 	if w.TeamWorkerMode {
 		if RequiresLifecycleApproval(command) {
 			return Result{Output: "PERMISSION_DENIED: worker tasks cannot perform machine lifecycle actions", OK: false}

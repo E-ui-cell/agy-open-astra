@@ -3,6 +3,7 @@
 package tools
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -81,7 +82,7 @@ func TestWindowsShellBackendPersistentCMD(t *testing.T) {
 	}
 	defer workspace.CloseShellSession()
 
-	first := workspace.ShellContext(nil, "set AGY_PERSISTENT_SESSION_TEST=retained")
+	first := workspace.ShellContext(context.Background(), "set AGY_PERSISTENT_SESSION_TEST=retained")
 	if !first.OK {
 		t.Fatalf("set persistent variable: %#v", first)
 	}
