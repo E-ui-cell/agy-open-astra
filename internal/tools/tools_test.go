@@ -1061,3 +1061,48 @@ func TestEditFileRejectsBinaryContent(t *testing.T) {
 	result := w.EditFile("binary.bin", "a", "c", false)
 	if result.OK || !strings.Contains(result.Output, "binary") { t.Fatalf("binary edit result = %#v", result) }
 }
+
+func TestApplyPatchAppliesMultipleHunksAndPreservesCRLF(t *testing.T) {
+	root := t.TempDir()
+	w := New(root, ModeAuto)
+	path := filepath.Join(root, "sample.txt")
+	original := []byte("first\r\nremove-me\r\nmiddle\r\nlast\r\n")
+	if err := os.WriteFile(path, original, 0644); err != nil {
+		t.Fatal(err)
+	}
+	patch := "--- a/sample.txt\n+++ b/sample.txt\n@@ -1,3 +1,4 @@\n first\n-remove-me\n+replaced\n+added\n middle\n@@ -4,1 +5,1 @@\n-last\n+LAST\n"
+	result := w.ApplyPatchContext(context.Background(), "sample.txt", patch)
+	if !result.OK {
+		t.Fatalf("apply_patch failed: %s", result.Output)
+	}
+	updated, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "first\r\nreplaced\r\nadded\r\nmiddle\r\nLAST\r\n"
+	if string(updated) != want {
+		t.Fatalf("patched file = %q, want %q", updated, want)
+	}
+}
+
+func TestApplyPatchRejectsContextMismatchWithoutChangingFile(t *testing.T) {
+	root := t.TempDir()
+	w := New(root, ModeAuto)
+	path := filepath.Join(root, "sample.txt")
+	original := []byte("first\nsecond\n")
+	if err := os.WriteFile(path, original, 0644); err != nil {
+		t.Fatal(err)
+	}
+	patch := "--- a/sample.txt\n+++ b/sample.txt\n@@ -1,2 +1,2 @@\n first\n-wrong\n+changed\n"
+	result := w.ApplyPatchContext(context.Background(), "sample.txt", patch)
+	if result.OK || !strings.Contains(result.Output, "mismatch") {
+		t.Fatalf("mismatched patch result = %#v", result)
+	}
+	actual, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(actual) != string(original) {
+		t.Fatalf("failed patch changed original: %q", actual)
+	}
+}
