@@ -1119,8 +1119,8 @@ func TestReadFileReturnsSHA256ForEditPrecondition(t *testing.T) {
 	sum := sha256.Sum256(original)
 	want := hex.EncodeToString(sum[:])
 	read := w.ReadFileLines("hash.txt", 1, 0)
-	if !read.OK || !strings.Contains(read.Output, "[SHA-256: "+want+"]") {
-		t.Fatalf("read_file did not provide the edit precondition hash: %#v", read)
+	if !read.OK || read.FileSHA256 != want {
+		t.Fatalf("read_file did not provide file_sha256 metadata: %#v", read)
 	}
 	edited := w.EditFileWithHashContext(context.Background(), "hash.txt", "beta", "gamma", false, want)
 	if !edited.OK {

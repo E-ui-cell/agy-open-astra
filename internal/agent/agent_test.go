@@ -3119,3 +3119,11 @@ func TestMaybeCompactContextCancelsSlowWorkerBeforeHardLimitFallback(t *testing.
 		t.Fatal("unfinished worker survived synchronous hard-limit fallback")
 	}
 }
+
+func TestToolResultResponseIncludesFileSHA256(t *testing.T) {
+	result := tools.Result{Output: "content", OK: true, FileSHA256: "abc123"}
+	response := toolResultResponse(result)
+	if response["output"] != "content" || response["ok"] != true || response["file_sha256"] != "abc123" {
+		t.Fatalf("tool result response did not preserve structured file hash: %#v", response)
+	}
+}

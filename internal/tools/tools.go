@@ -231,6 +231,7 @@ type Result struct {
 	OutputRef   string
 	OutputBytes int64
 	OutputSHA256 string
+	FileSHA256   string
 }
 
 type ApprovalDecision int
@@ -719,14 +720,6 @@ func sha256FileContext(ctx context.Context, filePath string, limit int64) (strin
 	return hex.EncodeToString(hash.Sum(nil)), true, nil
 }
 
-func appendReadFileHash(result Result, hash string, available bool) Result {
-	if available {
-		result.Output += fmt.Sprintf("\n[SHA-256: %s]", hash)
-	} else {
-		result.Output += fmt.Sprintf("\n[SHA-256 not included: file exceeds %d MiB or changed while hashing]", maxEditableFileBytes>>20)
-	}
-	return result
-}
 
 func (w *Workspace) ReadFileLinesWithCaptureContext(ctx context.Context, path string, startLine, maxLines int, capture io.Writer) Result {
 	if ctx == nil { ctx = context.Background() }
@@ -815,7 +808,11 @@ func (w *Workspace) ReadFileLinesWithCaptureContext(ctx context.Context, path st
 		if truncated {
 			output += fmt.Sprintf("\n[read limited to %d lines / %d bytes; use start_line and max_lines for a specific range]", maxLines, maxReadFileBytes)
 		}
-		return appendReadFileHash(Result{Output: output, OK: true}, fileHash, hashAvailable)
+		result := Result{Output: output, OK: true}
+		if hashAvailable {
+			result.FileSHA256 = fileHash
+		}
+		return result
 	}
 	if truncated {
 		notice := fmt.Sprintf("[read limited to %d lines / %d bytes; use start_line and max_lines for another range]", maxLines, maxReadFileBytes)
@@ -826,7 +823,11 @@ func (w *Workspace) ReadFileLinesWithCaptureContext(ctx context.Context, path st
 			return Result{Output: "cannot capture file limit notice: " + err.Error(), OK: false}
 		}
 	}
-	return appendReadFileHash(Result{Output: inline.String(), OK: true}, fileHash, hashAvailable)
+	result := Result{Output: inline.String(), OK: true}
+	if hashAvailable {
+		result.FileSHA256 = fileHash
+	}
+	return result
 }
 func (w *Workspace) Search(pattern, path string) Result {
 	return w.SearchContext(context.Background(), pattern, path)
