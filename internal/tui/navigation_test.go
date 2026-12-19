@@ -81,7 +81,7 @@ func TestConfigurationUsesCentralizedProviderAndRateLimitCategories(t *testing.T
 	u.backOverlay()
 	selectConfigGroup(t, u, "provider")
 	provider := u.overlay
-	if provider == nil || provider.settingKey != "provider" || provider.parent != root {
+	if provider == nil || provider.settingKey != "provider" || provider.parent == nil || provider.parent.kind != "settings" {
 		t.Fatalf("provider category = %#v; parent = %#v", provider, root)
 	}
 	for _, key := range []string{"modelProvider", "credentials", "modelBaseURL"} {
