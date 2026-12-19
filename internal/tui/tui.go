@@ -6238,18 +6238,54 @@ func visualLen(s string) int {
 }
 
 func stripANSI(s string) string {
-	for {
-		start := strings.Index(s, "\x1b[")
-		if start < 0 {
-			return s
+	var out strings.Builder
+	out.Grow(len(s))
+	for i := 0; i < len(s); {
+		if s[i] != 0x1b {
+			out.WriteByte(s[i])
+			i++
+			continue
 		}
-		endRel := strings.IndexAny(s[start+2:], "ABCDEFGHJKSTfmnsu")
-		if endRel < 0 {
-			return s
+		if i+1 >= len(s) {
+			break
 		}
-		end := start + 2 + endRel + 1
-		s = s[:start] + s[end:]
+		switch s[i+1] {
+		case '[': // CSI: ESC [ parameters/intermediates final-byte
+			i += 2
+			for i < len(s) {
+				b := s[i]
+				i++
+				if b >= 0x40 && b <= 0x7e {
+					break
+				}
+			}
+		case ']': // OSC: BEL or ST terminator
+			i += 2
+			for i < len(s) {
+				if s[i] == 0x07 {
+					i++
+					break
+				}
+				if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '\\' {
+					i += 2
+					break
+				}
+				i++
+			}
+		case 'P', '^', '_': // DCS, PM and APC: terminated by ST
+			i += 2
+			for i < len(s) {
+				if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '\\' {
+					i += 2
+					break
+				}
+				i++
+			}
+		default: // Two-byte ESC sequence.
+			i += 2
+		}
 	}
+	return out.String()
 }
 
 func setMouseReporting(enabled bool) {
