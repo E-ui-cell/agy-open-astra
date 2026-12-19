@@ -11,23 +11,22 @@ type toolSwitchOption struct {
 	name  string
 	group string
 	label string
-	desc  string
 }
 
 var builtInToolSwitches = []toolSwitchOption{
-	{name: "list_files", group: "files", label: "List files", desc: "List workspace directory entries."},
-	{name: "find_files", group: "files", label: "Find files", desc: "Find files recursively with glob filters and pagination."},
-	{name: "read_file", group: "files", label: "Read file", desc: "Read a bounded UTF-8 text range."},
-	{name: "write_file", group: "files", label: "Write file", desc: "Create or replace a UTF-8 text file."},
-	{name: "edit_file", group: "files", label: "Edit file", desc: "Replace exact text in a file."},
-	{name: "search", group: "search", label: "Search files", desc: "Search workspace text using a regular expression."},
-	{name: "shell", group: "shell", label: "Shell command", desc: "Run a command using the configured shell backend."},
-	{name: "web_search", group: "web", label: "Web search", desc: "Search public web pages."},
-	{name: "web_fetch", group: "web", label: "Web fetch", desc: "Fetch public HTTPS pages."},
-	{name: "research", group: "web", label: "Grounded research", desc: "Delegate to the configured grounded research provider."},
-	{name: "mcp_search_tools", group: "mcp", label: "MCP tool discovery", desc: "Discover and activate configured remote MCP tools."},
-	{name: "read_tool_output", group: "artifacts", label: "Read tool output", desc: "Read a previously captured large tool result."},
-	{name: "search_tool_output", group: "artifacts", label: "Search tool output", desc: "Search previously captured tool output."},
+	{name: "list_files", group: "files", label: "List files"},
+	{name: "find_files", group: "files", label: "Find files"},
+	{name: "read_file", group: "files", label: "Read file"},
+	{name: "write_file", group: "files", label: "Write file"},
+	{name: "edit_file", group: "files", label: "Edit file"},
+	{name: "search", group: "search", label: "Search files"},
+	{name: "shell", group: "shell", label: "Shell command"},
+	{name: "web_search", group: "web", label: "Web search"},
+	{name: "web_fetch", group: "web", label: "Web fetch"},
+	{name: "research", group: "web", label: "Grounded research"},
+	{name: "mcp_search_tools", group: "mcp", label: "MCP tool discovery"},
+	{name: "read_tool_output", group: "artifacts", label: "Read tool output"},
+	{name: "search_tool_output", group: "artifacts", label: "Search tool output"},
 }
 
 var toolGroupLabels = map[string]string{
@@ -72,6 +71,24 @@ func (u *UI) buildToolSettingsOverlay() *overlay {
 			}
 			items = append(items, fmt.Sprintf("  %-26s %s", option.label, toolState))
 			values = append(values, "tool:"+option.name)
+		}
+		if group == "mcp" && cfg.MCPEnabled && !groupDisabled {
+			for _, remote := range u.agent.MCPTools() {
+				name := remote.Name
+				if name == "" {
+					continue
+				}
+				toolState := "enabled"
+				if cfg.ToolDisabled(name) {
+					toolState = "disabled"
+				}
+				label := name
+				if len([]rune(label)) > 34 {
+					label = string([]rune(label)[:31]) + "…"
+				}
+				items = append(items, fmt.Sprintf("  %-26s %s", label, toolState))
+				values = append(values, "tool:"+name)
+			}
 		}
 	}
 	return &overlay{
