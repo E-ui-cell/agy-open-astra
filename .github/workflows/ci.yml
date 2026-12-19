@@ -14,12 +14,14 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: "1.20.14"
+      - name: Select Go 1.20-compatible module graph
+        run: Copy-Item go.windows7.mod go.mod -Force
       - name: Run native Windows platform tests
-        run: go test -mod=mod -modfile=go.windows7.mod ./internal/tools -run '^TestWindows'
+        run: go test ./internal/tools -run '^TestWindows'
       - name: Vet all packages on Windows
-        run: go vet -mod=mod -modfile=go.windows7.mod ./...
+        run: go vet ./...
       - name: Build on Windows with Go 1.20
-        run: go build -mod=mod -modfile=go.windows7.mod -trimpath ./cmd/agy
+        run: go build -trimpath ./cmd/agy
 
   test-build:
     runs-on: ubuntu-latest
