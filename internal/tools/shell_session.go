@@ -171,23 +171,28 @@ func startPersistentShell(backend, dir string) (*persistentShellSession, error) 
 }
 
 func (s *persistentShellSession) readOutput() {
-	reader := bufio.NewReaderSize(s.stdout, 32<<10)
-	for {
-		line, err := reader.ReadString('\n')
-		if line != "" {
-			select {
-			case s.lines <- shellOutputLine{text: line}:
-			case <-s.closed:
-				return
-			}
-		}
-		if err != nil {
-			select {
-			case s.lines <- shellOutputLine{err: err}:
-			case <-s.closed:
-			}
+	// Bound individual lines as well as the retained tool preview. A command
+	// which emits a single unbounded line must not force an unbounded allocation.
+	scanner := bufio.NewScanner(s.stdout)
+	scanner.Buffer(make([]byte, 32<<10), 256<<10)
+	for scanner.Scan() {
+		line := scanner.Text() + "\n"
+		select {
+		case s.lines <- shellOutputLine{text: line}:
+		case <-s.closed:
 			return
 		}
+	}
+	if err := scanner.Err(); err != nil {
+		select {
+		case s.lines <- shellOutputLine{err: fmt.Errorf("shell output line exceeded the 256 KiB reader limit: %w", err)}:
+		case <-s.closed:
+		}
+		return
+	}
+	select {
+	case s.lines <- shellOutputLine{err: io.EOF}:
+	case <-s.closed:
 	}
 }
 
@@ -301,7 +306,11 @@ func (s *persistentShellSession) Execute(ctx context.Context, command string, ca
 	result, err := s.runFramed(ctx, input, marker, capture)
 	if err != nil {
 		if result.HasExitCode {
+			s.terminate()
 			return result
+		}
+		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			s.terminate()
 		}
 		message := err.Error()
 		if result.Output != "" {
