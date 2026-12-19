@@ -160,7 +160,7 @@ type ApprovalRule struct {
 }
 
 const (
-	currentConfigVersion = 7
+	currentConfigVersion = 8
 	defaultMaxTurns       = 0
 	DefaultMaxWorkers     = 3
 	MaxTeamWorkers        = 4
@@ -185,7 +185,10 @@ type Config struct {
 	ModelSearchModes       map[string]string        `json:"modelSearchModes,omitempty"`
 	MCPServers             []MCPServerConfig         `json:"mcpServers,omitempty"`
 	MCPEnabled             bool                       `json:"mcpEnabled,omitempty"`
-	Hotkeys                map[string]string `json:"hotkeys,omitempty"`
+	DisabledTools          []string                   `json:"disabledTools,omitempty"`
+	DisabledToolGroups     []string                   `json:"disabledToolGroups,omitempty"`
+	ShellBackend           string                     `json:"shellBackend,omitempty"`
+	Hotkeys                map[string]string          `json:"hotkeys,omitempty"`
 	GroqRPM                int `json:"groqRPM"`
 	GroqRPD                int `json:"groqRPD"`
 	GroqITPM               int `json:"groqITPM"`
@@ -242,6 +245,127 @@ type Config struct {
 	SafetySettings         []SafetySetting `json:"safetySettings"`
 }
 
+var knownToolGroups = map[string]bool{
+	"files": true, "search": true, "shell": true, "web": true, "mcp": true, "artifacts": true,
+}
+
+func KnownToolGroups() []string {
+	return []string{"files", "search", "shell", "web", "mcp", "artifacts"}
+}
+
+func ToolGroupForName(name string) string {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if strings.HasPrefix(name, "mcp__") || name == "mcp" || name == "mcp_search_tools" {
+		return "mcp"
+	}
+	switch name {
+	case "list_files", "find_files", "read_file", "write_file", "edit_file", "apply_patch":
+		return "files"
+	case "search", "search_tool_output":
+		return "search"
+	case "shell":
+		return "shell"
+	case "web_search", "web_fetch", "research":
+		return "web"
+	case "read_tool_output":
+		return "artifacts"
+	default:
+		return ""
+	}
+}
+
+func IsKnownToolName(name string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	return ToolGroupForName(name) != "" || strings.HasPrefix(name, "mcp__")
+}
+
+func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if strings.EqualFold(strings.TrimSpace(value), want) {
+			return true
+		}
+	}
+	return false
+}
+
+// ToolDisabled combines per-tool and per-group switches. Approval mode remains
+// a separate authorization layer: enabling a tool never bypasses approval.
+func (cfg Config) ToolDisabled(name string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" {
+		return true
+	}
+	if containsString(cfg.DisabledTools, name) {
+		return true
+	}
+	group := ToolGroupForName(name)
+	return group != "" && containsString(cfg.DisabledToolGroups, group)
+}
+
+func (cfg *Config) SetToolEnabled(name string, enabled bool) error {
+	if cfg == nil {
+		return errors.New("nil config")
+	}
+	name = strings.ToLower(strings.TrimSpace(name))
+	if !IsKnownToolName(name) {
+		return fmt.Errorf("unknown tool %q", name)
+	}
+	next := make([]string, 0, len(cfg.DisabledTools)+1)
+	for _, current := range cfg.DisabledTools {
+		if !strings.EqualFold(strings.TrimSpace(current), name) {
+			next = append(next, current)
+		}
+	}
+	if !enabled {
+		next = append(next, name)
+	}
+	if len(next) == 0 {
+		cfg.DisabledTools = nil
+	} else {
+		cfg.DisabledTools = next
+	}
+	return nil
+}
+
+func (cfg *Config) SetToolGroupEnabled(group string, enabled bool) error {
+	if cfg == nil {
+		return errors.New("nil config")
+	}
+	group = strings.ToLower(strings.TrimSpace(group))
+	if !knownToolGroups[group] {
+		return fmt.Errorf("unknown tool group %q", group)
+	}
+	next := make([]string, 0, len(cfg.DisabledToolGroups)+1)
+	for _, current := range cfg.DisabledToolGroups {
+		if !strings.EqualFold(strings.TrimSpace(current), group) {
+			next = append(next, current)
+		}
+	}
+	if !enabled {
+		next = append(next, group)
+	}
+	if len(next) == 0 {
+		cfg.DisabledToolGroups = nil
+	} else {
+		cfg.DisabledToolGroups = next
+	}
+	return nil
+}
+
+func (cfg *Config) SetShellBackend(backend string) error {
+	if cfg == nil {
+		return errors.New("nil config")
+	}
+	backend = strings.ToLower(strings.TrimSpace(backend))
+	switch backend {
+	case "auto", "cmd", "powershell", "pwsh", "bash", "sh":
+		cfg.ShellBackend = backend
+		return nil
+	default:
+		return fmt.Errorf("shell backend must be auto, cmd, powershell, pwsh, bash, or sh")
+	}
+}
+
 func defaults() Config {
 	return Config{
 		ConfigVersion:     currentConfigVersion,
@@ -250,6 +374,7 @@ func defaults() Config {
 		ModelProvider:     "gemini",
 		ModelBaseURL:      DefaultLocalModelBaseURL,
 		Model:             "gemini-3.8-flash-medium",
+		ShellBackend:      "auto",
 		Hotkeys:           nil,
 		GroqRPM:           0,
 		GroqRPD:           0,
