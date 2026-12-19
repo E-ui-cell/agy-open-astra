@@ -51,8 +51,8 @@ func TestNormalizeApprovalMode(t *testing.T) {
 
 func TestDeclarations(t *testing.T) {
 	groups := declarations()
-	if len(groups) != 10 {
-		t.Fatalf("expected 10 default tool groups, got %d", len(groups))
+	if len(groups) != 11 {
+		t.Fatalf("expected 11 default tool groups, got %d", len(groups))
 	}
 
 	want := map[string]bool{
@@ -62,6 +62,7 @@ func TestDeclarations(t *testing.T) {
 		"search":            true,
 		"write_file":        true,
 		"edit_file":         true,
+		"apply_patch":      true,
 		"shell":             true,
 		"web_search":        true,
 		"web_fetch":         true,

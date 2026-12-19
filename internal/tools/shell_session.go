@@ -207,7 +207,7 @@ func shellCommandEnvelope(backend, command, marker string) (string, error) {
 			"if ($null -ne $global:LASTEXITCODE) { $__agy_status = $global:LASTEXITCODE }\r\n"+
 			"[Console]::Out.Write('" + marker + ":' + [string]$__agy_status); [Console]::Out.WriteLine()\r\n", nil
 	case "bash", "sh":
-		return command + "\n__agy_status=$?\nwait\nprintf '%s:%s\\n' '" + marker + "' \"$__agy_status\"\n", nil
+		return command + "\n__agy_status=$?\nprintf '%s:%s\\n' '" + marker + "' \"$__agy_status\"\n", nil
 	default:
 		return "", fmt.Errorf("unsupported persistent shell backend %q", backend)
 	}

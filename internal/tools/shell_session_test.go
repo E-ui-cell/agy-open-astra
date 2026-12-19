@@ -19,6 +19,14 @@ func TestShellCommandEnvelopeFramesWithoutAddingOutputNewlines(t *testing.T) {
 		if strings.Contains(input, "\nMARKER:") || strings.Contains(input, "\r\necho MARKER:") {
 			t.Errorf("%s envelope inserts a newline before its output marker: %q", backend, input)
 		}
+		if backend == "bash" || backend == "sh" {
+			if strings.Contains(input, "\nwait\n") {
+				t.Errorf("%s envelope waits for unrelated background jobs", backend)
+			}
+			if !strings.Contains(input, "\n__agy_status=$?\nprintf") {
+				t.Errorf("%s envelope does not capture the command status before framing", backend)
+			}
+		}
 	}
 }
 
