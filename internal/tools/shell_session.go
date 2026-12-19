@@ -333,16 +333,14 @@ func (s *persistentShellSession) Close() {
 		return
 	}
 	s.closeOnce.Do(func() {
-		_, _ = io.WriteString(s.stdin, "exit\r\n")
+		// Kill the session's process group/tree while the shell is still alive.
+		// Sending "exit" first can orphan a background child that outlives its
+		// parent shell and is no longer addressable by taskkill /T.
 		_ = s.stdin.Close()
+		_ = killNonInteractiveCommand(s.command)
 		select {
 		case <-s.done:
-		case <-time.After(1200 * time.Millisecond):
-			_ = killNonInteractiveCommand(s.command)
-			select {
-			case <-s.done:
-			case <-time.After(time.Second):
-			}
+		case <-time.After(2 * time.Second):
 		}
 		close(s.closed)
 		_ = s.stdout.Close()
