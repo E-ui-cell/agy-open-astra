@@ -5917,8 +5917,8 @@ func thoughtPreview(text string) string {
 	if first == "" {
 		first = "Reasoning summary"
 	}
-	if len([]rune(first)) > 100 {
-		first = string([]rune(first)[:97]) + "…"
+	if len([]rune(first)) > 64 {
+		first = string([]rune(first)[:61]) + "…"
 	}
 	return "◇ Thought summary · " + first + "  (/thoughts to expand)"
 }
