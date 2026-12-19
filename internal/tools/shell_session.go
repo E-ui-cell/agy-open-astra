@@ -428,7 +428,22 @@ func (w *Workspace) runPersistentShell(ctx context.Context, command string, capt
 		w.shellSession = session
 	}
 	result := w.shellSession.Execute(ctx, command, capture)
-	if ctx.Err() != nil || !w.shellSessionAlive() {
+	if ctx.Err() != nil {
+		w.shellSession.terminate()
+		w.shellSession = nil
+		interruption := "command interrupted"
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			interruption = "command timed out"
+		}
+		if result.Output != "" {
+			result.Output = strings.TrimRight(result.Output, "\r\n") + "\n" + interruption
+		} else {
+			result.Output = interruption
+		}
+		result.OK = false
+		return result
+	}
+	if !w.shellSessionAlive() {
 		w.shellSession.terminate()
 		w.shellSession = nil
 	}
