@@ -1001,6 +1001,211 @@ func (w *Workspace) EditFileWithHashContext(ctx context.Context, path, oldText, 
 	return Result{Output: fmt.Sprintf("edited %s (%d replacement%s; SHA-256 %s)", rel(w.workspaceRoot(), p), replaced, suffix, hex.EncodeToString(newHash[:])), OK: true}
 }
 
+
+type unifiedPatchLine struct {
+	kind byte
+	text string
+}
+
+type unifiedPatchHunk struct {
+	oldStart int
+	oldCount int
+	newCount int
+	lines []unifiedPatchLine
+}
+
+var unifiedHunkHeader = regexp.MustCompile("^@@ -([0-9]+)(,([0-9]+))? \\+([0-9]+)(,([0-9]+))? @@.*$")
+
+func parseUnifiedPatch(patchText string) ([]unifiedPatchHunk, error) {
+	patchText = strings.ReplaceAll(patchText, "\r\n", "\n")
+	patchLines := strings.Split(patchText, "\n")
+	var hunks []unifiedPatchHunk
+	for i := 0; i < len(patchLines); {
+		line := patchLines[i]
+		if !strings.HasPrefix(line, "@@ ") {
+			i++
+			continue
+		}
+		match := unifiedHunkHeader.FindStringSubmatch(line)
+		if match == nil {
+			return nil, fmt.Errorf("invalid unified diff hunk header on patch line %d", i+1)
+		}
+		oldStart, err := strconv.Atoi(match[1])
+		if err != nil {
+			return nil, fmt.Errorf("invalid old line number on patch line %d", i+1)
+		}
+		oldCount := 1
+		if match[3] != "" {
+			oldCount, err = strconv.Atoi(match[3])
+			if err != nil {
+				return nil, fmt.Errorf("invalid old line count on patch line %d", i+1)
+			}
+		}
+		newCount := 1
+		if match[6] != "" {
+			newCount, err = strconv.Atoi(match[6])
+			if err != nil {
+				return nil, fmt.Errorf("invalid new line count on patch line %d", i+1)
+			}
+		}
+		if oldStart < 0 || oldCount < 0 || newCount < 0 {
+			return nil, fmt.Errorf("negative line range on patch line %d", i+1)
+		}
+		hunk := unifiedPatchHunk{oldStart: oldStart, oldCount: oldCount, newCount: newCount}
+		i++
+		seenOld, seenNew := 0, 0
+		for i < len(patchLines) && !strings.HasPrefix(patchLines[i], "@@ ") {
+			current := patchLines[i]
+			if strings.HasPrefix(current, "\\ No newline at end of file") {
+				i++
+				continue
+			}
+			if current == "" && i == len(patchLines)-1 {
+				i++
+				break
+			}
+			if current == "" {
+				return nil, fmt.Errorf("empty line in unified diff hunk at patch line %d", i+1)
+			}
+			kind := current[0]
+			if kind != ' ' && kind != '+' && kind != '-' {
+				return nil, fmt.Errorf("invalid hunk line prefix %q at patch line %d", kind, i+1)
+			}
+			hunk.lines = append(hunk.lines, unifiedPatchLine{kind: kind, text: current[1:]})
+			if kind == ' ' || kind == '-' {
+				seenOld++
+			}
+			if kind == ' ' || kind == '+' {
+				seenNew++
+			}
+			i++
+		}
+		if seenOld != oldCount || seenNew != newCount {
+			return nil, fmt.Errorf("hunk at old line %d declares -%d/+%d lines but contains -%d/+%d", oldStart, oldCount, newCount, seenOld, seenNew)
+		}
+		hunks = append(hunks, thunk)
+	}
+	if len(hunks) == 0 {
+		return nil, errors.New("patch contains no unified diff hunks")
+	}
+	return hunks, nil
+}
+
+func applyUnifiedPatch(original []byte, patchText string) ([]byte, error) {
+	if bytes.IndexByte(original, 0) >= 0 || !utf8.Valid(original) {
+		return nil, errors.New("refusing to patch a binary or non-UTF-8 file")
+	}
+	hunks, err := parseUnifiedPatch(patchText)
+	if err != nil {
+		return nil, err
+	}
+	bom := []byte(nil)
+	data := original
+	if bytes.HasPrefix(data, []byte{0xef, 0xbb, 0xbf}) {
+		bom = []byte{0xef, 0xbb, 0xbf}
+		data = data[3:]
+	}
+	newline := "\n"
+	if bytes.Contains(data, []byte("\r\n")) {
+		newline = "\r\n"
+	}
+	normalized := strings.ReplaceAll(string(data), "\r\n", "\n")
+	finalNewline := strings.HasSuffix(normalized, "\n")
+	var source []string
+	if normalized != "" {
+		source = strings.Split(normalized, "\n")
+		if finalNewline {
+			source = source[:len(source)-1]
+		}
+	}
+
+	output := make([]string, 0, len(source)+32)
+	cursor := 0
+	for _, hunk := range hunks {
+		start := hunk.oldStart - 1
+		if hunk.oldCount == 0 {
+			start = hunk.oldStart
+		}
+		if start < cursor || start > len(source) {
+			return nil, fmt.Errorf("hunk at old line %d overlaps a previous hunk or lies past end of file", hunk.oldStart)
+		}
+		output = append(output, source[cursor:start]...)
+		cursor = start
+		for _, line := range hunk.lines {
+			switch line.kind {
+			case ' ':
+				if cursor >= len(source) || source[cursor] != line.text {
+					actual := "<end of file>"
+					if cursor < len(source) {
+						actual = source[cursor]
+					}
+					return nil, fmt.Errorf("patch context mismatch at file line %d: expected %q, found %q", cursor+1, line.text, actual)
+				}
+				output = append(output, line.text)
+				cursor++
+			case '-':
+				if cursor >= len(source) || source[cursor] != line.text {
+					actual := "<end of file>"
+					if cursor < len(source) {
+						actual = source[cursor]
+					}
+					return nil, fmt.Errorf("patch deletion mismatch at file line %d: expected %q, found %q", cursor+1, line.text, actual)
+				}
+				cursor++
+			case '+':
+				output = append(output, line.text)
+			}
+		}
+	}
+	output = append(output, source[cursor:]...)
+	text := strings.Join(output, "\n")
+	if finalNewline && len(output) > 0 {
+		text += "\n"
+	}
+	text = strings.ReplaceAll(text, "\n", newline)
+	result := make([]byte, 0, len(bom)+len(text))
+	result = append(result, bom...)
+	result = append(result, []byte(text)...)
+	return result, nil
+}
+
+func (w *Workspace) ApplyPatchContext(ctx context.Context, filePath, patchText string) Result {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !w.AuthorizeContext(ctx, "apply_patch", filePath, true) || ctx.Err() != nil {
+		return Result{Output: "PERMISSION_DENIED: apply_patch", OK: false}
+	}
+	p, err := w.safe(filePath)
+	if err != nil {
+		return Result{Output: err.Error(), OK: false}
+	}
+	info, err := os.Stat(p)
+	if err != nil {
+		return Result{Output: err.Error(), OK: false}
+	}
+	if !info.Mode().IsRegular() {
+		return Result{Output: "apply_patch only supports regular files", OK: false}
+	}
+	original, err := os.ReadFile(p)
+	if err != nil {
+		return Result{Output: err.Error(), OK: false}
+	}
+	originalHash := sha256.Sum256(original)
+	updated, err := applyUnifiedPatch(original, patchText)
+	if err != nil {
+		return Result{Output: err.Error(), OK: false}
+	}
+	if bytes.Equal(original, updated) {
+		return Result{Output: "patch made no changes", OK: false}
+	}
+	if err := writeFileAtomicIfUnchanged(ctx, p, updated, info.Mode().Perm(), originalHash); err != nil {
+		return Result{Output: err.Error(), OK: false}
+	}
+	hash := sha256.Sum256(updated)
+	return Result{Output: fmt.Sprintf("patched %s (SHA-256 %s)", rel(w.workspaceRoot(), p), hex.EncodeToString(hash[:])), OK: true}
+}
+
 func writeFileAtomicIfUnchanged(ctx context.Context, filePath string, data []byte, mode os.FileMode, originalHash [32]byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(filePath), ".agy-edit-*")
 	if err != nil {
