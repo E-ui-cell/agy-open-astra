@@ -644,6 +644,9 @@ func (a *Agent) toolUnavailableReason(name string) string {
 	if a == nil {
 		return "PERMISSION_DENIED: tools are unavailable"
 	}
+	if a.cfg.ToolDisabled(name) {
+		return fmt.Sprintf("PERMISSION_DENIED: tool %q is disabled in the Tools settings", name)
+	}
 	if (name == "web_search" || name == "web_fetch") &&
 		a.searchMode() != config.SearchModeTavily {
 		return "web research is disabled for the selected model; select Tavily in the model picker"
@@ -1361,6 +1364,22 @@ func (a *Agent) SetApproval(mode string) error {
 	return nil
 }
 
+func (a *Agent) SetToolEnabled(name string, enabled bool) error {
+	cfg := a.cfg
+	if err := cfg.SetToolEnabled(name, enabled); err != nil {
+		return err
+	}
+	return a.UpdateConfig(cfg)
+}
+
+func (a *Agent) SetToolGroupEnabled(group string, enabled bool) error {
+	cfg := a.cfg
+	if err := cfg.SetToolGroupEnabled(group, enabled); err != nil {
+		return err
+	}
+	return a.UpdateConfig(cfg)
+}
+
 func (a *Agent) Config() config.Config {
 	return a.cfg
 }
@@ -1374,7 +1393,7 @@ func (a *Agent) UpdateMCPServers(servers []config.MCPServerConfig) error {
 
 // RefreshMCP connects configured stdio servers and discovers their tools.
 func (a *Agent) RefreshMCP(ctx context.Context) error {
-	if !a.cfg.MCPEnabled {
+	if !a.cfg.MCPEnabled || a.cfg.ToolDisabled("mcp") {
 		if a.mcp != nil {
 			a.mcp.Close()
 		}
@@ -1394,7 +1413,7 @@ func (a *Agent) MCPStatuses() []mcp.ServerStatus {
 }
 
 func (a *Agent) MCPTools() []mcp.Tool {
-	if !a.cfg.MCPEnabled || a.mcp == nil {
+	if !a.cfg.MCPEnabled || a.cfg.ToolDisabled("mcp") || a.mcp == nil {
 		return nil
 	}
 	return a.mcp.Tools()
@@ -1403,7 +1422,7 @@ func (a *Agent) MCPTools() []mcp.Tool {
 // MCPNeedsRefresh reports whether an enabled remote integration still needs
 // its first discovery or a recovery attempt after a previously live process exits.
 func (a *Agent) MCPNeedsRefresh() bool {
-	return a != nil && a.cfg.MCPEnabled && a.mcp != nil && a.mcp.NeedsRefresh()
+	return a != nil && a.cfg.MCPEnabled && !a.cfg.ToolDisabled("mcp") && a.mcp != nil && a.mcp.NeedsRefresh()
 }
 
 // MCPToolDefinitions exposes Agy's native tools to external MCP clients.
@@ -2103,7 +2122,7 @@ func (a *Agent) RunContext(ctx context.Context, prompt string, out io.Writer) er
 	// MCP server processes and protocol traffic are completely disabled unless
 	// the user explicitly enabled remote MCP. A cached discovery is reused;
 	// connection failures are not retried on every ordinary chat turn.
-	if a.cfg.MCPEnabled && a.mcp != nil && a.mcp.HasEnabled() && a.mcp.NeedsRefresh() {
+	if a.cfg.MCPEnabled && !a.cfg.ToolDisabled("mcp") && a.mcp != nil && a.mcp.HasEnabled() && a.mcp.NeedsRefresh() {
 		connectCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 		if err := a.mcp.Refresh(connectCtx); err != nil {
 			a.notifyForContext(ctx, Event{Kind: "mcp_status", Output: "MCP connection: " + err.Error(), At: time.Now()})
