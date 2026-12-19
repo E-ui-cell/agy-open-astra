@@ -37,11 +37,13 @@ var blockedTeamWorkerCommands = []*regexp.Regexp{
 
 var blockedRunnerProcessCommands = []*regexp.Regexp{
 	regexp.MustCompile("(?i)(^|[;&|]\\s*)(sudo\\s+)?(\\S*/)?(kill|pkill|killall)\\b[^;&|]*(agy|agy-open|(^|\\s)1($|\\s))"),
+	regexp.MustCompile(`(?i)(^|[;&|]\\s*)(taskkill|stop-process|tskill)\\b[^;&|]*(agy|agy-open)`),
 }
 
 var confirmedSystemLifecycleCommands = []*regexp.Regexp{
 	regexp.MustCompile("(?i)(^|[;&|]\\s*)(sudo\\s+)?((\\S*/)?(systemctl|loginctl)\\s+)?(\\S*/)?(poweroff|reboot|shutdown|halt|suspend|hibernate)(\\s|$)"),
 	regexp.MustCompile("(?i)(^|[;&|]\\s*)(sudo\\s+)?(init\\s+[06]|telinit\\s+[06])(\\s|$)"),
+	regexp.MustCompile(`(?i)(^|[;&|]\\s*)(shutdown(?:\\.exe)?\\s+/[srh]|stop-computer|restart-computer)\\b`),
 }
 
 var explicitApprovalCommands = []*regexp.Regexp{
@@ -56,6 +58,8 @@ var explicitApprovalCommands = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\bsystemctl\s+(start|stop|restart|enable|disable|daemon-reload)\b`),
 	regexp.MustCompile(`(?i)\b(chmod|chown)\s+-R\b`),
 	regexp.MustCompile(`(?i)\brsync\b[^;&|]*--delete\b`),
+	regexp.MustCompile(`(?i)(^|[;&|]\s*)(del|erase|rd|rmdir|format(?:\.com)?|diskpart|remove-item|clear-content)\b`),
+	regexp.MustCompile(`(?i)\breg(?:\.exe)?\s+(add|delete)\b`),
 }
 
 // RequiresShellMutationApproval returns true unless the command is a known,
