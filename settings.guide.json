@@ -43,6 +43,16 @@
   // "ask": reads are allowed; each file mutation and mutating shell operation
   // requires one-time approval. Missing approval callbacks deny.
   // "autopilot": unrestricted tools and shell as the current OS user.
+  // Shell used for agent shell commands. auto detects the parent shell where possible.
+  // Possible variants: "auto", "cmd", "powershell", "pwsh", "bash", "sh".
+  "shellBackend": "auto",
+
+  // Built-in tools disabled by name. Disabled tools are neither advertised nor executed.
+  // Approval mode is independent: enabling a tool does not grant execution approval.
+  "disabledTools": [],
+  // Tool groups: files, search, shell, web, mcp, artifacts.
+  "disabledToolGroups": [],
+
   "approvalMode": "ask",
 
   // Command prefixes approved permanently from option 3 in the shell approval menu.
