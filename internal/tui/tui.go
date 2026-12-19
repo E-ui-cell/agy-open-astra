@@ -1770,7 +1770,11 @@ func (u *UI) handleLineEvent(ev uiEvent) {
 	case "thought_summary":
 		if summary := strings.TrimSpace(ev.output); summary != "" {
 			u.lines = append(u.lines, message{kind: "thought", text: summary})
-			u.termWrite(u.paint("thought", thoughtPreview(summary)) + "\n")
+			display := summary
+			if !u.showThoughtDetails {
+				display = thoughtPreview(summary)
+			}
+			u.termWrite(u.paint("thought", display) + "\n")
 		}
 	case "text_delta":
 		if ev.text != "" {
