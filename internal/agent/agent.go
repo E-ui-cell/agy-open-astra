@@ -2007,13 +2007,11 @@ func declarations() []map[string]any {
 		fn("list_files", "List workspace files with modification timestamps; surface metadata errors.", map[string]any{
 			"path": map[string]any{"type": "string"},
 		}, nil),
-		fn("find_files", "Find workspace files recursively with a bounded glob, depth, and pagination. Use ** for any directory depth, e.g. **/*.go.", map[string]any{
-			"path": map[string]any{"type": "string", "description": "Workspace-relative search root; default is the workspace root."},
-			"pattern": map[string]any{"type": "string", "description": "Slash-separated glob; supports **, *, and ?. Default **."},
-			"max_depth": map[string]any{"type": "integer", "description": "Maximum directory depth, 1-32; default 12."},
-			"max_results": map[string]any{"type": "integer", "description": "Maximum paths to return, 1-500; default 100."},
-			"offset": map[string]any{"type": "integer", "description": "Result offset for pagination; default 0."},
-			"include_hidden": map[string]any{"type": "boolean", "description": "Include hidden files/directories when true; default false."},
+		fn("find_files", "Find workspace files recursively by glob; use offset to paginate.", map[string]any{
+			"path": map[string]any{"type": "string"},
+			"pattern": map[string]any{"type": "string"},
+			"max_results": map[string]any{"type": "integer"},
+			"offset": map[string]any{"type": "integer"},
 		}, nil),
 		fn("read_file", "Read bounded UTF-8 text; use search and start_line/max_lines for large files.", map[string]any{
 			"path":       map[string]any{"type": "string"},
@@ -2033,7 +2031,7 @@ func declarations() []map[string]any {
 			"old_text":    map[string]any{"type": "string"},
 			"new_text":    map[string]any{"type": "string"},
 			"replace_all": map[string]any{"type": "boolean"},
-			"expected_sha256": map[string]any{"type": "string", "description": "Optional SHA-256 of the file version that was read; edits are rejected if it is stale."},
+			"expected_sha256": map[string]any{"type": "string"},
 		}, []string{"path", "old_text", "new_text"}),
 		fn("shell", "Run a non-login shell command when structured tools cannot. Batch related checks, bound output, separate dependent or mutating commands.", map[string]any{
 			"command": map[string]any{"type": "string"},
