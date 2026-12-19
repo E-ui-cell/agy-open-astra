@@ -808,8 +808,32 @@ func (w *Workspace) Search(pattern, path string) Result {
 	return w.SearchContext(context.Background(), pattern, path)
 }
 
+type SearchOptions struct {
+	FileGlob     string
+	ContextLines int
+}
+
 func (w *Workspace) SearchContext(ctx context.Context, pattern, path string) Result {
-	if ctx == nil { ctx = context.Background() }
+	return w.SearchContextWithOptions(ctx, pattern, path, SearchOptions{})
+}
+
+func (w *Workspace) SearchContextWithOptions(ctx context.Context, pattern, path string, options SearchOptions) Result {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	literal := strings.HasPrefix(pattern, "literal:")
+	if literal {
+		pattern = strings.TrimPrefix(pattern, "literal:")
+		pattern = regexp.QuoteMeta(pattern)
+	}
+	fileGlob := strings.TrimSpace(options.FileGlob)
+	if fileGlob == "" {
+		fileGlob = "**"
+	}
+	if _, err := globPathMatch(fileGlob, "validation.txt"); err != nil {
+		return Result{Output: "invalid file glob: " + err.Error(), OK: false}
+	}
+	contextLines := max(0, min(options.ContextLines, 3))
 	if !w.AuthorizeContext(ctx, "search", path, false) || ctx.Err() != nil {
 		return Result{Output: "PERMISSION_DENIED: search", OK: false}
 	}
@@ -822,7 +846,7 @@ func (w *Workspace) SearchContext(ctx context.Context, pattern, path string) Res
 		return Result{Output: err.Error(), OK: false}
 	}
 	var hits []string
-	var scannedFiles, skippedFiles int
+	var scannedFiles, skippedFiles, matchedLines int
 	var scannedBytes int64
 	truncated := false
 	stop := fmt.Errorf("search budget reached")
@@ -840,9 +864,21 @@ func (w *Workspace) SearchContext(ctx context.Context, pattern, path string) Res
 			}
 			return nil
 		}
-		if scannedFiles >= maxSearchFiles || scannedBytes >= maxSearchTotalBytes || len(hits) >= maxSearchMatches {
+		if scannedFiles >= maxSearchFiles || scannedBytes >= maxSearchTotalBytes || matchedLines >= maxSearchMatches {
 			truncated = true
 			return stop
+		}
+		relSearchPath, relErr := filepath.Rel(p, name)
+		if relErr != nil {
+			skippedFiles++
+			return nil
+		}
+		matchesGlob, globErr := globPathMatch(fileGlob, relSearchPath)
+		if globErr != nil {
+			return globErr
+		}
+		if !matchesGlob {
+			return nil
 		}
 		info, err := d.Info()
 		if err != nil || !info.Mode().IsRegular() || info.Size() > maxSearchFileBytes {
@@ -880,13 +916,29 @@ func (w *Workspace) SearchContext(ctx context.Context, pattern, path string) Res
 			skippedFiles++
 			return nil
 		}
-		for i, line := range strings.Split(string(b), "\n") {
-			if rx.MatchString(line) {
-				hits = append(hits, fmt.Sprintf("%s:%d:%s", rel(w.workspaceRoot(), name), i+1, trim(line)))
-				if len(hits) >= maxSearchMatches {
-					truncated = true
-					return stop
+		fileLines := strings.Split(string(b), "\n")
+		emitted := make(map[int]bool)
+		for i, line := range fileLines {
+			if !rx.MatchString(line) {
+				continue
+			}
+			matchedLines++
+			start := max(0, i-contextLines)
+			end := min(len(fileLines)-1, i+contextLines)
+			for lineIndex := start; lineIndex <= end; lineIndex++ {
+				if emitted[lineIndex] {
+					continue
 				}
+				emitted[lineIndex] = true
+				marker := "-"
+				if rx.MatchString(fileLines[lineIndex]) {
+					marker = ":"
+				}
+				hits = append(hits, fmt.Sprintf("%s:%d%s%s", rel(w.workspaceRoot(), name), lineIndex+1, marker, trim(fileLines[lineIndex])))
+			}
+			if matchedLines >= maxSearchMatches {
+				truncated = true
+				return stop
 			}
 		}
 		return nil
