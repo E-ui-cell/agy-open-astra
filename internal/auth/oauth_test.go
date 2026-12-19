@@ -51,7 +51,11 @@ func TestEnvironmentRefreshTokenCachesAccessTokenWithoutWritingSecret(t *testing
 	t.Setenv("HOME", home)
 	t.Setenv("AGY_OAUTH_REFRESH_TOKEN", "runner-secret-token")
 	oldTransport := http.DefaultTransport
-	t.Cleanup(func() { http.DefaultTransport = oldTransport })
+	oldOAuthClient := oauthHTTPClient
+	t.Cleanup(func() {
+		http.DefaultTransport = oldTransport
+		oauthHTTPClient = oldOAuthClient
+	})
 
 	requests := 0
 	http.DefaultTransport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -77,6 +81,7 @@ func TestEnvironmentRefreshTokenCachesAccessTokenWithoutWritingSecret(t *testing
 			Body:       io.NopCloser(strings.NewReader(`{"access_token":"fresh-access","refresh_token":"rotated-refresh","token_type":"Bearer","expires_in":3600}`)),
 		}, nil
 	})
+	oauthHTTPClient = &http.Client{Transport: http.DefaultTransport}
 
 	manager := &Manager{}
 	first, err := manager.AccessToken(context.Background())
