@@ -194,31 +194,38 @@ func (s *persistentShellSession) readOutput() {
 func shellCommandEnvelope(backend, command, marker string) (string, error) {
 	switch backend {
 	case "cmd":
-		return command + "\r\nset \"__AGY_EXIT=%ERRORLEVEL%\"\r\necho.\r\necho " + marker + ":%__AGY_EXIT%\r\n", nil
+		return command + "\r\nset \"__AGY_EXIT=%ERRORLEVEL%\"\r\n<nul set /p=" + marker + ":%__AGY_EXIT% & echo.\r\n", nil
 	case "powershell", "pwsh":
 		return "$global:LASTEXITCODE = $null\r\n" + command +
 			"\r\n$__agy_success = $?\r\n$__agy_status = 0\r\n"+
 			"if (-not $__agy_success) { $__agy_status = 1 }\r\n"+
 			"if ($null -ne $global:LASTEXITCODE) { $__agy_status = $global:LASTEXITCODE }\r\n"+
-			"[Console]::Out.WriteLine('" + marker + ":' + [string]$__agy_status)\r\n", nil
+			"[Console]::Out.Write('" + marker + ":' + [string]$__agy_status); [Console]::Out.WriteLine()\r\n", nil
 	case "bash", "sh":
-		return command + "\n__agy_status=$?\nprintf '\\n" + marker + ":%s\\n' \"$__agy_status\"\n", nil
+		return command + "\n__agy_status=$?\nwait\nprintf '%s:%s\\n' '" + marker + "' \"$__agy_status\"\n", nil
 	default:
 		return "", fmt.Errorf("unsupported persistent shell backend %q", backend)
 	}
 }
 
-func parseShellMarker(line, marker string) (int, bool) {
-	line = strings.TrimSpace(strings.TrimRight(line, "\r\n"))
-	prefix := marker + ":"
-	if !strings.HasPrefix(line, prefix) {
-		return 0, false
+// parseShellMarker searches for the random protocol marker anywhere in an
+// output line, because commands are allowed to finish without writing a newline.
+// The bytes before the marker are command output; the marker and its status are
+// protocol data and must never leak into tool output.
+func parseShellMarker(line, marker string) (string, int, bool) {
+	index := strings.Index(line, marker+":")
+	if index < 0 {
+		return "", 0, false
 	}
-	code, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(line, prefix)))
+	statusText := strings.TrimRight(line[index+len(marker)+1:], "\r\n")
+	if end := strings.IndexAny(statusText, "\r\n"); end >= 0 {
+		statusText = statusText[:end]
+	}
+	code, err := strconv.Atoi(strings.TrimSpace(statusText))
 	if err != nil {
-		return 1, true
+		return line[:index], 1, true
 	}
-	return code, true
+	return line[:index], code, true
 }
 
 func (s *persistentShellSession) runFramed(ctx context.Context, input, marker string, capture io.Writer) (Result, error) {
@@ -242,11 +249,28 @@ func (s *persistentShellSession) runFramed(ctx context.Context, input, marker st
 		case item := <-s.lines:
 			if item.err != nil {
 				if errors.Is(item.err, io.EOF) {
-					return Result{Output: strings.TrimSpace(preview.String())}, fmt.Errorf("%s session exited before the command completed", s.backend)
+					select {
+					case <-s.done:
+					case <-time.After(time.Second):
+					}
+					code := -1
+					if s.command.ProcessState != nil {
+						code = s.command.ProcessState.ExitCode()
+					}
+					message := fmt.Sprintf("exit status %d", code)
+					if preview.Len() > 0 {
+						message = strings.TrimRight(preview.String(), "\r\n") + "\n" + message
+					}
+					return Result{Output: message, OK: false, ExitCode: code, HasExitCode: true}, fmt.Errorf("%s session exited", s.backend)
 				}
 				return Result{Output: strings.TrimSpace(preview.String())}, fmt.Errorf("read %s session output: %w", s.backend, item.err)
 			}
-			if code, ok := parseShellMarker(item.text, marker); ok {
+			if prefix, code, ok := parseShellMarker(item.text, marker); ok {
+				if prefix != "" {
+					if _, err := io.WriteString(output, prefix); err != nil {
+						return Result{Output: strings.TrimSpace(preview.String())}, fmt.Errorf("capture %s output: %w", s.backend, err)
+					}
+				}
 				resultText := strings.TrimSpace(preview.String())
 				if resultText == "" {
 					resultText = fmt.Sprintf("exit code %d", code)
@@ -256,11 +280,6 @@ func (s *persistentShellSession) runFramed(ctx context.Context, input, marker st
 			if _, err := io.WriteString(output, item.text); err != nil {
 				return Result{Output: strings.TrimSpace(preview.String())}, fmt.Errorf("capture %s output: %w", s.backend, err)
 			}
-		case err := <-s.done:
-			if err == nil {
-				err = errors.New("process exited")
-			}
-			return Result{Output: strings.TrimSpace(preview.String())}, fmt.Errorf("%s session exited: %w", s.backend, err)
 		case <-ctx.Done():
 			return Result{Output: strings.TrimSpace(preview.String())}, ctx.Err()
 		}
@@ -280,6 +299,9 @@ func (s *persistentShellSession) Execute(ctx context.Context, command string, ca
 	}
 	result, err := s.runFramed(ctx, input, marker, capture)
 	if err != nil {
+		if result.HasExitCode {
+			return result
+		}
 		message := err.Error()
 		if result.Output != "" {
 			message = result.Output + "\n" + message
