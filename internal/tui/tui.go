@@ -3366,9 +3366,11 @@ func (u *UI) buildToolSettingsOverlay() *overlay {
 				break
 			}
 		}
-		state := "enabled"
+	state := "enabled"
 		if groupDisabled {
 			state = "disabled"
+		} else if group == "mcp" && !cfg.MCPEnabled {
+			state = "MCP master off"
 		}
 		items = append(items, fmt.Sprintf("%-28s %s", toolGroupLabels[group], state))
 		values = append(values, "group:"+group)
@@ -3379,6 +3381,8 @@ func (u *UI) buildToolSettingsOverlay() *overlay {
 			toolState := "enabled"
 			if groupDisabled {
 				toolState = "group disabled"
+			} else if group == "mcp" && !cfg.MCPEnabled {
+				toolState = "MCP master off"
 			} else if cfg.ToolDisabled(option.name) {
 				toolState = "disabled"
 			}
@@ -5944,7 +5948,7 @@ func (u *UI) setThoughtDetails(argument string) {
 	u.render()
 }
 
-func (u *UI) transcriptMessageLines(line message, cols int) []message {
+func (u *UI) transcriptMessageLines(line message, cols int) []string {
 	if line.kind == "thought" && !u.showThoughtDetails {
 		line.text = thoughtPreview(line.text)
 	}
