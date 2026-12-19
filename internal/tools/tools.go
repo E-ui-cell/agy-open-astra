@@ -26,6 +26,7 @@ import (
 const (
 	maxDirectoryEntries  = 200
 	maxReadFileBytes     = 256 << 10
+	maxEditableFileBytes = 16 << 20
 	maxReadFileLines     = 1000
 	maxSearchFiles       = 2000
 	maxSearchFileBytes   = 256 << 10
@@ -685,6 +686,48 @@ func (w *Workspace) ReadFileLinesWithCapture(path string, startLine, maxLines in
 	return w.ReadFileLinesWithCaptureContext(context.Background(), path, startLine, maxLines, capture)
 }
 
+
+func sha256FileContext(ctx context.Context, filePath string, limit int64) (string, bool, error) {
+	file, err := os.Open(filePath)
+	if err != nil {
+		return "", false, err
+	}
+	defer file.Close()
+
+	hash := sha256.New()
+	buffer := make([]byte, 64<<10)
+	var total int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", false, err
+		}
+		n, readErr := file.Read(buffer)
+		if n > 0 {
+			total += int64(n)
+			if total > limit {
+				return "", false, nil
+			}
+			_, _ = hash.Write(buffer[:n])
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return "", false, readErr
+		}
+	}
+	return hex.EncodeToString(hash.Sum(nil)), true, nil
+}
+
+func appendReadFileHash(result Result, hash string, available bool) Result {
+	if available {
+		result.Output += fmt.Sprintf("\n[SHA-256: %s]", hash)
+	} else {
+		result.Output += fmt.Sprintf("\n[SHA-256 not included: file exceeds %d MiB or changed while hashing]", maxEditableFileBytes>>20)
+	}
+	return result
+}
+
 func (w *Workspace) ReadFileLinesWithCaptureContext(ctx context.Context, path string, startLine, maxLines int, capture io.Writer) Result {
 	if ctx == nil { ctx = context.Background() }
 	if !w.AuthorizeContext(ctx, "read_file", path, false) || ctx.Err() != nil {
@@ -699,6 +742,10 @@ func (w *Workspace) ReadFileLinesWithCaptureContext(ctx context.Context, path st
 		return Result{Output: err.Error(), OK: false}
 	}
 	defer f.Close()
+	fileHash, hashAvailable, hashErr := sha256FileContext(ctx, p, maxEditableFileBytes)
+	if hashErr != nil && ctx.Err() != nil {
+		return Result{Output: ctx.Err().Error(), OK: false}
+	}
 
 	if startLine < 1 {
 		startLine = 1
@@ -768,7 +815,7 @@ func (w *Workspace) ReadFileLinesWithCaptureContext(ctx context.Context, path st
 		if truncated {
 			output += fmt.Sprintf("\n[read limited to %d lines / %d bytes; use start_line and max_lines for a specific range]", maxLines, maxReadFileBytes)
 		}
-		return Result{Output: output, OK: true}
+		return appendReadFileHash(Result{Output: output, OK: true}, fileHash, hashAvailable)
 	}
 	if truncated {
 		notice := fmt.Sprintf("[read limited to %d lines / %d bytes; use start_line and max_lines for another range]", maxLines, maxReadFileBytes)
@@ -779,7 +826,7 @@ func (w *Workspace) ReadFileLinesWithCaptureContext(ctx context.Context, path st
 			return Result{Output: "cannot capture file limit notice: " + err.Error(), OK: false}
 		}
 	}
-	return Result{Output: inline.String(), OK: true}
+	return appendReadFileHash(Result{Output: inline.String(), OK: true}, fileHash, hashAvailable)
 }
 func (w *Workspace) Search(pattern, path string) Result {
 	return w.SearchContext(context.Background(), pattern, path)
@@ -961,6 +1008,9 @@ func (w *Workspace) EditFileWithHashContext(ctx context.Context, path, oldText, 
 	if !info.Mode().IsRegular() {
 		return Result{Output: "edit_file only supports regular files", OK: false}
 	}
+	if info.Size() > maxEditableFileBytes {
+		return Result{Output: fmt.Sprintf("edit_file is limited to files up to %d MiB", maxEditableFileBytes>>20), OK: false}
+	}
 	data, err := os.ReadFile(p)
 	if err != nil {
 		return Result{Output: err.Error(), OK: false}
@@ -973,7 +1023,23 @@ func (w *Workspace) EditFileWithHashContext(ctx context.Context, path, oldText, 
 	if expectedSHA256 != "" && !strings.EqualFold(strings.TrimSpace(expectedSHA256), originalHashText) {
 		return Result{Output: fmt.Sprintf("file changed since it was read (expected SHA-256 %s, current %s)", expectedSHA256, originalHashText), OK: false}
 	}
-	text := string(data)
+	bom := []byte(nil)
+	body := data
+	if bytes.HasPrefix(body, []byte{0xef, 0xbb, 0xbf}) {
+		bom = []byte{0xef, 0xbb, 0xbf}
+		body = body[len(bom):]
+	}
+	newline := "\n"
+	withoutCRLF := bytes.ReplaceAll(body, []byte("\r\n"), nil)
+	if bytes.Contains(body, []byte("\r\n")) && !bytes.Contains(withoutCRLF, []byte("\n")) {
+		newline = "\r\n"
+	}
+	text := string(body)
+	oldText = strings.TrimPrefix(oldText, "\ufeff")
+	if newline == "\r\n" {
+		oldText = strings.ReplaceAll(strings.ReplaceAll(oldText, "\r\n", "\n"), "\n", "\r\n")
+		newText = strings.ReplaceAll(strings.ReplaceAll(newText, "\r\n", "\n"), "\n", "\r\n")
+	}
 	count := strings.Count(text, oldText)
 	if count == 0 {
 		return Result{Output: "old text was not found", OK: false}
@@ -986,10 +1052,13 @@ func (w *Workspace) EditFileWithHashContext(ctx context.Context, path, oldText, 
 	} else {
 		text = strings.Replace(text, oldText, newText, 1)
 	}
-	if err := writeFileAtomicIfUnchanged(ctx, p, []byte(text), info.Mode().Perm(), originalHash); err != nil {
+	updated := make([]byte, 0, len(bom)+len(text))
+	updated = append(updated, bom...)
+	updated = append(updated, []byte(text)...)
+	if err := writeFileAtomicIfUnchanged(ctx, p, updated, info.Mode().Perm(), originalHash); err != nil {
 		return Result{Output: err.Error(), OK: false}
 	}
-	newHash := sha256.Sum256([]byte(text))
+	newHash := sha256.Sum256(updated)
 	replaced := count
 	if !replaceAll {
 		replaced = 1
@@ -1187,6 +1256,9 @@ func (w *Workspace) ApplyPatchContext(ctx context.Context, filePath, patchText s
 	if !info.Mode().IsRegular() {
 		return Result{Output: "apply_patch only supports regular files", OK: false}
 	}
+	if info.Size() > maxEditableFileBytes {
+		return Result{Output: fmt.Sprintf("apply_patch is limited to files up to %d MiB", maxEditableFileBytes>>20), OK: false}
+	}
 	original, err := os.ReadFile(p)
 	if err != nil {
 		return Result{Output: err.Error(), OK: false}
@@ -1231,9 +1303,20 @@ func writeFileAtomicIfUnchanged(ctx context.Context, filePath string, data []byt
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	current, err := os.ReadFile(filePath)
+	currentFile, err := os.Open(filePath)
 	if err != nil {
 		return fmt.Errorf("recheck original file before replacement: %w", err)
+	}
+	current, readErr := io.ReadAll(io.LimitReader(currentFile, maxEditableFileBytes+1))
+	closeErr := currentFile.Close()
+	if readErr != nil {
+		return fmt.Errorf("recheck original file before replacement: %w", readErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close original file after recheck: %w", closeErr)
+	}
+	if len(current) > maxEditableFileBytes {
+		return errors.New("original file grew beyond the safe edit size while the edit was being prepared")
 	}
 	if sha256.Sum256(current) != originalHash {
 		return errors.New("file changed while edit was being prepared; refusing to overwrite concurrent changes")

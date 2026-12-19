@@ -1107,3 +1107,49 @@ func TestApplyPatchRejectsContextMismatchWithoutChangingFile(t *testing.T) {
 	}
 }
 
+
+func TestReadFileReturnsSHA256ForEditPrecondition(t *testing.T) {
+	root := t.TempDir()
+	w := New(root, ModeAuto)
+	original := []byte("alpha\nbeta\n")
+	path := filepath.Join(root, "hash.txt")
+	if err := os.WriteFile(path, original, 0644); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(original)
+	want := hex.EncodeToString(sum[:])
+	read := w.ReadFileLines("hash.txt", 1, 0)
+	if !read.OK || !strings.Contains(read.Output, "[SHA-256: "+want+"]") {
+		t.Fatalf("read_file did not provide the edit precondition hash: %#v", read)
+	}
+	edited := w.EditFileWithHashContext(context.Background(), "hash.txt", "beta", "gamma", false, want)
+	if !edited.OK {
+		t.Fatalf("edit_file rejected the hash from read_file: %#v", edited)
+	}
+	stale := w.EditFileWithHashContext(context.Background(), "hash.txt", "gamma", "delta", false, want)
+	if stale.OK || !strings.Contains(stale.Output, "file changed since it was read") {
+		t.Fatalf("stale edit was not rejected: %#v", stale)
+	}
+}
+
+func TestEditFilePreservesUTF8BOMAndCRLF(t *testing.T) {
+	root := t.TempDir()
+	w := New(root, ModeAuto)
+	path := filepath.Join(root, "windows.txt")
+	original := []byte("\xef\xbb\xbffirst\r\nsecond\r\n")
+	if err := os.WriteFile(path, original, 0644); err != nil {
+		t.Fatal(err)
+	}
+	result := w.EditFileWithHashContext(context.Background(), "windows.txt", "first\nsecond", "replacement\nline", false, "")
+	if !result.OK {
+		t.Fatalf("edit_file failed: %#v", result)
+	}
+	updated, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []byte("\xef\xbb\xbfreplacement\r\nline\r\n")
+	if !bytes.Equal(updated, want) {
+		t.Fatalf("edit_file bytes = %q, want %q", updated, want)
+	}
+}
