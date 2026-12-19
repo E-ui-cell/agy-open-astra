@@ -37,7 +37,9 @@ func platformCommandEnvironment(restricted bool) []string {
 	for _, entry := range os.Environ() {
 		key, value, ok := strings.Cut(entry, "=")
 		if ok && allowed[strings.ToUpper(key)] {
-			values[key] = value
+			// Windows environment variable names are case-insensitive. Normalize
+			// them so PATH/Path cannot create duplicate entries in the restricted env.
+			values[strings.ToUpper(key)] = value
 		}
 	}
 	if values["PATH"] == "" {
