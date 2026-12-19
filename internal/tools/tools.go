@@ -257,6 +257,12 @@ type Workspace struct {
 	SessionAllowRules      []CommandApprovalRule
 	Confirm                func(action, target string) ApprovalDecision
 	ConfirmContext         func(context.Context, string, string) ApprovalDecision
+
+	ShellBackend           string
+	shellMu                sync.Mutex
+	shellSession           *persistentShellSession
+	shellBackend           string
+
 	responseApproved       atomic.Bool
 	responseDenied         atomic.Bool
 }
@@ -864,6 +870,9 @@ func (w *Workspace) ShellContextWithCapture(parent context.Context, command stri
 
 	ctx, cancel := context.WithTimeout(parent, shellCommandTimeout)
 	defer cancel()
+	if !w.EnableTerminalSandbox {
+		return w.runPersistentShell(ctx, command, capture)
+	}
 	var cmd *exec.Cmd
 	if w.EnableTerminalSandbox {
 		if runtime.GOOS == "windows" {
