@@ -117,3 +117,18 @@ func TestInteractiveShellSpecSelectsBackendArguments(t *testing.T) {
 		t.Fatal("unknown interactive shell backend was accepted")
 	}
 }
+
+
+func TestCmdEnvelopeSeedsSuccessfulBuiltinExitStatus(t *testing.T) {
+	envelope, err := shellCommandEnvelope("cmd", "echo retained", "AGYMARKER")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPrefix := "ver >nul 2>&1\r\necho retained\r\nset \"__AGY_EXIT=%ERRORLEVEL%\""
+	if !strings.HasPrefix(envelope, wantPrefix) {
+		t.Fatalf("CMD envelope = %q, want prefix %q", envelope, wantPrefix)
+	}
+	if !strings.Contains(envelope, "AGYMARKER:%__AGY_EXIT%") {
+		t.Fatalf("CMD envelope does not frame the captured exit status: %q", envelope)
+	}
+}

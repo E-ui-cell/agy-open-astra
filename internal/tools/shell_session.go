@@ -150,7 +150,7 @@ func startPersistentShell(backend, dir string) (*persistentShellSession, error) 
 			return nil, markerErr
 		}
 		bootCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_, bootErr := session.runFramed(bootCtx, "chcp 65001 >nul 2>&1\r\nprompt $S\r\necho "+marker+":ready\r\n", marker, nil)
+		_, bootErr := session.runFramed(bootCtx, "chcp 65001 >nul 2>&1\r\nprompt $S\r\nver >nul 2>&1\r\necho "+marker+":0\r\n", marker, nil)
 		cancel()
 		if bootErr != nil {
 			session.terminate()
@@ -200,7 +200,7 @@ func (s *persistentShellSession) readOutput() {
 func shellCommandEnvelope(backend, command, marker string) (string, error) {
 	switch backend {
 	case "cmd":
-		return command + "\r\nset \"__AGY_EXIT=%ERRORLEVEL%\"\r\n<nul set /p=" + marker + ":%__AGY_EXIT% & echo.\r\n", nil
+		return "ver >nul 2>&1\r\n" + command + "\r\nset \"__AGY_EXIT=%ERRORLEVEL%\"\r\n<nul set /p=" + marker + ":%__AGY_EXIT% & echo.\r\n", nil
 	case "powershell", "pwsh":
 		return "$global:LASTEXITCODE = $null\r\n" + command +
 			"\r\n$__agy_success = $?\r\n$__agy_status = 0\r\n"+
