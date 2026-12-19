@@ -2007,10 +2007,9 @@ func declarations() []map[string]any {
 		fn("list_files", "List workspace files with modification timestamps; surface metadata errors.", map[string]any{
 			"path": map[string]any{"type": "string"},
 		}, nil),
-		fn("find_files", "Find workspace files recursively by glob; use offset to paginate.", map[string]any{
+		fn("find_files", "Find workspace files by glob; paginate with offset.", map[string]any{
 			"path": map[string]any{"type": "string"},
 			"pattern": map[string]any{"type": "string"},
-			"max_results": map[string]any{"type": "integer"},
 			"offset": map[string]any{"type": "integer"},
 		}, nil),
 		fn("read_file", "Read bounded UTF-8 text; use search and start_line/max_lines for large files.", map[string]any{
@@ -2031,7 +2030,7 @@ func declarations() []map[string]any {
 			"old_text":    map[string]any{"type": "string"},
 			"new_text":    map[string]any{"type": "string"},
 			"replace_all": map[string]any{"type": "boolean"},
-			"expected_sha256": map[string]any{"type": "string"},
+			"sha": map[string]any{"type": "string"},
 		}, []string{"path", "old_text", "new_text"}),
 		fn("shell", "Run a non-login shell command when structured tools cannot. Batch related checks, bound output, separate dependent or mutating commands.", map[string]any{
 			"command": map[string]any{"type": "string"},
@@ -2654,7 +2653,7 @@ func (a *Agent) callToolWithMCPActivation(ctx context.Context, name string, args
 		return a.tools.WriteFileContext(ctx, s("path"), s("content"))
 	case "edit_file":
 		replaceAll, _ := args["replace_all"].(bool)
-		return a.tools.EditFileWithHashContext(ctx, s("path"), s("old_text"), s("new_text"), replaceAll, s("expected_sha256"))
+		return a.tools.EditFileWithHashContext(ctx, s("path"), s("old_text"), s("new_text"), replaceAll, s("sha"))
 	case "shell":
 		return a.runShellWithArtifacts(ctx, s("command"))
 	case mcpSearchToolName:
