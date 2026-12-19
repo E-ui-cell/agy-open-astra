@@ -3,6 +3,8 @@ package tools
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -926,5 +928,121 @@ func TestInvalidPermissionModeFailsClosedForShell(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("shell command ran under an invalid permission mode: %v", err)
+	}
+}
+
+func TestFindFilesUsesGlobAndPagination(t *testing.T) {
+	root := t.TempDir()
+	w := New(root, ModeAuto)
+	for path, content := range map[string]string{
+		"main.go": "package main",
+		"src/lib.go": "package src",
+		"src/deep/worker.go": "package deep",
+		"src/readme.md": "readme",
+		".hidden.go": "hidden",
+		"vendor/dependency.go": "vendor",
+	} {
+		full := filepath.Join(root, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	first := w.FindFilesContext(context.Background(), ".", "**/*.go", 12, 1, 0, false)
+	if !first.OK || !strings.Contains(first.Output, "main.go") || !strings.Contains(first.Output, "offset=1") {
+		t.Fatalf("first find_files page = %#v", first)
+	}
+	second := w.FindFilesContext(context.Background(), ".", "**/*.go", 12, 2, 1, false)
+	if !second.OK || !strings.Contains(second.Output, "src/lib.go") || !strings.Contains(second.Output, "src/deep/worker.go") {
+		t.Fatalf("second find_files page = %#v", second)
+	}
+	if strings.Contains(first.Output+second.Output, ".hidden.go") || strings.Contains(first.Output+second.Output, "vendor/dependency.go") {
+		t.Fatal("find_files included hidden or dependency files by default")
+	}
+	withHidden := w.FindFilesContext(context.Background(), ".", "**/*.go", 12, 20, 0, true)
+	if !withHidden.OK || !strings.Contains(withHidden.Output, ".hidden.go") {
+		t.Fatalf("include_hidden did not include hidden files: %#v", withHidden)
+	}
+}
+
+func TestGlobPathMatchSupportsRecursiveSegments(t *testing.T) {
+	cases := []struct {
+		pattern string
+		name string
+		want bool
+	}{
+		{"**/*.go", "main.go", true},
+		{"**/*.go", "src/deep/main.go", true},
+		{"src/*.go", "src/main.go", true},
+		{"src/*.go", "src/deep/main.go", false},
+		{"*.go", "src/main.go", true},
+		{"src/**/main?.go", "src/deep/main1.go", true},
+		{"src/**/main?.go", "src/deep/main.go", false},
+	}
+	for _, tc := range cases {
+		got, err := globPathMatch(tc.pattern, tc.name)
+		if err != nil || got != tc.want {
+			t.Errorf("globPathMatch(%q, %q) = %v, %v; want %v", tc.pattern, tc.name, got, err, tc.want)
+		}
+	}
+	if _, err := globPathMatch("[", "file"); err == nil {
+		t.Fatal("invalid glob pattern should fail validation")
+	}
+}
+
+func TestEditFileUsesHashPreconditionAndAtomicReplacement(t *testing.T) {
+	root := t.TempDir()
+	w := New(root, ModeAuto)
+	path := filepath.Join(root, "message.txt")
+	original := []byte("alpha\r\nbeta\r\n")
+	if err := os.WriteFile(path, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	hash := sha256.Sum256(original)
+	hashText := hex.EncodeToString(hash[:])
+	result := w.EditFileWithHashContext(context.Background(), "message.txt", "alpha", "ALPHA", false, hashText)
+	if !result.OK {
+		t.Fatalf("hash-checked edit failed: %s", result.Output)
+	}
+	updated, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(updated) != "ALPHA\r\nbeta\r\n" {
+		t.Fatalf("edit changed line endings or content: %q", updated)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("file mode = %o, want 600", info.Mode().Perm())
+	}
+
+	stale := w.EditFileWithHashContext(context.Background(), "message.txt", "beta", "BETA", false, hashText)
+	if stale.OK || !strings.Contains(stale.Output, "changed since it was read") {
+		t.Fatalf("stale hash edit = %#v, want stale-content rejection", stale)
+	}
+	again, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(again) != string(updated) {
+		t.Fatal("stale edit modified the original file")
+	}
+}
+
+func TestEditFileRejectsBinaryContent(t *testing.T) {
+	root := t.TempDir()
+	w := New(root, ModeAuto)
+	if err := os.WriteFile(filepath.Join(root, "binary.bin"), []byte{'a', 0, 'b'}, 0644); err != nil {
+		t.Fatal(err)
+	}
+	result := w.EditFile("binary.bin", "a", "c", false)
+	if result.OK || !strings.Contains(result.Output, "binary") {
+		t.Fatalf("binary edit result = %#v, want refusal", result)
 	}
 }
