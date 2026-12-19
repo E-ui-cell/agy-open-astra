@@ -3,6 +3,7 @@
 package tui
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"os"
@@ -115,7 +116,7 @@ func (w *windowsConsoleOutput) Write(p []byte) (int, error) {
 
 func (w *windowsConsoleOutput) parse(final bool) {
 	for len(w.pending) > 0 {
-		i := strings.IndexByte(string(w.pending), 0x1b)
+		i := bytes.IndexByte(w.pending, 0x1b)
 		if i < 0 {
 			if final {
 				w.flushText(w.pending)
