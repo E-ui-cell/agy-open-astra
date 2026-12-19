@@ -3318,6 +3318,7 @@ type toolSwitchOption struct {
 
 var builtInToolSwitches = []toolSwitchOption{
 	{name: "list_files", group: "files", label: "List files", desc: "List workspace directory entries."},
+	{name: "find_files", group: "files", label: "Find files", desc: "Find files recursively with glob filters and pagination."},
 	{name: "read_file", group: "files", label: "Read file", desc: "Read a bounded UTF-8 text range."},
 	{name: "write_file", group: "files", label: "Write file", desc: "Create or replace a UTF-8 text file."},
 	{name: "edit_file", group: "files", label: "Edit file", desc: "Replace exact text in a file."},
