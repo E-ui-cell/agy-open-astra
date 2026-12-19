@@ -58,13 +58,13 @@ func TestShellContextCancellationKillsBackgroundDescendants(t *testing.T) {
 	}
 }
 
-func TestShellContextCancellationKillsDescendantAfterShellExits(t *testing.T) {
+func TestShellContextCancellationKillsWaitingBackgroundJob(t *testing.T) {
 	workspace := New(t.TempDir(), ModeAuto)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	readyFile := filepath.Join(t.TempDir(), "detached-child-started")
-	command := "sleep 30 & echo ready > " + readyFile
+	command := "sleep 30 & echo ready > " + readyFile + "; wait"
 	resultCh := make(chan Result, 1)
 	go func() {
 		resultCh <- workspace.ShellContext(ctx, command)

@@ -35,49 +35,29 @@ func selectConfigField(t *testing.T, u *UI, key string) int {
 	return -1
 }
 
-func TestSettingsGroupsCoverEverySettingExactlyOnce(t *testing.T) {
-	seenGroups := make(map[string]bool, len(settingsGroups))
-	seenKeys := make(map[string]int)
-	for _, group := range settingsGroups {
-		if group.id == "" || seenGroups[group.id] {
-			t.Fatalf("empty or duplicate settings group ID %q", group.id)
+func TestSettingsCategoriesCoverEverySettingExactlyOnce(t *testing.T) {
+	categories := config.SettingCategories()
+	seen := make(map[string]bool, len(categories))
+	for _, category := range categories {
+		if category.ID == "" || category.Title == "" || seen[category.ID] {
+			t.Fatalf("invalid or duplicate settings category: %#v", category)
 		}
-		seenGroups[group.id] = true
-		if group.parent != "" {
-			if _, ok := settingsGroupByID(group.parent); !ok {
-				t.Errorf("settings group %q has missing parent %q", group.id, group.parent)
-			}
-		}
-		for _, key := range group.keys {
-			seenKeys[key]++
-		}
+		seen[category.ID] = true
 	}
 	for _, field := range config.Settings() {
-		if count := seenKeys[field.Key]; count != 1 {
-			t.Errorf("setting %q appears in %d settings groups; want exactly one", field.Key, count)
+		if field.Category == "" || !seen[field.Category] {
+			t.Errorf("setting %q has unknown category %q", field.Key, field.Category)
+		}
+		if field.Description == "" {
+			t.Errorf("setting %q has no help text", field.Key)
 		}
 	}
-	for key, count := range seenKeys {
-		if count != 1 {
-			t.Errorf("setting key %q appears %d times", key, count)
-		}
-		found := false
-		for _, field := range config.Settings() {
-			if field.Key == key {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Errorf("settings group references unknown setting %q", key)
-		}
-	}
-	if got, want := settingsGroupPath("groq"), "Configuration › API rate limits › Groq API"; got != want {
-		t.Fatalf("Groq settings path = %q, want %q", got, want)
+	if category, ok := config.SettingCategoryByID("limits"); !ok || category.Title != "API rate limits" {
+		t.Fatalf("rate-limit category = %#v, found=%v", category, ok)
 	}
 }
 
-func TestConfigurationUsesNestedProviderAndRateLimitMenus(t *testing.T) {
+func TestConfigurationUsesCentralizedProviderAndRateLimitCategories(t *testing.T) {
 	a, _ := newResumeCompletionAgent(t, "20261114T120010.000Z")
 	u := &UI{agent: a, cfg: a.Config(), history: newPromptHistory(nil)}
 
@@ -86,24 +66,25 @@ func TestConfigurationUsesNestedProviderAndRateLimitMenus(t *testing.T) {
 	if root == nil || root.kind != "settings" {
 		t.Fatalf("configuration root = %#v", root)
 	}
-	selectConfigGroup(t, u, "rate-limits")
+	selectConfigGroup(t, u, "limits")
 	rates := u.overlay
-	if rates == nil || rates.settingKey != "rate-limits" || rates.parent != root {
-		t.Fatalf("rate-limit submenu = %#v; parent = %#v", rates, root)
+	if rates == nil || rates.settingKey != "limits" || rates.parent != root {
+		t.Fatalf("rate-limit category = %#v; parent = %#v", rates, root)
 	}
-	selectConfigGroup(t, u, "nvidia")
-	nvidia := u.overlay
-	if nvidia == nil || nvidia.settingKey != "nvidia" || nvidia.parent != rates {
-		t.Fatalf("NVIDIA submenu = %#v; parent = %#v", nvidia, rates)
-	}
-	for _, key := range []string{"nvidiaRPM", "nvidiaTPM", "nvidiaMaxOutputTokens", "nvidiaRetryOn429", "nvidiaMaxBackoff"} {
+	for _, key := range []string{
+		"nvidiaRPM", "nvidiaTPM", "nvidiaMaxOutputTokens", "nvidiaRetryOn429", "nvidiaMaxBackoff",
+		"groqRPM", "groqRPD", "groqITPM", "groqOTPM", "groqTPM", "groqTPD", "groqMaxOutputTokens", "groqRetryOn429", "groqMaxBackoff",
+	} {
 		selectConfigField(t, u, key)
 	}
+
 	u.backOverlay()
-	u.backOverlay()
-	selectConfigGroup(t, u, "rate-limits")
-	selectConfigGroup(t, u, "groq")
-	for _, key := range []string{"groqRPM", "groqRPD", "groqITPM", "groqOTPM", "groqTPM", "groqTPD", "groqMaxOutputTokens", "groqRetryOn429", "groqMaxBackoff"} {
+	selectConfigGroup(t, u, "provider")
+	provider := u.overlay
+	if provider == nil || provider.settingKey != "provider" || provider.parent == nil || provider.parent.kind != "settings" {
+		t.Fatalf("provider category = %#v; parent = %#v", provider, root)
+	}
+	for _, key := range []string{"modelProvider", "credentials", "modelBaseURL"} {
 		selectConfigField(t, u, key)
 	}
 }

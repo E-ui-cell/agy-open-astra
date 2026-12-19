@@ -6,6 +6,23 @@ on:
   workflow_dispatch:
 
 jobs:
+
+  windows-native:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.20.14"
+      - name: Select Go 1.20-compatible module graph
+        run: Copy-Item go.windows7.mod go.mod -Force
+      - name: Run native Windows platform tests
+        run: go test ./internal/tools -run '^TestWindows'
+      - name: Vet all packages on Windows
+        run: go vet ./...
+      - name: Build on Windows with Go 1.20
+        run: go build -trimpath ./cmd/agy
+
   test-build:
     runs-on: ubuntu-latest
     steps:

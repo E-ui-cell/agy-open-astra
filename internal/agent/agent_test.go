@@ -51,16 +51,18 @@ func TestNormalizeApprovalMode(t *testing.T) {
 
 func TestDeclarations(t *testing.T) {
 	groups := declarations()
-	if len(groups) != 9 {
-		t.Fatalf("expected 9 default tool groups, got %d", len(groups))
+	if len(groups) != 11 {
+		t.Fatalf("expected 11 default tool groups, got %d", len(groups))
 	}
 
 	want := map[string]bool{
 		"list_files":        true,
+		"find_files":        true,
 		"read_file":         true,
 		"search":            true,
 		"write_file":        true,
 		"edit_file":         true,
+		"apply_patch":      true,
 		"shell":             true,
 		"web_search":        true,
 		"web_fetch":         true,
@@ -447,7 +449,7 @@ func TestReadOnlyModeOnlyAdvertisesReadTools(t *testing.T) {
 		}
 	}
 	want := map[string]bool{
-		"list_files": true, "read_file": true, "search": true,
+		"list_files": true, "find_files": true, "read_file": true, "search": true,
 		"web_search": true, "web_fetch": true, "research": true,
 	}
 	if len(got) != len(want) {
@@ -3115,5 +3117,13 @@ func TestMaybeCompactContextCancelsSlowWorkerBeforeHardLimitFallback(t *testing.
 	}
 	if a.proactiveCompactionWorkerPending() {
 		t.Fatal("unfinished worker survived synchronous hard-limit fallback")
+	}
+}
+
+func TestToolResultResponseIncludesFileSHA256(t *testing.T) {
+	result := tools.Result{Output: "content", OK: true, FileSHA256: "abc123"}
+	response := toolResultResponse(result)
+	if response["output"] != "content" || response["ok"] != true || response["file_sha256"] != "abc123" {
+		t.Fatalf("tool result response did not preserve structured file hash: %#v", response)
 	}
 }

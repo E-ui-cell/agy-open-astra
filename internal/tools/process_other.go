@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux && !windows
 
 package tools
 
@@ -9,6 +9,8 @@ import (
 
 // isolateNonInteractiveCommand is Linux-specific; other platforms retain
 // their native subprocess session behavior.
+func isolatePersistentShellCommand(cmd *exec.Cmd) {}
+
 func isolateNonInteractiveCommand(cmd *exec.Cmd) {}
 
 func killNonInteractiveCommand(cmd *exec.Cmd) error {

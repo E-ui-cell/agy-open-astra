@@ -40,7 +40,7 @@ func overlaySearchAvailable(o *overlay) bool {
 		return false
 	}
 	switch o.kind {
-	case "settings", "settings-category", "config-choice", "credential-providers", "credential-actions":
+	case "config-choice", "credential-providers", "credential-actions":
 		return false
 	default:
 		return true
@@ -130,7 +130,11 @@ func (u *UI) applyOverlaySearch() {
 		return
 	}
 
-	indices := fuzzyRank(o.searchItems, o.searchQuery)
+	searchable := o.searchItems
+	if len(o.searchTerms) == len(o.searchItems) {
+		searchable = o.searchTerms
+	}
+	indices := fuzzyRank(searchable, o.searchQuery)
 	items := make([]string, 0, len(indices))
 	var values, keys []string
 	if o.searchValues != nil {

@@ -4,22 +4,29 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 const (
 	maxDirectoryEntries  = 200
 	maxReadFileBytes     = 256 << 10
+	maxEditableFileBytes = 16 << 20
 	maxReadFileLines     = 1000
 	maxSearchFiles       = 2000
 	maxSearchFileBytes   = 256 << 10
@@ -69,7 +76,7 @@ func RequiresShellMutationApproval(command string) bool {
 	if err != nil || len(args) == 0 {
 		return true
 	}
-	name := filepath.Base(args[0])
+	name := normalizeCommandBase(args[0])
 	switch name {
 	case "date":
 		for _, arg := range args[1:] {
@@ -88,7 +95,7 @@ func RequiresShellMutationApproval(command string) bool {
 		if len(args) < 2 {
 			return true
 		}
-		switch args[1] {
+		switch strings.ToLower(args[1]) {
 		case "status", "log", "diff", "show", "rev-parse", "ls-files",
 			"cat-file", "check-ignore", "describe", "grep":
 			return false
@@ -111,12 +118,12 @@ func RequiresShellMutationApproval(command string) bool {
 		if len(args) < 2 {
 			return true
 		}
-		switch args[1] {
+		switch strings.ToLower(args[1]) {
 		case "status", "search":
 			return false
 		case "repo", "pr", "issue", "run", "release", "workflow":
 			if len(args) >= 3 {
-				switch args[2] {
+				switch strings.ToLower(args[2]) {
 				case "view", "list", "status":
 					return false
 				}
@@ -138,7 +145,7 @@ func RequiresExplicitShellApproval(command string) bool {
 			return true
 		}
 	}
-	return false
+	return platformRequiresExplicitShellApproval(command)
 }
 
 // RequiresLifecycleApproval marks machine power/lifecycle actions for one-time
@@ -149,7 +156,7 @@ func RequiresLifecycleApproval(command string) bool {
 			return true
 		}
 	}
-	return false
+	return platformRequiresLifecycleApproval(command)
 }
 
 type boundedOutput struct {
@@ -224,6 +231,7 @@ type Result struct {
 	OutputRef   string
 	OutputBytes int64
 	OutputSHA256 string
+	FileSHA256   string
 }
 
 type ApprovalDecision int
@@ -251,8 +259,11 @@ type Workspace struct {
 	TeamWorkerMode         bool
 	PersistentAllowRules   []CommandApprovalRule
 	SessionAllowRules      []CommandApprovalRule
-	Confirm                func(action, target string) ApprovalDecision
+		Confirm                func(action, target string) ApprovalDecision
 	ConfirmContext         func(context.Context, string, string) ApprovalDecision
+	shellMu                sync.Mutex
+	shellSession           *persistentShellSession
+	shellBackend           string
 	responseApproved       atomic.Bool
 	responseDenied         atomic.Bool
 }
@@ -418,8 +429,7 @@ func (w *Workspace) safe(path string) (string, error) {
 	}
 
 	if w.EnforceWorkspaceBoundary || (NormalizeApprovalMode(w.ApprovalMode) != ModeAuto && !w.AllowNonWorkspaceAccess) {
-		rel, relErr := filepath.Rel(root, resolved)
-		if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		if !pathWithinRoot(root, resolved) {
 			return "", fmt.Errorf("path escapes workspace")
 		}
 	}
@@ -481,6 +491,173 @@ func (w *Workspace) ListFilesContext(ctx context.Context, path string) Result {
 	return Result{Output: strings.Join(out, "\n"), OK: true}
 }
 
+
+var skippedFindDirectories = map[string]bool{
+	".git": true, ".agy": true, ".venv": true, "venv": true,
+	"node_modules": true, "vendor": true, "target": true, "dist": true,
+	"build": true, ".cache": true, "__pycache__": true, ".tox": true,
+}
+
+func globPathMatch(pattern, name string) (bool, error) {
+	pattern = strings.Trim(filepath.ToSlash(strings.TrimSpace(pattern)), "/")
+	name = strings.Trim(filepath.ToSlash(name), "/")
+	if pattern == "" || pattern == "**" {
+		return true, nil
+	}
+	parts := strings.Split(pattern, "/")
+	if len(parts) == 1 {
+		return path.Match(parts[0], path.Base(name))
+	}
+	nameParts := strings.Split(name, "/")
+	type position struct{ pattern, name int }
+	memo := make(map[position]bool)
+	seen := make(map[position]bool)
+	var match func(int, int) (bool, error)
+	match = func(patternIndex, nameIndex int) (bool, error) {
+		key := position{patternIndex, nameIndex}
+		if seen[key] {
+			return memo[key], nil
+		}
+		seen[key] = true
+		ok := false
+		if patternIndex == len(parts) {
+			ok = nameIndex == len(nameParts)
+		} else if parts[patternIndex] == "**" {
+			var err error
+			ok, err = match(patternIndex+1, nameIndex)
+			if err != nil {
+				return false, err
+			}
+			if !ok && nameIndex < len(nameParts) {
+				ok, err = match(patternIndex, nameIndex+1)
+				if err != nil {
+					return false, err
+				}
+			}
+		} else if nameIndex < len(nameParts) {
+			segmentMatch, err := path.Match(parts[patternIndex], nameParts[nameIndex])
+			if err != nil {
+				return false, err
+			}
+			if segmentMatch {
+				ok, err = match(patternIndex+1, nameIndex+1)
+				if err != nil {
+					return false, err
+				}
+			}
+		}
+		memo[key] = ok
+		return ok, nil
+	}
+	return match(0, 0)
+}
+
+func (w *Workspace) FindFilesContext(ctx context.Context, root, pattern string, maxDepth, maxResults, offset int, includeHidden bool) Result {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !w.AuthorizeContext(ctx, "find_files", root, false) || ctx.Err() != nil {
+		return Result{Output: "PERMISSION_DENIED: find_files", OK: false}
+	}
+	if pattern == "" {
+		pattern = "**"
+	}
+	if maxDepth <= 0 {
+		maxDepth = 12
+	}
+	if maxDepth > 32 {
+		maxDepth = 32
+	}
+	if maxResults <= 0 {
+		maxResults = 100
+	}
+	if maxResults > 500 {
+		maxResults = 500
+	}
+	if offset < 0 {
+		return Result{Output: "offset must be zero or greater", OK: false}
+	}
+	base, err := w.safe(root)
+	if err != nil {
+		return Result{Output: err.Error(), OK: false}
+	}
+	if _, err := globPathMatch(pattern, "validation.txt"); err != nil {
+		return Result{Output: "invalid file glob: " + err.Error(), OK: false}
+	}
+	var output []string
+	matched := 0
+	truncated := false
+	walkErr := filepath.WalkDir(base, func(name string, entry os.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if walkErr != nil {
+			return nil
+		}
+		if name != base && entry.IsDir() {
+			if skippedFindDirectories[entry.Name()] || (!includeHidden && strings.HasPrefix(entry.Name(), ".")) {
+				return filepath.SkipDir
+			}
+			relPath, err := filepath.Rel(base, name)
+			if err != nil {
+				return err
+			}
+			depth := len(strings.Split(filepath.ToSlash(relPath), "/"))
+			if depth >= maxDepth {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		if !includeHidden && strings.HasPrefix(entry.Name(), ".") {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			return nil
+		}
+		relSearch, err := filepath.Rel(base, name)
+		if err != nil {
+			return err
+		}
+		matches, err := globPathMatch(pattern, relSearch)
+		if err != nil {
+			return err
+		}
+		if !matches {
+			return nil
+		}
+		if _, err := w.safe(name); err != nil {
+			return nil
+		}
+		matched++
+		if matched <= offset {
+			return nil
+		}
+		if len(output) >= maxResults {
+			truncated = true
+			return filepath.SkipAll
+		}
+		output = append(output, fmt.Sprintf("%s (%s, %s)", rel(w.workspaceRoot(), name), humanSize(info.Size()), info.ModTime().Format("2006-01-02 15:04")))
+		return nil
+	})
+	if walkErr != nil && !errors.Is(walkErr, filepath.SkipAll) && !errors.Is(walkErr, context.Canceled) {
+		return Result{Output: "file discovery stopped: " + walkErr.Error(), OK: false}
+	}
+	if err := ctx.Err(); err != nil {
+		return Result{Output: err.Error(), OK: false}
+	}
+	if len(output) == 0 {
+		return Result{Output: "(no files matched)", OK: true}
+	}
+	if truncated || matched > offset+len(output) {
+		output = append(output, fmt.Sprintf("[more matches; continue with offset=%d]", offset+len(output)))
+	}
+	return Result{Output: strings.Join(output, "\n"), OK: true}
+}
+
 func humanSize(size int64) string {
 	switch {
 	case size < 1024:
@@ -510,6 +687,40 @@ func (w *Workspace) ReadFileLinesWithCapture(path string, startLine, maxLines in
 	return w.ReadFileLinesWithCaptureContext(context.Background(), path, startLine, maxLines, capture)
 }
 
+
+func sha256FileContext(ctx context.Context, filePath string, limit int64) (string, bool, error) {
+	file, err := os.Open(filePath)
+	if err != nil {
+		return "", false, err
+	}
+	defer file.Close()
+
+	hash := sha256.New()
+	buffer := make([]byte, 64<<10)
+	var total int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", false, err
+		}
+		n, readErr := file.Read(buffer)
+		if n > 0 {
+			total += int64(n)
+			if total > limit {
+				return "", false, nil
+			}
+			_, _ = hash.Write(buffer[:n])
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return "", false, readErr
+		}
+	}
+	return hex.EncodeToString(hash.Sum(nil)), true, nil
+}
+
+
 func (w *Workspace) ReadFileLinesWithCaptureContext(ctx context.Context, path string, startLine, maxLines int, capture io.Writer) Result {
 	if ctx == nil { ctx = context.Background() }
 	if !w.AuthorizeContext(ctx, "read_file", path, false) || ctx.Err() != nil {
@@ -524,6 +735,10 @@ func (w *Workspace) ReadFileLinesWithCaptureContext(ctx context.Context, path st
 		return Result{Output: err.Error(), OK: false}
 	}
 	defer f.Close()
+	fileHash, hashAvailable, hashErr := sha256FileContext(ctx, p, maxEditableFileBytes)
+	if hashErr != nil && ctx.Err() != nil {
+		return Result{Output: ctx.Err().Error(), OK: false}
+	}
 
 	if startLine < 1 {
 		startLine = 1
@@ -593,7 +808,11 @@ func (w *Workspace) ReadFileLinesWithCaptureContext(ctx context.Context, path st
 		if truncated {
 			output += fmt.Sprintf("\n[read limited to %d lines / %d bytes; use start_line and max_lines for a specific range]", maxLines, maxReadFileBytes)
 		}
-		return Result{Output: output, OK: true}
+		result := Result{Output: output, OK: true}
+		if hashAvailable {
+			result.FileSHA256 = fileHash
+		}
+		return result
 	}
 	if truncated {
 		notice := fmt.Sprintf("[read limited to %d lines / %d bytes; use start_line and max_lines for another range]", maxLines, maxReadFileBytes)
@@ -604,14 +823,42 @@ func (w *Workspace) ReadFileLinesWithCaptureContext(ctx context.Context, path st
 			return Result{Output: "cannot capture file limit notice: " + err.Error(), OK: false}
 		}
 	}
-	return Result{Output: inline.String(), OK: true}
+	result := Result{Output: inline.String(), OK: true}
+	if hashAvailable {
+		result.FileSHA256 = fileHash
+	}
+	return result
 }
 func (w *Workspace) Search(pattern, path string) Result {
 	return w.SearchContext(context.Background(), pattern, path)
 }
 
+type SearchOptions struct {
+	FileGlob string
+	ContextLines int
+}
+
 func (w *Workspace) SearchContext(ctx context.Context, pattern, path string) Result {
-	if ctx == nil { ctx = context.Background() }
+	return w.SearchContextWithOptions(ctx, pattern, path, SearchOptions{})
+}
+
+func (w *Workspace) SearchContextWithOptions(ctx context.Context, pattern, path string, options SearchOptions) Result {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if strings.HasPrefix(pattern, "literal:") {
+		pattern = regexp.QuoteMeta(strings.TrimPrefix(pattern, "literal:"))
+	}
+	fileGlob := strings.TrimSpace(options.FileGlob)
+	if fileGlob == "" {
+		fileGlob = "**"
+	}
+	if _, err := globPathMatch(fileGlob, "validation.txt"); err != nil {
+		return Result{Output: "invalid file glob: " + err.Error(), OK: false}
+	}
+	contextLines := options.ContextLines
+	if contextLines < 0 { contextLines = 0 }
+	if contextLines > 3 { contextLines = 3 }
 	if !w.AuthorizeContext(ctx, "search", path, false) || ctx.Err() != nil {
 		return Result{Output: "PERMISSION_DENIED: search", OK: false}
 	}
@@ -624,7 +871,7 @@ func (w *Workspace) SearchContext(ctx context.Context, pattern, path string) Res
 		return Result{Output: err.Error(), OK: false}
 	}
 	var hits []string
-	var scannedFiles, skippedFiles int
+	var scannedFiles, skippedFiles, matchedLines int
 	var scannedBytes int64
 	truncated := false
 	stop := fmt.Errorf("search budget reached")
@@ -642,9 +889,21 @@ func (w *Workspace) SearchContext(ctx context.Context, pattern, path string) Res
 			}
 			return nil
 		}
-		if scannedFiles >= maxSearchFiles || scannedBytes >= maxSearchTotalBytes || len(hits) >= maxSearchMatches {
+		if scannedFiles >= maxSearchFiles || scannedBytes >= maxSearchTotalBytes || matchedLines >= maxSearchMatches {
 			truncated = true
 			return stop
+		}
+		relSearchPath, relErr := filepath.Rel(p, name)
+		if relErr != nil {
+			skippedFiles++
+			return nil
+		}
+		matchesGlob, globErr := globPathMatch(fileGlob, relSearchPath)
+		if globErr != nil {
+			return globErr
+		}
+		if !matchesGlob {
+			return nil
 		}
 		info, err := d.Info()
 		if err != nil || !info.Mode().IsRegular() || info.Size() > maxSearchFileBytes {
@@ -682,13 +941,25 @@ func (w *Workspace) SearchContext(ctx context.Context, pattern, path string) Res
 			skippedFiles++
 			return nil
 		}
-		for i, line := range strings.Split(string(b), "\n") {
-			if rx.MatchString(line) {
-				hits = append(hits, fmt.Sprintf("%s:%d:%s", rel(w.workspaceRoot(), name), i+1, trim(line)))
-				if len(hits) >= maxSearchMatches {
-					truncated = true
-					return stop
-				}
+		fileLines := strings.Split(string(b), "\n")
+		emitted := make(map[int]bool)
+		for i, line := range fileLines {
+			if !rx.MatchString(line) { continue }
+			matchedLines++
+			start := i - contextLines
+			if start < 0 { start = 0 }
+			end := i + contextLines
+			if end >= len(fileLines) { end = len(fileLines)-1 }
+			for lineIndex := start; lineIndex <= end; lineIndex++ {
+				if emitted[lineIndex] { continue }
+				emitted[lineIndex] = true
+				marker := "-"
+				if rx.MatchString(fileLines[lineIndex]) { marker = ":" }
+				hits = append(hits, fmt.Sprintf("%s:%d%s%s", rel(w.workspaceRoot(), name), lineIndex+1, marker, trim(fileLines[lineIndex])))
+			}
+			if matchedLines >= maxSearchMatches {
+				truncated = true
+				return stop
 			}
 		}
 		return nil
@@ -712,9 +983,20 @@ func (w *Workspace) EditFile(path, oldText, newText string, replaceAll bool) Res
 }
 
 func (w *Workspace) EditFileContext(ctx context.Context, path, oldText, newText string, replaceAll bool) Result {
-	if ctx == nil { ctx = context.Background() }
+	return w.EditFileWithHashContext(ctx, path, oldText, newText, replaceAll, "")
+}
+
+// EditFileWithHashContext rejects stale edits when expectedSHA256 is supplied.
+// The replacement is prepared in the target directory and atomically renamed.
+func (w *Workspace) EditFileWithHashContext(ctx context.Context, path, oldText, newText string, replaceAll bool, expectedSHA256 string) Result {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if !w.AuthorizeContext(ctx, "edit_file", path, true) || ctx.Err() != nil {
 		return Result{Output: "PERMISSION_DENIED: edit_file", OK: false}
+	}
+	if oldText == "" {
+		return Result{Output: "old_text must not be empty", OK: false}
 	}
 	p, err := w.safe(path)
 	if err != nil {
@@ -724,11 +1006,41 @@ func (w *Workspace) EditFileContext(ctx context.Context, path, oldText, newText 
 	if err != nil {
 		return Result{Output: err.Error(), OK: false}
 	}
+	if !info.Mode().IsRegular() {
+		return Result{Output: "edit_file only supports regular files", OK: false}
+	}
+	if info.Size() > maxEditableFileBytes {
+		return Result{Output: fmt.Sprintf("edit_file is limited to files up to %d MiB", maxEditableFileBytes>>20), OK: false}
+	}
 	data, err := os.ReadFile(p)
 	if err != nil {
 		return Result{Output: err.Error(), OK: false}
 	}
-	text := string(data)
+	if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
+		return Result{Output: "refusing to edit a binary or non-UTF-8 file", OK: false}
+	}
+	originalHash := sha256.Sum256(data)
+	originalHashText := hex.EncodeToString(originalHash[:])
+	if expectedSHA256 != "" && !strings.EqualFold(strings.TrimSpace(expectedSHA256), originalHashText) {
+		return Result{Output: fmt.Sprintf("file changed since it was read (expected SHA-256 %s, current %s)", expectedSHA256, originalHashText), OK: false}
+	}
+	bom := []byte(nil)
+	body := data
+	if bytes.HasPrefix(body, []byte{0xef, 0xbb, 0xbf}) {
+		bom = []byte{0xef, 0xbb, 0xbf}
+		body = body[len(bom):]
+	}
+	newline := "\n"
+	withoutCRLF := bytes.ReplaceAll(body, []byte("\r\n"), nil)
+	if bytes.Contains(body, []byte("\r\n")) && !bytes.Contains(withoutCRLF, []byte("\n")) {
+		newline = "\r\n"
+	}
+	text := string(body)
+	oldText = strings.TrimPrefix(oldText, "\ufeff")
+	if newline == "\r\n" {
+		oldText = strings.ReplaceAll(strings.ReplaceAll(oldText, "\r\n", "\n"), "\n", "\r\n")
+		newText = strings.ReplaceAll(strings.ReplaceAll(newText, "\r\n", "\n"), "\n", "\r\n")
+	}
 	count := strings.Count(text, oldText)
 	if count == 0 {
 		return Result{Output: "old text was not found", OK: false}
@@ -741,19 +1053,279 @@ func (w *Workspace) EditFileContext(ctx context.Context, path, oldText, newText 
 	} else {
 		text = strings.Replace(text, oldText, newText, 1)
 	}
-	if err := ctx.Err(); err != nil { return Result{Output: err.Error(), OK: false} }
-	if err := os.WriteFile(p, []byte(text), info.Mode().Perm()); err != nil {
+	updated := make([]byte, 0, len(bom)+len(text))
+	updated = append(updated, bom...)
+	updated = append(updated, []byte(text)...)
+	if err := writeFileAtomicIfUnchanged(ctx, p, updated, info.Mode().Perm(), originalHash); err != nil {
 		return Result{Output: err.Error(), OK: false}
 	}
-	replaced := 1
-	if replaceAll {
-		replaced = count
+	newHash := sha256.Sum256(updated)
+	replaced := count
+	if !replaceAll {
+		replaced = 1
 	}
 	suffix := ""
 	if replaced != 1 {
 		suffix = "s"
 	}
-	return Result{Output: fmt.Sprintf("edited %s (%d replacement%s)", rel(w.workspaceRoot(), p), replaced, suffix), OK: true}
+	return Result{Output: fmt.Sprintf("edited %s (%d replacement%s; SHA-256 %s)", rel(w.workspaceRoot(), p), replaced, suffix, hex.EncodeToString(newHash[:])), OK: true}
+}
+
+
+type unifiedPatchLine struct {
+	kind byte
+	text string
+}
+
+type unifiedPatchHunk struct {
+	oldStart int
+	oldCount int
+	newCount int
+	lines []unifiedPatchLine
+}
+
+var unifiedHunkHeader = regexp.MustCompile("^@@ -([0-9]+)(,([0-9]+))? \\+([0-9]+)(,([0-9]+))? @@.*$")
+
+func parseUnifiedPatch(patchText string) ([]unifiedPatchHunk, error) {
+	patchText = strings.ReplaceAll(patchText, "\r\n", "\n")
+	patchLines := strings.Split(patchText, "\n")
+	var hunks []unifiedPatchHunk
+	for i := 0; i < len(patchLines); {
+		line := patchLines[i]
+		if !strings.HasPrefix(line, "@@ ") {
+			i++
+			continue
+		}
+		match := unifiedHunkHeader.FindStringSubmatch(line)
+		if match == nil {
+			return nil, fmt.Errorf("invalid unified diff hunk header on patch line %d", i+1)
+		}
+		oldStart, err := strconv.Atoi(match[1])
+		if err != nil {
+			return nil, fmt.Errorf("invalid old line number on patch line %d", i+1)
+		}
+		oldCount := 1
+		if match[3] != "" {
+			oldCount, err = strconv.Atoi(match[3])
+			if err != nil {
+				return nil, fmt.Errorf("invalid old line count on patch line %d", i+1)
+			}
+		}
+		newCount := 1
+		if match[6] != "" {
+			newCount, err = strconv.Atoi(match[6])
+			if err != nil {
+				return nil, fmt.Errorf("invalid new line count on patch line %d", i+1)
+			}
+		}
+		if oldStart < 0 || oldCount < 0 || newCount < 0 {
+			return nil, fmt.Errorf("negative line range on patch line %d", i+1)
+		}
+		hunk := unifiedPatchHunk{oldStart: oldStart, oldCount: oldCount, newCount: newCount}
+		i++
+		seenOld, seenNew := 0, 0
+		for i < len(patchLines) && !strings.HasPrefix(patchLines[i], "@@ ") {
+			current := patchLines[i]
+			if strings.HasPrefix(current, "\\ No newline at end of file") {
+				i++
+				continue
+			}
+			if current == "" && i == len(patchLines)-1 {
+				i++
+				break
+			}
+			if current == "" {
+				return nil, fmt.Errorf("empty line in unified diff hunk at patch line %d", i+1)
+			}
+			kind := current[0]
+			if kind != ' ' && kind != '+' && kind != '-' {
+				return nil, fmt.Errorf("invalid hunk line prefix %q at patch line %d", kind, i+1)
+			}
+			hunk.lines = append(hunk.lines, unifiedPatchLine{kind: kind, text: current[1:]})
+			if kind == ' ' || kind == '-' {
+				seenOld++
+			}
+			if kind == ' ' || kind == '+' {
+				seenNew++
+			}
+			i++
+		}
+		if seenOld != oldCount || seenNew != newCount {
+			return nil, fmt.Errorf("hunk at old line %d declares -%d/+%d lines but contains -%d/+%d", oldStart, oldCount, newCount, seenOld, seenNew)
+		}
+		hunks = append(hunks, hunk)
+	}
+	if len(hunks) == 0 {
+		return nil, errors.New("patch contains no unified diff hunks")
+	}
+	return hunks, nil
+}
+
+func applyUnifiedPatch(original []byte, patchText string) ([]byte, error) {
+	if bytes.IndexByte(original, 0) >= 0 || !utf8.Valid(original) {
+		return nil, errors.New("refusing to patch a binary or non-UTF-8 file")
+	}
+	hunks, err := parseUnifiedPatch(patchText)
+	if err != nil {
+		return nil, err
+	}
+	bom := []byte(nil)
+	data := original
+	if bytes.HasPrefix(data, []byte{0xef, 0xbb, 0xbf}) {
+		bom = []byte{0xef, 0xbb, 0xbf}
+		data = data[3:]
+	}
+	newline := "\n"
+	if bytes.Contains(data, []byte("\r\n")) {
+		newline = "\r\n"
+	}
+	normalized := strings.ReplaceAll(string(data), "\r\n", "\n")
+	finalNewline := strings.HasSuffix(normalized, "\n")
+	var source []string
+	if normalized != "" {
+		source = strings.Split(normalized, "\n")
+		if finalNewline {
+			source = source[:len(source)-1]
+		}
+	}
+
+	output := make([]string, 0, len(source)+32)
+	cursor := 0
+	for _, hunk := range hunks {
+		start := hunk.oldStart - 1
+		if hunk.oldCount == 0 {
+			start = hunk.oldStart
+		}
+		if start < cursor || start > len(source) {
+			return nil, fmt.Errorf("hunk at old line %d overlaps a previous hunk or lies past end of file", hunk.oldStart)
+		}
+		output = append(output, source[cursor:start]...)
+		cursor = start
+		for _, line := range hunk.lines {
+			switch line.kind {
+			case ' ':
+				if cursor >= len(source) || source[cursor] != line.text {
+					actual := "<end of file>"
+					if cursor < len(source) {
+						actual = source[cursor]
+					}
+					return nil, fmt.Errorf("patch context mismatch at file line %d: expected %q, found %q", cursor+1, line.text, actual)
+				}
+				output = append(output, line.text)
+				cursor++
+			case '-':
+				if cursor >= len(source) || source[cursor] != line.text {
+					actual := "<end of file>"
+					if cursor < len(source) {
+						actual = source[cursor]
+					}
+					return nil, fmt.Errorf("patch deletion mismatch at file line %d: expected %q, found %q", cursor+1, line.text, actual)
+				}
+				cursor++
+			case '+':
+				output = append(output, line.text)
+			}
+		}
+	}
+	output = append(output, source[cursor:]...)
+	text := strings.Join(output, "\n")
+	if finalNewline && len(output) > 0 {
+		text += "\n"
+	}
+	text = strings.ReplaceAll(text, "\n", newline)
+	result := make([]byte, 0, len(bom)+len(text))
+	result = append(result, bom...)
+	result = append(result, []byte(text)...)
+	return result, nil
+}
+
+func (w *Workspace) ApplyPatchContext(ctx context.Context, filePath, patchText string) Result {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !w.AuthorizeContext(ctx, "apply_patch", filePath, true) || ctx.Err() != nil {
+		return Result{Output: "PERMISSION_DENIED: apply_patch", OK: false}
+	}
+	p, err := w.safe(filePath)
+	if err != nil {
+		return Result{Output: err.Error(), OK: false}
+	}
+	info, err := os.Stat(p)
+	if err != nil {
+		return Result{Output: err.Error(), OK: false}
+	}
+	if !info.Mode().IsRegular() {
+		return Result{Output: "apply_patch only supports regular files", OK: false}
+	}
+	if info.Size() > maxEditableFileBytes {
+		return Result{Output: fmt.Sprintf("apply_patch is limited to files up to %d MiB", maxEditableFileBytes>>20), OK: false}
+	}
+	original, err := os.ReadFile(p)
+	if err != nil {
+		return Result{Output: err.Error(), OK: false}
+	}
+	originalHash := sha256.Sum256(original)
+	updated, err := applyUnifiedPatch(original, patchText)
+	if err != nil {
+		return Result{Output: err.Error(), OK: false}
+	}
+	if bytes.Equal(original, updated) {
+		return Result{Output: "patch made no changes", OK: false}
+	}
+	if err := writeFileAtomicIfUnchanged(ctx, p, updated, info.Mode().Perm(), originalHash); err != nil {
+		return Result{Output: err.Error(), OK: false}
+	}
+	hash := sha256.Sum256(updated)
+	return Result{Output: fmt.Sprintf("patched %s (SHA-256 %s)", rel(w.workspaceRoot(), p), hex.EncodeToString(hash[:])), OK: true}
+}
+
+func writeFileAtomicIfUnchanged(ctx context.Context, filePath string, data []byte, mode os.FileMode, originalHash [32]byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(filePath), ".agy-edit-*")
+	if err != nil {
+		return fmt.Errorf("create temporary edit file: %w", err)
+	}
+	tempPath := tmp.Name()
+	defer os.Remove(tempPath)
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("preserve file permissions: %w", err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write temporary edit file: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("flush temporary edit file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close temporary edit file: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	currentFile, err := os.Open(filePath)
+	if err != nil {
+		return fmt.Errorf("recheck original file before replacement: %w", err)
+	}
+	current, readErr := io.ReadAll(io.LimitReader(currentFile, maxEditableFileBytes+1))
+	closeErr := currentFile.Close()
+	if readErr != nil {
+		return fmt.Errorf("recheck original file before replacement: %w", readErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close original file after recheck: %w", closeErr)
+	}
+	if len(current) > maxEditableFileBytes {
+		return errors.New("original file grew beyond the safe edit size while the edit was being prepared")
+	}
+	if sha256.Sum256(current) != originalHash {
+		return errors.New("file changed while edit was being prepared; refusing to overwrite concurrent changes")
+	}
+	if err := os.Rename(tempPath, filePath); err != nil {
+		return fmt.Errorf("atomically replace edited file: %w", err)
+	}
+	return nil
 }
 
 func (w *Workspace) WriteFile(path, content string) Result {
@@ -791,6 +1363,9 @@ func (w *Workspace) ShellContext(parent context.Context, command string) Result 
 // ShellContextWithCapture streams the complete combined stdout/stderr stream
 // to capture while keeping only a bounded inline preview in Result.Output.
 func (w *Workspace) ShellContextWithCapture(parent context.Context, command string, capture io.Writer) Result {
+	if parent == nil {
+		parent = context.Background()
+	}
 	if w.TeamWorkerMode {
 		if RequiresLifecycleApproval(command) {
 			return Result{Output: "PERMISSION_DENIED: worker tasks cannot perform machine lifecycle actions", OK: false}
@@ -861,6 +1436,9 @@ func (w *Workspace) ShellContextWithCapture(parent context.Context, command stri
 
 	ctx, cancel := context.WithTimeout(parent, shellCommandTimeout)
 	defer cancel()
+	if !w.EnableTerminalSandbox {
+		return w.runPersistentShell(ctx, command, capture)
+	}
 	var cmd *exec.Cmd
 	if w.EnableTerminalSandbox {
 		if runtime.GOOS == "windows" {
@@ -993,12 +1571,15 @@ func (w *Workspace) restrictedShell(ctx context.Context, command string) Result 
 	if len(args) == 0 {
 		return Result{Output: "empty command", OK: false}
 	}
-	name := args[0]
-	if filepath.Base(name) != name {
-		return Result{Output: "PERMISSION_DENIED: executable paths are not allowed in workspace mode", OK: false}
+	if err := isPlatformBlockedProcess(args[0]); err != nil {
+		return Result{Output: "PERMISSION_DENIED: " + err.Error(), OK: false}
 	}
-	if !workspaceCommands[name] {
-		return Result{Output: "PERMISSION_DENIED: workspace mode allows only basic read commands, git and gh; sudo and arbitrary shell commands are disabled", OK: false}
+	name := normalizeCommandBase(args[0])
+	if !platformWorkspaceCommands[name] {
+		return Result{Output: "PERMISSION_DENIED: workspace mode allows only the platform read-command allowlist, git and gh; arbitrary shell commands are disabled", OK: false}
+	}
+	if result, handled := platformBuiltIn(w, name, args[1:]); handled {
+		return result
 	}
 	if err := validateWorkspaceCommand(name, args[1:]); err != nil {
 		return Result{Output: "PERMISSION_DENIED: " + err.Error(), OK: false}
@@ -1015,22 +1596,13 @@ func (w *Workspace) restrictedShell(ctx context.Context, command string) Result 
 		}
 	}
 
-	executable, err := restrictedExecutable(name)
+	executable, err := platformExecutable(name)
 	if err != nil {
 		return Result{Output: err.Error(), OK: false}
 	}
 	commandArgs := args[1:]
 	if name == "git" {
-		gitArgs := []string{
-			"-c", "core.hooksPath=/dev/null",
-			"-c", "core.fsmonitor=false",
-			"-c", "core.pager=cat",
-			"-c", "core.editor=/bin/false",
-			"-c", "commit.gpgsign=false",
-			"-c", "credential.helper=",
-			"-c", "diff.external=",
-		}
-		commandArgs = append(gitArgs, commandArgs...)
+		commandArgs = platformGitArguments(name, commandArgs)
 	}
 	var cmd *exec.Cmd
 	if w.EnableTerminalSandbox {
@@ -1049,8 +1621,8 @@ func (w *Workspace) restrictedShell(ctx context.Context, command string) Result 
 		}
 	} else {
 		cmd = exec.CommandContext(ctx, executable, commandArgs...)
-		cmd.Dir = w.Root
-		cmd.Env = commandEnvironment(true)
+		cmd.Dir = w.workspaceRoot()
+		cmd.Env = platformCommandEnvironment(true)
 	}
 	isolateNonInteractiveCommand(cmd)
 	return w.collectBoundedCommand(cmd, ctx, nil)

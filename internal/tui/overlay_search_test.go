@@ -85,14 +85,17 @@ func TestOverlaySearchCanBeRefinedAndCancelled(t *testing.T) {
 	}
 }
 
-func TestConfigurationMenusDoNotCaptureSlashOrViKeys(t *testing.T) {
-	for _, kind := range []string{
-		"settings",
-		"settings-category",
-		"config-choice",
-		"credential-providers",
-		"credential-actions",
-	} {
+func TestSettingsMenusSupportSearchButCredentialMenusDoNot(t *testing.T) {
+	for _, kind := range []string{"settings", "settings-category"} {
+		u := &UI{overlay: &overlay{kind: kind, items: []string{"provider", "interface"}}}
+		if !u.handleOverlaySearchKey("RUNE:/") || !u.overlay.searchActive {
+			t.Errorf("%s: slash did not activate settings search", kind)
+		}
+		if !u.handleOverlaySearchKey("RUNE:i") || u.overlay.searchQuery != "i" {
+			t.Errorf("%s: settings search query was not updated", kind)
+		}
+	}
+	for _, kind := range []string{"config-choice", "credential-providers", "credential-actions"} {
 		u := &UI{overlay: &overlay{
 			kind:  kind,
 			items: []string{"first", "second"},

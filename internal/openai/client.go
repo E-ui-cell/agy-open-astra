@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/AmrUser-48/agy-open/internal/auth"
 	"github.com/AmrUser-48/agy-open/internal/gemini"
 	tokenusage "github.com/AmrUser-48/agy-open/internal/usage"
 )
@@ -55,6 +56,7 @@ func NewAPI(model, apiKey string) (*Client, error) {
 
 func newClient(model, apiKey string, tokens TokenSource, apiKeyOnly bool) (*Client, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = auth.ProxyForRequest
 	transport.MaxIdleConns = 16
 	transport.MaxIdleConnsPerHost = 8
 	return &Client{

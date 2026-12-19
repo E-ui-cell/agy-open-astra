@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,6 +19,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/AmrUser-48/agy-open/internal/agent"
 	"github.com/AmrUser-48/agy-open/internal/auth"
@@ -85,6 +88,7 @@ type overlay struct {
 	filter         string
 	filterActive bool
 	searchItems  []string
+	searchTerms  []string
 	searchValues []string
 	searchKeys   []string
 	searchQuery  string
@@ -137,7 +141,7 @@ var commandNames = []string{
 	"/max-turns", "/permissions", "/plan", "/planning", "/plugin", "/plugins", "/quit",
 	"/remote-control", "/rename", "/resume", "/rewind", "/schedule", "/settings", "/branch",
 	"/sandbox", "/skills", "/statusline", "/system-prompt", "/switch", "/tasks", "/theme", "/teamwork", "/teamwork-preview", "/teamwork-recover", "/temperature",
-	"/title", "/undo", "/usage", "/quota", "/verbose", "/voice", "/record", "/browser",
+	"/title", "/undo", "/usage", "/quota", "/verbose", "/voice", "/record", "/browser", "/tools", "/thoughts",
 }
 
 var commandDescription = map[string]string{
@@ -197,6 +201,8 @@ var commandDescription = map[string]string{
 	"/system-prompt": "Select a system prompt profile",
 	"/switch": "Alias for /resume",
 	"/theme": "Select color theme; terminal uses your terminal's default foreground/background and configured ANSI 16-color palette",
+	"/tools": "Enable or disable built-in tool groups and individual tools",
+	"/thoughts": "Collapse or expand provider thought summaries in the transcript",
 	"/tasks": "Open scheduled task manager",
 	"/teamwork": "Run a collaborative team task",
 	"/teamwork-preview": "Preview a worker plan without executing it",
@@ -209,79 +215,6 @@ var commandDescription = map[string]string{
 }
 
 var permissionModeNames = []string{"disable", "read-only", "workspace-write", "ask", "autopilot"}
-type settingsGroup struct {
-	id          string
-	title       string
-	parent      string
-	description string
-	keys        []string
-}
-
-var settingsGroups = []settingsGroup{
-	{id: "provider", title: "Provider & credentials", description: "Select the active model provider and manage its authentication.", keys: []string{"modelProvider", "credentials", "modelBaseURL"}},
-	{id: "model", title: "Model & reasoning", description: "Select the active model and reasoning options. Search backend is configured per model in the model picker.", keys: []string{"model", "effort", "temperature"}},
-	{id: "verbose", title: "Verbose output", description: "Independently control visible tool results and provider thought summaries.", keys: []string{"verboseTools", "verboseNVIDIA", "verboseGemini", "showThoughts"}},
-	{id: "rate-limits", title: "API rate limits", description: "Provider-specific request pacing, token budgets and retry behavior."},
-	{id: "nvidia", title: "NVIDIA API Catalog", parent: "rate-limits", keys: []string{"nvidiaRPM", "nvidiaTPM", "nvidiaMaxOutputTokens", "nvidiaRetryOn429", "nvidiaMaxBackoff"}},
-	{id: "groq", title: "Groq API", parent: "rate-limits", keys: []string{"groqRPM", "groqRPD", "groqITPM", "groqOTPM", "groqTPM", "groqTPD", "groqMaxOutputTokens", "groqRetryOn429", "groqMaxBackoff"}},
-	{id: "model-filters", title: "Provider model filters", description: "Persistent search filters for each provider's model catalogue."},
-	{id: "filter-gemini", title: "Google Antigravity", parent: "model-filters", keys: []string{"modelFilter:gemini"}},
-	{id: "filter-gemini-api", title: "Gemini Developer API", parent: "model-filters", keys: []string{"modelFilter:gemini-api"}},
-	{id: "filter-ai-studio", title: "Google AI Studio", parent: "model-filters", keys: []string{"modelFilter:ai-studio"}},
-	{id: "filter-gemini-live", title: "Gemini Live", parent: "model-filters", keys: []string{"modelFilter:gemini-live"}},
-	{id: "filter-openai", title: "ChatGPT", parent: "model-filters", keys: []string{"modelFilter:openai"}},
-	{id: "filter-openai-api", title: "OpenAI API", parent: "model-filters", keys: []string{"modelFilter:openai-api"}},
-	{id: "filter-openai-compatible", title: "OpenAI-compatible", parent: "model-filters", keys: []string{"modelFilter:openai-compatible"}},
-	{id: "filter-openrouter", title: "OpenRouter", parent: "model-filters", keys: []string{"modelFilter:openrouter"}},
-	{id: "filter-groq", title: "Groq", parent: "model-filters", keys: []string{"modelFilter:groq"}},
-	{id: "filter-nvidia", title: "NVIDIA", parent: "model-filters", keys: []string{"modelFilter:nvidia"}},
-	{id: "filter-json", title: "All filters · JSON", parent: "model-filters", keys: []string{"modelFilters"}},
-	{id: "session", title: "Session & execution limits", description: "History compression, context management, request limits and teamwork concurrency.", keys: []string{"sessionCompression", "contextWindowTokens", "contextOutputReserveTokens", "contextSafetyHeadroomTokens", "maxTurns", "maxToolCalls", "maxRunSeconds", "maxWorkers"}},
-	{id: "mcp", title: "MCP integrations", description: "Global control of remote MCP server processes and tool discovery.", keys: []string{"mcpEnabled"}},
-	{id: "permissions", title: "Permissions & security", description: "Control tool access, workspace boundaries and command approvals.", keys: []string{"approvalMode", "approvalRules", "enableTerminalSandbox", "allowNonWorkspaceAccess"}},
-	{id: "safety", title: "Gemini safety filters", description: "Provider-side content safety thresholds for Gemini API models.", keys: []string{"safetySettings:HARM_CATEGORY_HARASSMENT", "safetySettings:HARM_CATEGORY_HATE_SPEECH", "safetySettings:HARM_CATEGORY_SEXUALLY_EXPLICIT", "safetySettings:HARM_CATEGORY_DANGEROUS_CONTENT"}},
-	{id: "interface", title: "Interface & appearance", description: "Themes, terminal behavior, status, notifications and tool output.", keys: []string{"theme", "colorScheme", "altScreenMode", "streamingMode", "notifications", "showTips", "verbosity", "runningLightSpeed", "showStatus", "trajectory", "mouseMode"}},
-	{id: "editor", title: "External editor", description: "Configure the editor used for prompts and file editing.", keys: []string{"editor", "editorMode"}},
-	{id: "keyboard", title: "Keyboard shortcuts", description: "Remap or unbind interactive TUI actions.", keys: []string{"hotkeys"}},
-	{id: "system", title: "System prompt", description: "Edit the additional system instruction sent to the model.", keys: []string{"systemPrompt"}},
-}
-
-func settingsGroupByID(id string) (settingsGroup, bool) {
-	for _, group := range settingsGroups {
-		if group.id == id {
-			return group, true
-		}
-	}
-	return settingsGroup{}, false
-}
-
-func settingsGroupChildren(parent string) []settingsGroup {
-	var children []settingsGroup
-	for _, group := range settingsGroups {
-		if group.parent == parent {
-			children = append(children, group)
-		}
-	}
-	return children
-}
-
-func settingsGroupPath(id string) string {
-	group, ok := settingsGroupByID(id)
-	if !ok {
-		return "Configuration"
-	}
-	var parts []string
-	for ok {
-		parts = append([]string{group.title}, parts...)
-		if group.parent == "" {
-			break
-		}
-		group, ok = settingsGroupByID(group.parent)
-	}
-	return "Configuration › " + strings.Join(parts, " › ")
-}
-
-
 type UI struct {
 	agent *agent.Agent
 	cfg   config.Config
@@ -344,6 +277,7 @@ type UI struct {
 	resize chan os.Signal
 
 	showStatus bool
+	showThoughtDetails bool
 	title      bool
 	mouseMode  bool
 	trajectory      bool
@@ -1192,6 +1126,38 @@ func (u *UI) handlePastedKey(key string) bool {
 	return false
 }
 
+func decodeExternalEditorText(data []byte) (string, error) {
+	if bytes.HasPrefix(data, []byte{0xef, 0xbb, 0xbf}) {
+		data = data[3:]
+	}
+	if bytes.HasPrefix(data, []byte{0xff, 0xfe}) {
+		data = data[2:]
+		if len(data)%2 != 0 {
+			return "", fmt.Errorf("UTF-16LE prompt file has an incomplete code unit")
+		}
+		units := make([]uint16, len(data)/2)
+		for i := range units {
+			units[i] = binary.LittleEndian.Uint16(data[i*2:])
+		}
+		return string(utf16.Decode(units)), nil
+	}
+	if bytes.HasPrefix(data, []byte{0xfe, 0xff}) {
+		data = data[2:]
+		if len(data)%2 != 0 {
+			return "", fmt.Errorf("UTF-16BE prompt file has an incomplete code unit")
+		}
+		units := make([]uint16, len(data)/2)
+		for i := range units {
+			units[i] = binary.BigEndian.Uint16(data[i*2:])
+		}
+		return string(utf16.Decode(units)), nil
+	}
+	if !utf8.Valid(data) {
+		return "", fmt.Errorf("prompt editor returned text that is not UTF-8 or BOM-marked UTF-16")
+	}
+	return string(data), nil
+}
+
 func normalizePastedText(text string) string {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	text = strings.ReplaceAll(text, "\r", "\n")
@@ -1685,7 +1651,12 @@ func (u *UI) handleEvent(ev uiEvent) {
 		u.handleLineEvent(ev)
 		return
 	}
-	switch ev.kind {
+ 	switch ev.kind {
+	case "thought_summary":
+		if strings.TrimSpace(ev.output) != "" {
+			u.lines = append(u.lines, message{kind: "thought", text: ev.output})
+			u.visualCacheValid = false
+		}
 	case "text_delta":
 		if ev.text != "" {
 			u.appendStreamText(ev.text)
@@ -1832,6 +1803,15 @@ func runCompletionNotice(ok bool, output string) (kind, text string, show bool) 
 
 func (u *UI) handleLineEvent(ev uiEvent) {
 	switch ev.kind {
+	case "thought_summary":
+		if summary := strings.TrimSpace(ev.output); summary != "" {
+			u.lines = append(u.lines, message{kind: "thought", text: summary})
+			display := summary
+			if !u.showThoughtDetails {
+				display = thoughtPreview(summary)
+			}
+			u.termWrite(u.paint("thought", display) + "\n")
+		}
 	case "text_delta":
 		if ev.text != "" {
 			u.appendStreamText(ev.text)
@@ -2697,6 +2677,14 @@ func (u *UI) command(raw string, ctx context.Context) {
 		if u.lineMode { u.printHelpLine() } else { u.openHelp() }
 	case "/schedule":
 		u.scheduleCommand(arg)
+	case "/tools":
+		u.openToolSettings()
+		if u.lineMode {
+			u.clearPrompt()
+			u.renderLineOverlay()
+		}
+	case "/thoughts":
+		u.setThoughtDetails(arg)
 	case "/exit", "/quit":
 		u.exit = true
 	case "/keybindings":
@@ -3386,122 +3374,6 @@ func (u *UI) backOverlay() {
 	u.restoreOverlay(u.overlay.parent)
 }
 
-func (u *UI) buildSettingsOverlay() *overlay {
-	groups := settingsGroupChildren("")
-	items := make([]string, 0, len(groups))
-	values := make([]string, 0, len(groups))
-	for _, group := range groups {
-		items = append(items, group.title)
-		values = append(values, group.id)
-	}
-	return &overlay{
-		title:  "Configuration",
-		items:  items,
-		values: values,
-		kind:   "settings",
-		footer: "j/k or ↑/↓ move · Enter open · Esc close",
-	}
-}
-
-func (u *UI) buildSettingsCategoryOverlay(id string) *overlay {
-	group, ok := settingsGroupByID(id)
-	if !ok {
-		return &overlay{title: "Configuration", items: []string{"(unknown settings section)"}, kind: "info", footer: "Esc back"}
-	}
-	children := settingsGroupChildren(id)
-	if len(children) > 0 {
-		items := make([]string, 0, len(children))
-		values := make([]string, 0, len(children))
-		for _, child := range children {
-			items = append(items, child.title)
-			values = append(values, child.id)
-		}
-		return &overlay{
-			title:      settingsGroupPath(id),
-			items:      items,
-			values:     values,
-			settingKey: id,
-			kind:       "settings-category",
-			footer:     "j/k or ↑/↓ move · Enter open · Esc back",
-		}
-	}
-
-	fields := config.Settings()
-	items := make([]string, 0, len(group.keys))
-	keys := make([]string, 0, len(group.keys))
-	for _, key := range group.keys {
-		for _, field := range fields {
-			if field.Key != key {
-				continue
-			}
-			value, err := config.SettingValue(u.cfg, field.Key)
-			if err != nil {
-				value = "unavailable"
-			}
-			items = append(items, fmt.Sprintf("%-30s %s", field.Label, settingValueLabel(field, value)))
-			keys = append(keys, field.Key)
-			break
-		}
-	}
-	return &overlay{
-		title:      settingsGroupPath(id),
-		items:      items,
-		keys:       keys,
-		settingKey: id,
-		kind:       "settings-category",
-		footer:     "j/k or ↑/↓ move · Enter edit · Esc back",
-	}
-}
-
-func (u *UI) openSettingsGroup(id string) {
-	u.pushOverlay(u.buildSettingsCategoryOverlay(id))
-}
-
-func (u *UI) selectSettingsOverlay(index int, ctx context.Context) {
-	o := u.overlay
-	if o == nil || index < 0 || index >= len(o.items) {
-		return
-	}
-	switch o.kind {
-	case "settings":
-		if index < len(o.values) {
-			u.openSettingsGroup(o.values[index])
-		}
-	case "settings-category":
-		if len(o.values) > 0 {
-			if index < len(o.values) {
-				u.openSettingsGroup(o.values[index])
-			}
-		} else {
-			u.changeSetting(index, ctx)
-		}
-	}
-}
-
-func settingValueLabel(field config.Setting, value string) string {
-	switch field.Kind {
-	case "bool":
-		return onOff(value == "true")
-	case "text-multiline":
-		value = strings.ReplaceAll(value, "\n", " ↵ ")
-		if value == "" {
-			return "(empty)"
-		}
-	case "approval-rules":
-		var rules []config.ApprovalRule
-		if json.Unmarshal([]byte(value), &rules) == nil {
-			if len(rules) == 0 {
-				return "(none)"
-			}
-			return fmt.Sprintf("%d command prefixes", len(rules))
-		}
-	}
-	if len([]rune(value)) > 52 {
-		return string([]rune(value)[:49]) + "…"
-	}
-	return value
-}
-
 func providerDisplayName(provider string) string {
 	switch provider {
 	case "gemini":
@@ -3846,6 +3718,8 @@ func (u *UI) changeOverlaySelection(ctx context.Context) {
 		u.overlay = nil
 	case "settings", "settings-category":
 		u.selectSettingsOverlay(o.index, ctx)
+	case "tools":
+		u.toggleToolSetting(o.index)
 	case "credential-providers":
 		if o.index >= 0 && o.index < len(o.values) {
 			u.openCredentialActions(o.values[o.index])
@@ -4342,6 +4216,9 @@ func (u *UI) changeLineOverlaySelection(ctx context.Context) {
 		u.startSchedulerDraft()
 	case "settings", "settings-category":
 		u.selectSettingsOverlay(o.index, ctx)
+		if u.overlay != nil { u.renderLineOverlay() } else { u.printPrompt() }
+	case "tools":
+		u.toggleToolSetting(o.index)
 		if u.overlay != nil { u.renderLineOverlay() } else { u.printPrompt() }
 	case "credential-providers":
 		if o.index >= 0 && o.index < len(o.values) {
@@ -5086,43 +4963,40 @@ func (u *UI) openPath(path string) {
 }
 
 func (u *UI) openShell() {
-	shell := strings.TrimSpace(os.Getenv("SHELL"))
-	if shell == "" && runtime.GOOS == "windows" {
-		shell = strings.TrimSpace(os.Getenv("COMSPEC"))
-		if shell == "" {
-			root := strings.TrimSpace(os.Getenv("SystemRoot"))
-			if root != "" {
-				shell = filepath.Join(root, "System32", "cmd.exe")
-			} else {
-				shell = "cmd.exe"
-			}
-		}
-		u.suspendAndRun(shell, []string{"/d"}, "")
+	program, args, err := tools.InteractiveShellCommand(u.agent.Config().ShellBackend)
+	if err != nil {
+		u.notifyMessage("error", err.Error())
 		return
 	}
-	if shell == "" {
-		if path, err := exec.LookPath("bash"); err == nil {
-			shell = path
-		} else if path, err := exec.LookPath("sh"); err == nil {
-			shell = path
-		} else {
-			u.notifyMessage("error", "no interactive shell was found; set $SHELL")
-			return
-		}
-	}
-	u.suspendAndRun(shell, []string{"-i"}, "")
+	u.suspendAndRun(program, args, "")
 }
 
 func (u *UI) openEditor() {
 	f, err := os.CreateTemp("", "agy-prompt-*.txt")
 	if err != nil {
-		u.lines = append(u.lines, message{"error", err.Error()})
+		u.notifyMessage("error", "create prompt editor file: "+err.Error())
 		return
 	}
 	name := f.Name()
-	_, _ = f.WriteString(string(u.input))
-	_ = f.Close()
-	u.suspendAndRun(editorName(u.cfg), []string{name}, name)
+	program := editorName(u.cfg)
+	content := []byte(string(u.input))
+	if runtime.GOOS == "windows" && strings.EqualFold(filepath.Base(program), "notepad.exe") {
+		// Windows 7 Notepad otherwise falls back to the active ANSI code page.
+		content = append([]byte{0xef, 0xbb, 0xbf}, content...)
+	}
+	if _, err := f.Write(content); err != nil {
+		_ = f.Close()
+		_ = os.Remove(name)
+		u.notifyMessage("error", "write prompt editor file: "+err.Error())
+		return
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(name)
+		u.notifyMessage("error", "close prompt editor file: "+err.Error())
+		return
+	}
+	defer os.Remove(name)
+	u.suspendAndRun(program, []string{name}, name)
 }
 
 func (u *UI) suspendAndRun(program string, args []string, editPath string) {
@@ -5189,10 +5063,16 @@ inputDrained:
 		}
 	}
 	if editPath != "" {
-		defer os.Remove(editPath)
 		if b, readErr := os.ReadFile(editPath); readErr == nil {
-			u.input = []rune(strings.TrimSuffix(string(b), "\n"))
-			u.cursor = len(u.input)
+			text, decodeErr := decodeExternalEditorText(b)
+			if decodeErr != nil {
+				u.notifyMessage("error", "decode edited prompt file: "+decodeErr.Error())
+			} else {
+				u.input = []rune(normalizePastedText(text))
+				u.cursor = len(u.input)
+			}
+		} else {
+			u.notifyMessage("error", "read edited prompt file: "+readErr.Error())
 		}
 	}
 	u.streamMu.Lock()
@@ -5222,44 +5102,23 @@ inputDrained:
 func (u *UI) copyLast() {
 	text := strings.TrimSpace(u.agent.LastResponse())
 	if text == "" {
-		u.lines = append(u.lines, message{"warning", "No response to copy"})
+		u.notifyMessage("warning", "No response to copy")
 		return
 	}
-	for _, argv := range [][]string{
-		{"wl-copy"},
-		{"xclip", "-selection", "clipboard"},
-		{"xsel", "--clipboard", "--input"},
-	} {
-		if _, err := exec.LookPath(argv[0]); err != nil {
-			continue
-		}
-		cmd := exec.Command(argv[0], argv[1:]...)
-		cmd.Stdin = strings.NewReader(text)
-		if err := cmd.Run(); err == nil {
-			u.lines = append(u.lines, message{"success", "Copied last response"})
-			return
-		}
+	if err := writeClipboard(text); err != nil {
+		u.notifyMessage("warning", err.Error())
+		return
 	}
-	u.lines = append(u.lines, message{"warning", "Clipboard utility not found"})
+	u.notifyMessage("success", "Copied last response")
 }
 
 func (u *UI) paste() {
-	for _, argv := range [][]string{
-		{"wl-paste"},
-		{"xclip", "-selection", "clipboard", "-o"},
-		{"xsel", "--clipboard", "--output"},
-	} {
-		if _, err := exec.LookPath(argv[0]); err != nil {
-			continue
-		}
-		b, err := exec.Command(argv[0], argv[1:]...).Output()
-		if err != nil {
-			continue
-		}
-		u.insertPastedText(string(b))
+	text, err := readClipboard()
+	if err != nil {
+		u.notifyMessage("warning", err.Error())
 		return
 	}
-	u.notifyMessage("warning", "Clipboard utility not found")
+	u.insertPastedText(text)
 }
 
 func (u *UI) complete() {
@@ -5592,6 +5451,9 @@ func editorName(cfg config.Config) string {
 	if e := os.Getenv("EDITOR"); e != "" {
 		return e
 	}
+	if runtime.GOOS == "windows" {
+		return "notepad.exe"
+	}
 	return "vi"
 }
 
@@ -5897,7 +5759,7 @@ func (u *UI) visualLines(cols int) []message {
 		u.visualCacheLines == sourceLen {
 		u.visualCache = u.visualCache[:u.visualCacheLastStart]
 		if sourceLen > 0 {
-			for _, wrapped := range renderedMessageLines(lastKind, lastText, cols, u.col) {
+			for _, wrapped := range u.transcriptMessageLines(message{kind: lastKind, text: lastText}, cols) {
 				u.visualCache = append(u.visualCache, message{kind: lastKind, text: wrapped})
 			}
 		}
@@ -5908,7 +5770,7 @@ func (u *UI) visualLines(cols int) []message {
 			if i == sourceLen-1 {
 				u.visualCacheLastStart = len(u.visualCache)
 			}
-			for _, wrapped := range renderedMessageLines(line.kind, line.text, cols, u.col) {
+			for _, wrapped := range u.transcriptMessageLines(line, cols) {
 				u.visualCache = append(u.visualCache, message{kind: line.kind, text: wrapped})
 			}
 		}
@@ -6092,6 +5954,8 @@ func (u *UI) paint(kind, text string) string {
 		return u.col.red + text + u.col.reset
 	case "warning":
 		return u.col.yellow + text + u.col.reset
+	case "thought":
+		return u.col.dim + text + u.col.reset
 	case "tool-output":
 		return u.col.toolOutput + text + u.col.reset
 	case "hint", "dim":
@@ -6256,18 +6120,54 @@ func visualLen(s string) int {
 }
 
 func stripANSI(s string) string {
-	for {
-		start := strings.Index(s, "\x1b[")
-		if start < 0 {
-			return s
+	var out strings.Builder
+	out.Grow(len(s))
+	for i := 0; i < len(s); {
+		if s[i] != 0x1b {
+			out.WriteByte(s[i])
+			i++
+			continue
 		}
-		endRel := strings.IndexAny(s[start+2:], "ABCDEFGHJKSTfmnsu")
-		if endRel < 0 {
-			return s
+		if i+1 >= len(s) {
+			break
 		}
-		end := start + 2 + endRel + 1
-		s = s[:start] + s[end:]
+		switch s[i+1] {
+		case '[': // CSI: ESC [ parameters/intermediates final-byte
+			i += 2
+			for i < len(s) {
+				b := s[i]
+				i++
+				if b >= 0x40 && b <= 0x7e {
+					break
+				}
+			}
+		case ']': // OSC: BEL or ST terminator
+			i += 2
+			for i < len(s) {
+				if s[i] == 0x07 {
+					i++
+					break
+				}
+				if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '\\' {
+					i += 2
+					break
+				}
+				i++
+			}
+		case 'P', '^', '_': // DCS, PM and APC: terminated by ST
+			i += 2
+			for i < len(s) {
+				if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '\\' {
+					i += 2
+					break
+				}
+				i++
+			}
+		default: // Two-byte ESC sequence.
+			i += 2
+		}
 	}
+	return out.String()
 }
 
 func setMouseReporting(enabled bool) {
@@ -6641,6 +6541,8 @@ func readEscape(r terminalRuneReader) (string, error) {
 		return "ALT-Y", nil
 	case 'o', 'O':
 		return "ALT-O", nil
+	case 'p', 'P':
+		return "ALT-P", nil
 	}
 	if ch != '[' {
 		return "ESC", nil
