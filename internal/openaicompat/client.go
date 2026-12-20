@@ -873,6 +873,20 @@ func buildProviderRequest(provider, model string, request gemini.Request, reason
 		}
 		messages = append(messages, responses...)
 	}
+
+	// sanitizeToolCallMessages repairs histories left inconsistent by an
+	// interrupted run: an assistant message with tool_calls whose results
+	// were never recorded. Providers such as NVIDIA reject the entire
+	// request in that case ("DEGRADED function cannot be invoked"), which
+	// would make the session permanently unusable. Drop the unanswered
+	// calls, and tool results without a matching call. If sanitizing
+	// removes every message, keep the original history so the request
+	// still reaches the provider and fails there with a clear error
+	// instead of silently dropping the conversation.
+	if sanitized := sanitizeToolCallMessages(messages); len(sanitized) > 0 {
+		messages = sanitized
+	}
+
 	if len(messages) == 0 {
 		return nil, errors.New("chat request has no messages")
 	}
@@ -1430,3 +1444,49 @@ func decodeError(raw json.RawMessage) string {
 	}
 	return strings.TrimSpace(string(raw))
 }
+
+// sanitizeToolCallMessages removes tool_calls entries that have no
+// corresponding tool message later in the conversation, and tool
+// messages whose tool_call_id is never announced. Both orphan shapes
+// cause strict OpenAI-compatible providers to reject the request.
+func sanitizeToolCallMessages(messages []chatMessage) []chatMessage {
+	answered := make(map[string]bool, len(messages))
+	for _, message := range messages {
+		if message.Role == "tool" && message.ToolCallID != "" {
+			answered[message.ToolCallID] = true
+		}
+	}
+	called := make(map[string]bool, len(messages))
+	for _, message := range messages {
+		for _, call := range message.ToolCalls {
+			called[call.ID] = true
+		}
+	}
+	cleaned := make([]chatMessage, 0, len(messages))
+	for _, message := range messages {
+		if message.Role == "tool" && message.ToolCallID != "" && !called[message.ToolCallID] {
+			continue
+		}
+		if len(message.ToolCalls) > 0 {
+			supported := make([]chatToolCall, 0, len(message.ToolCalls))
+			for _, call := range message.ToolCalls {
+				if answered[call.ID] {
+					supported = append(supported, call)
+				}
+			}
+			if len(supported) == len(message.ToolCalls) {
+				cleaned = append(cleaned, message)
+				continue
+			}
+			message.ToolCalls = supported
+			if len(supported) == 0 {
+				// The assistant message carried nothing but unanswered calls;
+				// keeping it with empty tool_calls is also rejected.
+				continue
+			}
+		}
+		cleaned = append(cleaned, message)
+	}
+	return cleaned
+}
+

@@ -2564,10 +2564,28 @@ func (a *Agent) RunContext(ctx context.Context, prompt string, out io.Writer) er
 		}
 		a.recordToolCallsRequested(len(calls))
 		resParts := make([]gemini.Part, 0, len(calls))
-		for _, call := range calls {
+		for i, call := range calls {
 			toolCalls++
 			response, execErr := executeTool(ctx, call)
 			if execErr != nil {
+				// The model turn carrying these function calls is already in the
+				// active context. Complete it with a response for every call; an
+				// unanswered call makes providers reject the whole session later
+				// (for example NVIDIA: `DEGRADED function cannot be invoked`).
+				completed := make([]gemini.Part, 0, len(calls))
+				completed = append(completed, resParts...)
+				for _, remaining := range calls[i:] {
+					cancel := gemini.FunctionResponse{
+						ID:   remaining.ID,
+						Name: remaining.Name,
+						Response: map[string]any{
+							"output": "tool execution was interrupted or failed; this operation was not executed. Do not assume any side effect occurred.",
+							"ok":     false,
+						},
+					}
+					completed = append(completed, gemini.Part{FunctionResponse: &cancel})
+				}
+				_ = a.appendActiveContextForRun(runGeneration, gemini.Content{Role: "user", Parts: completed})
 				return execErr
 			}
 			resParts = append(resParts, gemini.Part{FunctionResponse: &response})
