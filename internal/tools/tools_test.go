@@ -11,6 +11,13 @@ import (
 	"time"
 )
 
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
 func TestShellContextWithCaptureRetainsOutputBeyondInlineCollectorLimit(t *testing.T) {
 	workspace := New(t.TempDir(), ModeAuto)
 	const size = 256 << 10

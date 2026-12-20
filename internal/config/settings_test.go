@@ -7,6 +7,13 @@ import (
 	"testing"
 )
 
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
 func TestSettingsExposeEveryUserConfigField(t *testing.T) {
 	cfg := defaults()
 	fields := Settings()
