@@ -243,6 +243,9 @@ func (w *windowsConsoleOutput) cursorBuffer(x, y int, v winConsoleInfo) {
 	if y >= int(v.Size.Y) {
 		y = int(v.Size.Y) - 1
 	}
+	if int(v.Cursor.X) == x && int(v.Cursor.Y) == y {
+		return
+	}
 	_, _, _ = winSetConsoleCursorPosition.Call(uintptr(w.out), uintptr(uint16(x))|uintptr(uint16(y))<<16)
 }
 func (w *windowsConsoleOutput) fillLine(mode int) {
@@ -372,6 +375,7 @@ func (w *windowsConsoleOutput) setSGR(parts []int) {
 	if len(parts) == 0 {
 		parts = []int{0}
 	}
+	prev := w.attr
 	for i := 0; i < len(parts); i++ {
 		n := parts[i]
 		switch {
@@ -418,7 +422,9 @@ func (w *windowsConsoleOutput) setSGR(parts []int) {
 			}
 		}
 	}
-	_, _, _ = winSetConsoleTextAttribute.Call(uintptr(w.out), uintptr(w.attr))
+	if w.attr != prev {
+		_, _, _ = winSetConsoleTextAttribute.Call(uintptr(w.out), uintptr(w.attr))
+	}
 }
 func parseParams(s string) []int {
 	if s == "" {
@@ -501,11 +507,15 @@ func (w *windowsConsoleOutput) handleCSI(raw string, final rune) {
 	}
 }
 func (w *windowsConsoleOutput) setCursorVisible(show bool) {
+	if w.cursorVisible == show {
+		return
+	}
 	v := winCursorInfo{Size: 25, Visible: 0}
 	if show {
 		v.Visible = 1
 	}
 	_, _, _ = winSetConsoleCursorInfo.Call(uintptr(w.out), unsafePointerCursor(&v))
+	w.cursorVisible = show
 }
 func unsafePointerCursor(p *winCursorInfo) uintptr { return uintptr(unsafe.Pointer(p)) }
 func (w *windowsConsoleOutput) handleOSC(s string) {

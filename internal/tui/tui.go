@@ -2280,7 +2280,7 @@ func (u *UI) printSpinner() {
 		width = 72
 	}
 	status = clipVisible(status, width)
-	fmt.Print("\r\x1b[2K" + u.col.cyan + spinnerFrame(u.spinnerFrame) + " " + status + "…" + u.col.reset)
+	fmt.Print("\r" + u.col.cyan + spinnerFrame(u.spinnerFrame) + " " + status + "…" + u.col.reset + "\x1b[K")
 	u.spinnerVisible = true
 }
 
@@ -4237,19 +4237,25 @@ func (u *UI) printHelpLine() {
 }
 
 func (u *UI) eraseLineOverlay() {
+	u.streamMu.Lock()
+	defer u.streamMu.Unlock()
 	if u.lineOverlayRows <= 0 {
 		return
 	}
-	u.streamMu.Lock()
-	defer u.streamMu.Unlock()
-	fmt.Printf("\x1b[%dA", u.lineOverlayRows)
+	var b strings.Builder
+	b.WriteString("\x1b[?2026h\x1b[?25l")
+	fmt.Fprintf(&b, "\x1b[%dA", u.lineOverlayRows)
 	for i := 0; i < u.lineOverlayRows; i++ {
-		fmt.Print("\r\x1b[2K")
+		b.WriteString("\r\x1b[K")
 		if i+1 < u.lineOverlayRows {
-			fmt.Print("\x1b[1B")
+			b.WriteString("\x1b[1B")
 		}
 	}
-	fmt.Printf("\x1b[%dA", max(0, u.lineOverlayRows-1))
+	if up := u.lineOverlayRows - 1; up > 0 {
+		fmt.Fprintf(&b, "\x1b[%dA", up)
+	}
+	b.WriteString("\r\x1b[?25h\x1b[?2026l")
+	_, _ = os.Stdout.Write([]byte(b.String()))
 	u.lineOverlayRows = 0
 }
 
@@ -4258,12 +4264,18 @@ func (u *UI) renderLineOverlay() {
 	if o == nil {
 		return
 	}
-	u.refreshTerminalSize()
+	cols, rows := u.terminalSize()
+	if cols < 10 {
+		cols = 80
+	}
+	if rows < 8 {
+		rows = 24
+	}
 	visible := min(len(o.items), 12)
 	if visible < 1 {
 		visible = 1
 	}
-	maxVisible := max(1, u.termRows-6)
+	maxVisible := max(1, rows-6)
 	if visible > maxVisible {
 		visible = maxVisible
 	}
@@ -4274,41 +4286,73 @@ func (u *UI) renderLineOverlay() {
 	if start+visible > len(o.items) {
 		start = max(0, len(o.items)-visible)
 	}
-	var b strings.Builder
-	b.WriteString(u.col.bold + overlaySearchTitle(o) + u.col.reset + "\n")
+	// Reserve the final column to prevent delayed autowrap on classic ConHost.
+	lineWidth := max(1, cols-1)
+	title := overlaySearchTitle(o)
+	if len(o.items) > visible {
+		title += fmt.Sprintf("  (%d-%d/%d)", start+1, start+visible, len(o.items))
+	}
+	out := make([]string, 0, visible+2)
+	out = append(out, u.col.bold+clipCells(title, lineWidth)+u.col.reset)
 	for i := 0; i < visible; i++ {
 		idx := start + i
 		prefix, style := "  ", ""
 		if idx == o.index {
-			prefix, style = "› ", u.col.invert
+			prefix, style = "â€º ", u.col.invert
 		}
-		if o.kind == "models" && idx < len(o.values) && strings.EqualFold(o.values[idx], u.agent.Model()) {
+		if o.kind == "models" && u.agent != nil && idx < len(o.values) && strings.EqualFold(o.values[idx], u.agent.Model()) {
 			if idx == o.index {
-				prefix = "›✓ "
+				prefix = "â€ºâœ“ "
 			} else {
-				prefix = "✓ "
+				prefix = "âœ“ "
 			}
 		}
 		if o.kind == "agents" && idx < len(o.values) && strings.EqualFold(o.values[idx], o.selected) {
 			if idx == o.index {
-				prefix = "›✓ "
+				prefix = "â€ºâœ“ "
 			} else {
-				prefix = "✓ "
+				prefix = "âœ“ "
 			}
 		}
-		b.WriteString(style + prefix + clipVisible(o.items[idx], max(1, u.termCols-6)) + u.col.reset + "\n")
+		rowText := prefix + o.items[idx]
+		if idx == o.index && style != "" {
+			rowText = padCells(rowText, lineWidth)
+		} else {
+			rowText = clipCells(rowText, lineWidth)
+		}
+		out = append(out, style+rowText+u.col.reset)
 	}
+	footer := overlaySearchFooter(o)
 	if o.kind == "config-choice" && o.index < len(o.values) {
-		b.WriteString(u.col.dim + clipVisible("Current: "+o.selected+" · "+o.footer, max(1, u.termCols-2)) + u.col.reset + "\n")
-	} else {
-		b.WriteString(u.col.dim + clipVisible(overlaySearchFooter(o), max(1, u.termCols-2)) + u.col.reset + "\n")
+		footer = "Current: " + o.selected + " Â· " + o.footer
 	}
+	out = append(out, u.col.dim+clipCells(footer, lineWidth)+u.col.reset)
+
 	u.streamMu.Lock()
 	defer u.streamMu.Unlock()
+	prevRows := u.lineOverlayRows
+	var b strings.Builder
+	b.Grow((len(out) + 2) * lineWidth)
+	b.WriteString("\x1b[?2026h\x1b[?25l")
+	if prevRows > 0 {
+		fmt.Fprintf(&b, "\x1b[%dA", prevRows)
+	}
+	for _, line := range out {
+		b.WriteString("\r")
+		b.WriteString(line)
+		b.WriteString("\x1b[K\r\n")
+	}
+	if prevRows > len(out) {
+		extra := prevRows - len(out)
+		for i := 0; i < extra; i++ {
+			b.WriteString("\r\x1b[K\r\n")
+		}
+		fmt.Fprintf(&b, "\x1b[%dA", extra)
+	}
+	b.WriteString("\r\x1b[?2026l")
 	_, _ = os.Stdout.Write([]byte(b.String()))
-	u.lineOverlayRows = visible + 2
+	u.lineOverlayRows = len(out)
 }
-
 func (u *UI) handleLineOverlay(ctx context.Context, key string) {
 	o := u.overlay
 	if o == nil {
@@ -5728,7 +5772,10 @@ func (u *UI) setTitle() {
 		fmt.Print("\x1b]0;\x07")
 		return
 	}
-	fmt.Printf("\x1b]0;agy-open · %s · %s\x07", u.agent.Model(), filepath.Base(u.agent.WorkspaceRoot()))
+	// Keep the title stable: Windows saves console properties (Quick Edit,
+	// font, colors) under HKCU\Console\<title>. A title containing the model
+	// and workspace changes between runs, so saved settings never apply.
+	fmt.Print("\x1b]0;agy-open\x07")
 }
 
 func editorName(cfg config.Config) string {

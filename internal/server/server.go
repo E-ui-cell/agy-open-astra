@@ -2,22 +2,24 @@ package server
 
 import (
 	"bytes"
-	"errors"
-	"html/template"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"html/template"
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/AmrUser-48/agy-open/internal/agent"
+	"github.com/AmrUser-48/agy-open/internal/config"
 	"github.com/AmrUser-48/agy-open/internal/gemini"
-	"github.com/AmrUser-48/agy-open/internal/session"
 	"github.com/AmrUser-48/agy-open/internal/scheduler"
+	"github.com/AmrUser-48/agy-open/internal/session"
 	"github.com/AmrUser-48/agy-open/internal/theme"
 	"github.com/AmrUser-48/agy-open/internal/tools"
 )
@@ -177,8 +179,9 @@ const htmlUI = `<!DOCTYPE html>
         .sidebar { width: 260px; background: var(--surface); border-right: 1px solid var(--border); display: flex; flex-direction: column; height: 100vh; flex-shrink: 0; }
         .sidebar.collapsed { width: 0; min-width: 0; border-right: none; transform: translateX(-260px); }
         .sidebar-header { padding: 12px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; font-weight: bold; font-size: 0.9rem; color: var(--accent); }
-        .sidebar-header button { background: var(--accent); color: var(--bg); border: none; padding: 4px 8px; border-radius: 4px; font-weight: bold; cursor: pointer; font-size: 0.9rem; }
-        .sidebar-header button:hover {}
+        .sidebar-header button { background: var(--accent); color: var(--bg); border: none; padding: 4px 8px; border-radius: 4px; font-weight: bold; cursor: pointer; font-size: 0.85rem; }
+        .sidebar-header button:hover { opacity: 0.9; }
+        .sidebar-header button.secondary { background: var(--bg); color: var(--text); border: 1px solid var(--border); }
         
         /* Compact Session List */
         #session-list { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 6px; display: flex; flex-direction: column; gap: 4px; min-height: 150px; }
@@ -209,11 +212,22 @@ const htmlUI = `<!DOCTYPE html>
         .settings-dropdown[open] > summary::before { content: "▾"; }
         .settings-dropdown[open] > summary { padding-bottom: 6px; margin-bottom: 8px; border-bottom: 1px solid var(--border); }
         .settings-dropdown .setting-group + .setting-group { margin-top: 7px; }
-        .setting-group { display: flex; flex-direction: column; gap: 2px; }
-        .setting-group label { font-size: 0.85rem; color: var(--text-dim); text-transform: uppercase; font-weight: bold; }
-        .setting-group select, .setting-group input { width: 100%; padding: 4px 6px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 3px; font-family: inherit; font-size: 0.85rem; outline: none; }
-        .setting-group select:focus, .setting-group input:focus { border-color: var(--accent); }
-        .workspace-info { font-size: 0.85rem; color: var(--text-dim); word-break: break-all; padding: 2px 4px; background: var(--bg); border: 1px solid var(--border); border-radius: 3px; }
+        .setting-group { display: flex; flex-direction: column; gap: 3px; }
+        .setting-group label { font-size: 0.75rem; color: var(--text-dim); text-transform: uppercase; font-weight: bold; letter-spacing: 0.03em; }
+        .setting-group select, .setting-group input, .setting-group textarea { width: 100%; padding: 5px 6px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 4px; font-family: inherit; font-size: 0.82rem; outline: none; }
+        .setting-group textarea { min-height: 76px; max-height: 220px; resize: vertical; line-height: 1.4; font-family: var(--font-code); }
+        .setting-group select:focus, .setting-group input:focus, .setting-group textarea:focus { border-color: var(--accent); }
+        .setting-row { flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; }
+        .setting-row label { margin-bottom: 0; }
+        .setting-row input[type="checkbox"] { width: auto; }
+        .setting-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 7px; }
+        .context-pre { margin: 0; padding: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: 4px; color: var(--text-dim); font: 0.72rem/1.4 var(--font-code); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow-y: auto; }
+        .skills-list { display: flex; flex-direction: column; gap: 4px; max-height: 160px; overflow-y: auto; }
+        .skill-row { display: flex; align-items: flex-start; gap: 6px; font-size: 0.78rem; color: var(--text); cursor: pointer; }
+        .skill-row small { display: block; color: var(--text-dim); font-size: 0.7rem; }
+        .message.error .sender { color: var(--error); }
+        .message.tool .sender { color: var(--text-dim); }
+        .workspace-info { font-size: 0.8rem; color: var(--text-dim); word-break: break-all; padding: 3px 5px; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; }
 
         /* Floating Sidebar Toggle Button at Top-Left */
         #sidebar-toggle-btn {
@@ -378,14 +392,14 @@ const htmlUI = `<!DOCTYPE html>
         }
         button.send-btn.generating { animation: none; }
         @media (prefers-reduced-motion: no-preference) { button.send-btn.generating { animation: pulse 1s infinite ease-in-out; } }
-        button.send-btn:hover {}
         button.send-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
         /* Responsive minimal shell. */
         body { width:100%; min-width:0; height:100vh; height:100dvh; overflow:hidden; font-family:var(--font-ui,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif); }
         .sidebar { width:clamp(224px,24vw,280px); min-width:0; height:100vh; height:100dvh; flex:0 0 auto; overflow:hidden; transition:width 160ms ease,transform 160ms ease; z-index:30; }
         .sidebar.collapsed { width:0; min-width:0; border-right:0; transform:translateX(-100%); }
-        .sidebar-settings { max-height:54vh; max-height:54dvh; min-height:0; overscroll-behavior:contain; }
+        #session-list { min-height: 96px; }
+        .sidebar-settings { max-height:66vh; max-height:66dvh; min-height:0; overscroll-behavior:contain; }
         .main-container { flex:1 1 0; min-width:0; min-height:0; width:0; height:100vh; height:100dvh; overflow:hidden; }
         #chat { flex:1 1 auto; min-width:0; min-height:0; width:100%; max-width:none; margin:0; padding:64px clamp(14px,3.5vw,36px) 24px; gap:12px; overscroll-behavior:contain; }
         .message { width:min(100%,1024px); min-width:0; margin-inline:auto; padding:12px 0; background:transparent; border:0; border-radius:0; box-shadow:none; }
@@ -444,9 +458,10 @@ const htmlUI = `<!DOCTYPE html>
     <div class="sidebar" id="sidebar">
         <div class="sidebar-header">
             <span>Sessions</span>
-            <div style="display:flex; gap:6px; align-items:center;">
+            <div style="display:flex; gap:4px; align-items:center;">
+                <button type="button" class="secondary" id="rewind-btn" title="Rewind last turn in active context">↩</button>
                 <button type="button" id="config-btn" title="Open Configuration">⚙ Config</button>
-                <button id="new-session-btn" title="New Session">+ New</button>
+                <button type="button" id="new-session-btn" title="New Session">+ New</button>
             </div>
         </div>
         <div id="session-list"></div>
@@ -481,7 +496,106 @@ const htmlUI = `<!DOCTYPE html>
                 <label>Agent role</label>
                 <select autocomplete="off" id="agent-role-select"></select>
             </div>
+            <details class="settings-dropdown" id="agent-settings">
+                <summary>Agent settings</summary>
+                <div class="setting-group">
+                    <label for="system-prompt-profile-select">System prompt profile</label>
+                    <select autocomplete="off" id="system-prompt-profile-select">
+                        <option value="">(custom / none)</option>
+                    </select>
+                </div>
+                <div class="setting-group">
+                    <label for="system-prompt-input">System prompt</label>
+                    <textarea id="system-prompt-input" rows="4" spellcheck="false" placeholder="Additional instructions (max 16 KiB; Ctrl+Enter to save)"></textarea>
+                    <div class="command-rule-add">
+                        <button type="button" id="system-prompt-save-btn">Save prompt</button>
+                        <div id="system-prompt-status" class="command-rule-status" style="align-self:center;"></div>
+                    </div>
+                </div>
+                <div class="setting-group">
+                    <label for="shell-backend-select">Shell backend</label>
+                    <select autocomplete="off" id="shell-backend-select">
+                        <option value="auto">auto (detect launching shell)</option>
+                        <option value="cmd">cmd</option>
+                        <option value="powershell">powershell (5.1)</option>
+                        <option value="pwsh">pwsh (7)</option>
+                        <option value="bash">bash</option>
+                    </select>
+                    <div id="shell-backend-summary" class="command-rule-status"></div>
+                </div>
+                <div class="setting-grid">
+                    <div class="setting-group">
+                        <label for="max-turns-input">Max turns</label>
+                        <input type="number" id="max-turns-input" min="0" max="500" value="0">
+                    </div>
+                    <div class="setting-group">
+                        <label for="max-tool-calls-input">Max tool calls</label>
+                        <input type="number" id="max-tool-calls-input" min="0" value="0">
+                    </div>
+                    <div class="setting-group">
+                        <label for="max-run-seconds-input">Max run (s)</label>
+                        <input type="number" id="max-run-seconds-input" min="0" value="0">
+                    </div>
+                    <div class="setting-group">
+                        <label for="max-workers-input">Max workers</label>
+                        <input type="number" id="max-workers-input" min="2" max="4" value="3">
+                    </div>
+                </div>
+                <div class="appearance-note">0 disables turns, tool-call, or runtime limits. Workers range: 2–4.</div>
+                <div class="setting-group">
+                    <label for="temperature-input">Temperature (0–2 or default)</label>
+                    <input type="text" id="temperature-input" autocomplete="off" placeholder="default">
+                </div>
+                <div class="setting-group setting-row">
+                    <label for="show-thoughts-checkbox">Show thoughts (all)</label>
+                    <input type="checkbox" id="show-thoughts-checkbox">
+                </div>
+                <div class="setting-group setting-row">
+                    <label for="verbose-gemini-checkbox">Gemini thoughts</label>
+                    <input type="checkbox" id="verbose-gemini-checkbox">
+                </div>
+                <div class="setting-group setting-row">
+                    <label for="verbose-nvidia-checkbox">NVIDIA thoughts</label>
+                    <input type="checkbox" id="verbose-nvidia-checkbox">
+                </div>
+                <div class="setting-group setting-row">
+                    <label for="verbose-tools-checkbox">Tool output</label>
+                    <input type="checkbox" id="verbose-tools-checkbox">
+                </div>
+                <div class="setting-group setting-row">
+                    <label for="allow-non-workspace-checkbox">Outside-workspace paths</label>
+                    <input type="checkbox" id="allow-non-workspace-checkbox">
+                </div>
+                <div class="setting-group setting-row">
+                    <label for="mcp-enabled-checkbox">MCP integrations</label>
+                    <input type="checkbox" id="mcp-enabled-checkbox">
+                </div>
+                <div class="setting-group">
+                    <label for="disabled-tools-input">Disabled tools</label>
+                    <input type="text" id="disabled-tools-input" autocomplete="off" placeholder="e.g. shell, web_search">
+                </div>
+                <div class="setting-group">
+                    <label for="disabled-tool-groups-input">Disabled tool groups</label>
+                    <input type="text" id="disabled-tool-groups-input" autocomplete="off" placeholder="files, search, shell, web, mcp, artifacts">
+                </div>
+                <div id="agent-settings-status" class="command-rule-status" role="status" aria-live="polite"></div>
+            </details>
+            <details class="settings-dropdown" id="skills-settings">
+                <summary>Agent skills</summary>
+                <div class="setting-group">
+                    <div id="skills-list" class="skills-list"></div>
+                    <button type="button" class="appearance-reset" id="skills-refresh-btn">Refresh skills</button>
+                </div>
+            </details>
+            <details class="settings-dropdown" id="context-settings">
+                <summary>Context &amp; usage</summary>
+                <div class="setting-group">
+                    <pre id="context-summary" class="context-pre">Open to load…</pre>
+                    <button type="button" class="appearance-reset" id="context-refresh-btn">Refresh</button>
+                </div>
+            </details>
             <details class="settings-dropdown" id="appearance-settings">
+
                 <summary>Appearance &amp; themes</summary>
             <div class="setting-group">
                 <label>Theme matrix</label>
@@ -564,15 +678,20 @@ const htmlUI = `<!DOCTYPE html>
 
             </details>
             <div class="setting-group">
-                <label>Effort</label>
+                <label for="effort-select">Effort</label>
                 <select autocomplete="off" id="effort-select">
+                    <option value="default">default</option>
+                    <option value="none">none</option>
+                    <option value="minimal">minimal</option>
                     <option value="low">low</option>
                     <option value="medium">medium</option>
                     <option value="high">high</option>
+                    <option value="xhigh">xhigh</option>
+                    <option value="max">max</option>
                 </select>
             </div>
             <div class="setting-group">
-                <label>Approval</label>
+                <label for="approval-select">Approval</label>
                 <select autocomplete="off" id="approval-select">
                     <option value="disable">disable all tools</option>
                     <option value="read-only">read-only · list/read/search</option>
@@ -585,7 +704,7 @@ const htmlUI = `<!DOCTYPE html>
                 <label for="terminal-sandbox-checkbox" style="margin-bottom:0;">Terminal sandbox</label>
                 <input type="checkbox" id="terminal-sandbox-checkbox" style="width:auto;">
             </div>
-            <div class="appearance-note">Bubblewrap isolates shell commands only. It disables network access and limits writable host paths to the workspace and private /tmp.</div>
+            <div class="appearance-note">Bubblewrap isolates shell commands only. It disables network access and limits writable host paths to the workspace and private /tmp. Linux only; not supported on Windows.</div>
             <div class="setting-group">
                 <label>Compression</label>
                 <select autocomplete="off" id="compression-select">
@@ -594,10 +713,7 @@ const htmlUI = `<!DOCTYPE html>
                     <option value="none">none (uncompressed)</option>
                 </select>
             </div>
-            <div class="setting-group">
-                <label>Max Turns</label>
-                <input type="number" id="max-turns-input" min="0" max="500" value="50">
-            </div>
+
             <div class="setting-group">
                 <label>Verbosity</label>
                 <select autocomplete="off" id="verbosity-select">
@@ -667,6 +783,33 @@ const htmlUI = `<!DOCTYPE html>
         const terminalSandboxCheckbox = document.getElementById('terminal-sandbox-checkbox');
         const compressionSelect = document.getElementById('compression-select');
         const maxTurnsInput = document.getElementById('max-turns-input');
+        const maxToolCallsInput = document.getElementById('max-tool-calls-input');
+        const maxRunSecondsInput = document.getElementById('max-run-seconds-input');
+        const maxWorkersInput = document.getElementById('max-workers-input');
+        const systemPromptProfileSelect = document.getElementById('system-prompt-profile-select');
+        const systemPromptInput = document.getElementById('system-prompt-input');
+        const systemPromptSaveBtn = document.getElementById('system-prompt-save-btn');
+        const systemPromptStatus = document.getElementById('system-prompt-status');
+        const shellBackendSelect = document.getElementById('shell-backend-select');
+        const shellBackendSummary = document.getElementById('shell-backend-summary');
+        const temperatureInput = document.getElementById('temperature-input');
+        const showThoughtsCheckbox = document.getElementById('show-thoughts-checkbox');
+        const verboseGeminiCheckbox = document.getElementById('verbose-gemini-checkbox');
+        const verboseNVIDIACheckbox = document.getElementById('verbose-nvidia-checkbox');
+        const verboseToolsCheckbox = document.getElementById('verbose-tools-checkbox');
+        const allowNonWorkspaceCheckbox = document.getElementById('allow-non-workspace-checkbox');
+        const mcpEnabledCheckbox = document.getElementById('mcp-enabled-checkbox');
+        const disabledToolsInput = document.getElementById('disabled-tools-input');
+        const disabledToolGroupsInput = document.getElementById('disabled-tool-groups-input');
+        const agentSettingsStatus = document.getElementById('agent-settings-status');
+        const skillsSettings = document.getElementById('skills-settings');
+        const skillsList = document.getElementById('skills-list');
+        const skillsRefreshBtn = document.getElementById('skills-refresh-btn');
+        const contextSettings = document.getElementById('context-settings');
+        const contextSummary = document.getElementById('context-summary');
+        const contextRefreshBtn = document.getElementById('context-refresh-btn');
+        const rewindBtn = document.getElementById('rewind-btn');
+        const activeQuotaTimers = [];
         const verbositySelect = document.getElementById('verbosity-select');
         const trajectoryCheckbox = document.getElementById('trajectory-checkbox');
         const showStatusCheckbox = document.getElementById('show-status-checkbox');
@@ -718,17 +861,35 @@ const htmlUI = `<!DOCTYPE html>
 
         // Auto-growing textarea
         promptInput.oninput = () => {
-            if (promptInput.value.includes('\n') || promptInput.scrollHeight > promptInput.clientHeight) {
-                promptInput.style.height = 'auto';
-                promptInput.style.height = Math.min(promptInput.scrollHeight, 180) + 'px';
-            }
+            promptInput.style.height = 'auto';
+            promptInput.style.height = Math.min(promptInput.scrollHeight, 180) + 'px';
         };
 
-        // Shift+Enter support
+        async function steerCurrentPrompt() {
+            const text = promptInput.value.trim();
+            if (!text) return;
+            promptInput.value = '';
+            promptInput.style.height = 'auto';
+            try {
+                const res = await fetch('/api/chat/steer', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ prompt: text })
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || data.error) throw new Error(data.error || 'Could not queue steering message');
+                appendMessage('You (queued)', text, 'user');
+            } catch (err) {
+                appendMessage('Error', err.message, 'error');
+            }
+        }
+
+        // Shift+Enter inserts newline; Enter steers during an active run.
         promptInput.onkeydown = (e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
-                form.requestSubmit();
+                if (currentAbortController) steerCurrentPrompt();
+                else form.requestSubmit();
             }
         };
 
@@ -903,7 +1064,7 @@ const htmlUI = `<!DOCTYPE html>
                             const data = await r.json();
                             if (data.status === 'ok') {
                                 currentSessionId = data.sessionId;
-                                chat.innerHTML = '';
+                                clearChat();
                                 if (data.messages) {
                                     for (const m of data.messages) appendHistoryItem(m);
                                 }
@@ -922,7 +1083,7 @@ const htmlUI = `<!DOCTYPE html>
                 const data = await r.json();
                 if (data.status === 'ok') {
                     currentSessionId = data.sessionId;
-                    chat.innerHTML = '';
+                    clearChat();
                     loadSessions();
                 }
             } catch (e) {}
@@ -943,7 +1104,7 @@ const htmlUI = `<!DOCTYPE html>
             for (const rule of currentApprovalRules) {
                 const prefix = rule.commandPrefix || '';
                 const row = document.createElement('div');
-                row.className = 'scheduler-task-row';
+                row.className = 'command-rule-row';
                 const name = document.createElement('span');
                 name.className = 'command-rule-prefix';
                 name.textContent = prefix;
@@ -960,7 +1121,7 @@ const htmlUI = `<!DOCTYPE html>
         }
 
         async function refreshApprovalRules() {
-            const res = await fetch('/api/settings');
+            const res = await fetch('/api/settings?models=0');
             if (!res.ok) throw new Error('Could not load command allow rules');
             const cfg = await res.json();
             renderApprovalRules(cfg.approvalRules || []);
@@ -994,9 +1155,13 @@ const htmlUI = `<!DOCTYPE html>
             }
         };
 
-        async function loadSettings() {
+        async function loadSettings(opts) {
+            const options = opts || {};
+            const reloadChat = options.reloadChat !== false;
+            const includeModels = options.models !== false;
             try {
-                const res = await fetch('/api/settings');
+                const res = await fetch(includeModels ? '/api/settings' : '/api/settings?models=0');
+                if (!res.ok) return;
                 const cfg = await res.json();
                 currentWorkspace = cfg.workspace;
                 workspaceInfo.textContent = cfg.workspace || '-';
@@ -1013,15 +1178,19 @@ const htmlUI = `<!DOCTYPE html>
                     agentRoleSelect.appendChild(option);
                 }
                 agentRoleSelect.value = cfg.agentRole || 'default';
-                modelSelect.innerHTML = '';
-                for (const m of cfg.models) {
-                    const opt = document.createElement('option');
-                    opt.value = m;
-                    opt.textContent = m;
-                    if (m === cfg.model) opt.selected = true;
-                    modelSelect.appendChild(opt);
+                if (includeModels || modelSelect.options.length === 0) {
+                    modelSelect.innerHTML = '';
+                    for (const m of (cfg.models || [])) {
+                        const opt = document.createElement('option');
+                        opt.value = m;
+                        opt.textContent = m;
+                        if (m === cfg.model) opt.selected = true;
+                        modelSelect.appendChild(opt);
+                    }
+                } else if (cfg.model) {
+                    modelSelect.value = cfg.model;
                 }
-                effortSelect.value = cfg.effort;
+                effortSelect.value = cfg.effort || 'default';
                 const localTheme = cfg.theme || 'dark';
                 themeSelect.value = localTheme;
                 document.body.setAttribute('data-theme', localTheme);
@@ -1033,32 +1202,86 @@ const htmlUI = `<!DOCTYPE html>
                 if (approvalVal === 'auto' || approvalVal === 'unrestricted') approvalVal = 'autopilot';
                 approvalSelect.value = approvalVal;
                 terminalSandboxCheckbox.checked = Boolean(cfg.enableTerminalSandbox);
-
-                if (cfg.compression) {
-                    compressionSelect.value = cfg.compression;
+                if (cfg.compression) compressionSelect.value = cfg.compression;
+                if (typeof cfg.maxTurns === 'number') maxTurnsInput.value = cfg.maxTurns;
+                if (typeof cfg.maxToolCalls === 'number') maxToolCallsInput.value = cfg.maxToolCalls;
+                if (typeof cfg.maxRunSeconds === 'number') maxRunSecondsInput.value = cfg.maxRunSeconds;
+                if (typeof cfg.maxWorkers === 'number') maxWorkersInput.value = cfg.maxWorkers;
+                if (cfg.verbosity) verbositySelect.value = cfg.verbosity;
+                if (typeof cfg.trajectory === 'boolean') trajectoryCheckbox.checked = cfg.trajectory;
+                if (typeof cfg.showStatus === 'boolean') showStatusCheckbox.checked = cfg.showStatus;
+                showThoughtsCheckbox.checked = Boolean(cfg.showThoughts);
+                verboseGeminiCheckbox.checked = Boolean(cfg.verboseGemini);
+                verboseNVIDIACheckbox.checked = Boolean(cfg.verboseNVIDIA);
+                verboseToolsCheckbox.checked = Boolean(cfg.verboseTools);
+                allowNonWorkspaceCheckbox.checked = Boolean(cfg.allowNonWorkspaceAccess);
+                mcpEnabledCheckbox.checked = Boolean(cfg.mcpEnabled);
+                temperatureInput.value = cfg.temperature || 'default';
+                disabledToolsInput.value = cfg.disabledTools || '';
+                disabledToolGroupsInput.value = cfg.disabledToolGroups || '';
+                shellBackendSelect.value = cfg.shellBackend || 'auto';
+                shellBackendSummary.textContent = cfg.shellBackendSummary ? 'Effective: ' + cfg.shellBackendSummary : '';
+                systemPromptProfileSelect.innerHTML = '';
+                const customOpt = document.createElement('option');
+                customOpt.value = '';
+                customOpt.textContent = '(custom / none)';
+                systemPromptProfileSelect.appendChild(customOpt);
+                for (const p of (cfg.systemPromptProfiles || [])) {
+                    const opt = document.createElement('option');
+                    opt.value = p;
+                    opt.textContent = p;
+                    systemPromptProfileSelect.appendChild(opt);
                 }
-                if (typeof cfg.maxTurns === "number") {
-                    maxTurnsInput.value = cfg.maxTurns;
-                }
-                if (cfg.verbosity) {
-                    verbositySelect.value = cfg.verbosity;
-                }
-                if (typeof cfg.trajectory === 'boolean') {
-                    trajectoryCheckbox.checked = cfg.trajectory;
-                }
-                if (typeof cfg.showStatus === 'boolean') {
-                    showStatusCheckbox.checked = cfg.showStatus;
-                }
+                systemPromptProfileSelect.value = cfg.systemPromptProfile || '';
+                systemPromptInput.value = cfg.systemPrompt || '';
                 renderApprovalRules(cfg.approvalRules || []);
 
-                chat.innerHTML = '';
-                if (cfg.messages) {
-                    for (const m of cfg.messages) appendHistoryItem(m);
+                if (reloadChat) {
+                    clearChat();
+                    if (cfg.messages) {
+                        for (const m of cfg.messages) appendHistoryItem(m);
+                    }
+                    loadSessions();
                 }
-                loadSessions();
             } catch (e) {}
         }
         loadSettings();
+
+        async function saveSettings(payload, opts) {
+            const options = opts || {};
+            try {
+                const res = await fetch('/api/settings', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || data.error) throw new Error(data.error || 'Could not save settings');
+                if (options.statusEl) options.statusEl.textContent = options.okText || 'Saved';
+                if (options.reload) await loadSettings(options.reload);
+                return true;
+            } catch (err) {
+                if (options.statusEl) options.statusEl.textContent = err.message;
+                else window.alert(err.message);
+                await loadSettings({ reloadChat: false, models: false });
+                return false;
+            }
+        }
+
+        function bindIntSetting(input, key, minVal, maxVal) {
+            input.onchange = () => {
+                const raw = input.value.trim();
+                const val = /^\d+$/.test(raw) ? Number(raw) : NaN;
+                if (isNaN(val) || val < minVal || (maxVal !== null && val > maxVal)) {
+                    agentSettingsStatus.textContent = key + ' must be ' + minVal + (maxVal !== null ? '–' + maxVal : '+');
+                    loadSettings({ reloadChat: false, models: false });
+                    return;
+                }
+                const payload = {};
+                payload[key] = val;
+                saveSettings(payload, { statusEl: agentSettingsStatus });
+            };
+        }
 
         providerSelect.onchange = async () => {
             localModelURLGroup.hidden = providerSelect.value !== 'openai-compatible';
@@ -1066,120 +1289,111 @@ const htmlUI = `<!DOCTYPE html>
             if (providerSelect.value === 'openai-compatible') {
                 payload.modelBaseURL = localModelBaseURLInput.value.trim() || 'http://127.0.0.1:11434/v1';
             }
-            const res = await fetch('/api/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
-            });
-            if (res.ok) {
-                await loadSettings();
-                openConfiguration();
-            } else {
-                const data = await res.json().catch(() => ({}));
-                window.alert(data.error || 'Could not change model provider');
-                await loadSettings();
-            }
+            if (await saveSettings(payload, { reload: { reloadChat: false, models: true } })) openConfiguration();
         };
-        localModelBaseURLInput.onchange = async () => {
+        localModelBaseURLInput.onchange = () => {
             const endpoint = localModelBaseURLInput.value.trim() || 'http://127.0.0.1:11434/v1';
             localModelBaseURLInput.value = endpoint;
-            const res = await fetch('/api/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ modelBaseURL: endpoint })
-            });
-            if (!res.ok) {
-                const data = await res.json().catch(() => ({}));
-                window.alert(data.error || 'Could not update local model API URL');
-                await loadSettings();
-            } else {
-                await loadSettings();
+            saveSettings({ modelBaseURL: endpoint }, { reload: { reloadChat: false, models: true } });
+        };
+        agentRoleSelect.onchange = () => saveSettings({ agentRole: agentRoleSelect.value });
+        modelSelect.onchange = () => saveSettings({ model: modelSelect.value });
+        effortSelect.onchange = () => saveSettings({ effort: effortSelect.value });
+        terminalSandboxCheckbox.onchange = () => saveSettings({ enableTerminalSandbox: terminalSandboxCheckbox.checked });
+        approvalSelect.onchange = () => saveSettings({ approvalMode: approvalSelect.value });
+        compressionSelect.onchange = () => saveSettings({ compression: compressionSelect.value });
+        verbositySelect.onchange = () => saveSettings({ verbosity: verbositySelect.value });
+        trajectoryCheckbox.onchange = () => saveSettings({ trajectory: trajectoryCheckbox.checked });
+        showStatusCheckbox.onchange = () => saveSettings({ showStatus: showStatusCheckbox.checked });
+        bindIntSetting(maxTurnsInput, 'maxTurns', 0, 500);
+        bindIntSetting(maxToolCallsInput, 'maxToolCalls', 0, null);
+        bindIntSetting(maxRunSecondsInput, 'maxRunSeconds', 0, null);
+        bindIntSetting(maxWorkersInput, 'maxWorkers', 2, 4);
+        shellBackendSelect.onchange = () => saveSettings({ shellBackend: shellBackendSelect.value }, { statusEl: agentSettingsStatus, reload: { reloadChat: false, models: false } });
+        temperatureInput.onchange = () => saveSettings({ temperature: temperatureInput.value.trim() || 'default' }, { statusEl: agentSettingsStatus });
+        showThoughtsCheckbox.onchange = () => saveSettings({ showThoughts: showThoughtsCheckbox.checked }, { statusEl: agentSettingsStatus, reload: { reloadChat: false, models: false } });
+        verboseGeminiCheckbox.onchange = () => saveSettings({ verboseGemini: verboseGeminiCheckbox.checked }, { statusEl: agentSettingsStatus, reload: { reloadChat: false, models: false } });
+        verboseNVIDIACheckbox.onchange = () => saveSettings({ verboseNVIDIA: verboseNVIDIACheckbox.checked }, { statusEl: agentSettingsStatus, reload: { reloadChat: false, models: false } });
+        verboseToolsCheckbox.onchange = () => saveSettings({ verboseTools: verboseToolsCheckbox.checked }, { statusEl: agentSettingsStatus });
+        allowNonWorkspaceCheckbox.onchange = () => saveSettings({ allowNonWorkspaceAccess: allowNonWorkspaceCheckbox.checked }, { statusEl: agentSettingsStatus });
+        mcpEnabledCheckbox.onchange = () => saveSettings({ mcpEnabled: mcpEnabledCheckbox.checked }, { statusEl: agentSettingsStatus });
+        disabledToolsInput.onchange = () => saveSettings({ disabledTools: disabledToolsInput.value }, { statusEl: agentSettingsStatus });
+        disabledToolGroupsInput.onchange = () => saveSettings({ disabledToolGroups: disabledToolGroupsInput.value }, { statusEl: agentSettingsStatus });
+        systemPromptProfileSelect.onchange = () => {
+            if (!systemPromptProfileSelect.value) return;
+            saveSettings({ systemPromptProfile: systemPromptProfileSelect.value }, { statusEl: systemPromptStatus, okText: 'Profile loaded', reload: { reloadChat: false, models: false } });
+        };
+        systemPromptSaveBtn.onclick = () => saveSettings({ systemPrompt: systemPromptInput.value }, { statusEl: systemPromptStatus, okText: 'Prompt saved', reload: { reloadChat: false, models: false } });
+        systemPromptInput.onkeydown = (e) => {
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                e.preventDefault();
+                systemPromptSaveBtn.click();
             }
         };
-        agentRoleSelect.onchange = async () => {
-            const res = await fetch('/api/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ agentRole: agentRoleSelect.value })
-            });
-            if (!res.ok) {
-                const data = await res.json().catch(() => ({}));
-                window.alert(data.error || 'Could not change agent role');
-                await loadSettings();
-            }
+        rewindBtn.onclick = async () => {
+            const res = await fetch('/api/sessions/rewind', { method: 'POST' });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || data.error) { window.alert(data.error || 'Could not rewind'); return; }
+            appendMessage('Status', 'Rewound last turn in active model context.', 'tool');
         };
-        modelSelect.onchange = async () => {
-            await fetch('/api/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ model: modelSelect.value })
-            });
-        };
-        effortSelect.onchange = async () => {
-            await fetch('/api/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ effort: effortSelect.value })
-            });
-        };
-        terminalSandboxCheckbox.onchange = async () => {
-            const response = await fetch('/api/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ enableTerminalSandbox: terminalSandboxCheckbox.checked })
-            });
-            if (!response.ok) {
-                const data = await response.json().catch(() => ({}));
-                window.alert(data.error || 'Could not update terminal sandbox');
-                await loadSettings();
-            }
-        };
-        approvalSelect.onchange = async () => {
-            await fetch('/api/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ approvalMode: approvalSelect.value })
-            });
-        };
-        compressionSelect.onchange = async () => {
-            await fetch('/api/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ compression: compressionSelect.value })
-            });
-        };
-        maxTurnsInput.onchange = async () => {
-            const maxTurns = parseInt(maxTurnsInput.value, 10);
-            if (!isNaN(maxTurns)) {
-                await fetch('/api/settings', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ maxTurns })
-                });
-            }
-        };
-        verbositySelect.onchange = async () => {
-            await fetch('/api/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ verbosity: verbositySelect.value })
-            });
-        };
-        trajectoryCheckbox.onchange = async () => {
-            await fetch('/api/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ trajectory: trajectoryCheckbox.checked })
-            });
-        };
-        showStatusCheckbox.onchange = async () => {
-            await fetch('/api/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ showStatus: showStatusCheckbox.checked })
-            });
-        };
-
+        async function refreshSkills() {
+            skillsList.replaceChildren();
+            try {
+                const res = await fetch('/api/skills');
+                if (!res.ok) throw new Error('Could not load skills');
+                const items = await res.json();
+                for (const s of (items || [])) {
+                    const row = document.createElement('label');
+                    row.className = 'skill-row';
+                    const cb = document.createElement('input');
+                    cb.type = 'checkbox';
+                    cb.checked = Boolean(s.active);
+                    cb.style.width = 'auto';
+                    cb.onchange = async () => {
+                        const r = await fetch('/api/skills/toggle', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ name: s.name })
+                        });
+                        if (!r.ok) { cb.checked = !cb.checked; const d = await r.json().catch(() => ({})); window.alert(d.error || 'Toggle failed'); }
+                    };
+                    const text = document.createElement('span');
+                    text.textContent = s.name + ' [' + (s.source || 'user') + ']';
+                    const desc = document.createElement('small');
+                    desc.textContent = s.description || '';
+                    text.appendChild(desc);
+                    row.appendChild(cb);
+                    row.appendChild(text);
+                    skillsList.appendChild(row);
+                }
+            } catch (err) { skillsList.textContent = err.message; }
+        }
+        async function refreshContext() {
+            try {
+                const res = await fetch('/api/context');
+                if (!res.ok) throw new Error('Could not load context');
+                const d = await res.json();
+                const lines = [
+                    'Shell: ' + (d.shellBackend || 'unknown'),
+                    'Context window: ' + (d.windowTokens > 0 ? d.windowTokens + ' (' + d.windowSource + ')' : 'unknown'),
+                    'Input budget: ' + (d.inputBudgetTokens || 0) + ' · remaining: ' + (d.remainingTokens || 0),
+                    'Last input tokens: ' + (d.lastInputTokens !== null && d.lastInputTokens !== undefined ? d.lastInputTokens : 'not reported'),
+                    'Active messages: ' + (d.activeMessages || 0) + ' · compactions: ' + (d.compactions || 0),
+                    'Queued steering: ' + ((d.pendingSteering || []).length)
+                ];
+                if (d.lastRequest && d.lastRequest.requestJsonBytes) {
+                    lines.push('Last request JSON: ' + d.lastRequest.requestJsonBytes + ' B (tools: ' + d.lastRequest.builtinToolCount + ' builtin / ' + d.lastRequest.mcpToolCount + ' MCP)');
+                }
+                if (d.usageTotals && d.usageTotals.responses) {
+                    lines.push('Session totals: ' + d.usageTotals.responses + ' resp · in ' + d.usageTotals.inputTokens + ' · out ' + d.usageTotals.outputTokens);
+                }
+                contextSummary.textContent = lines.join('\n');
+            } catch (err) { contextSummary.textContent = err.message; }
+        }
+        skillsSettings.addEventListener('toggle', () => { if (skillsSettings.open) refreshSkills(); });
+        skillsRefreshBtn.onclick = refreshSkills;
+        contextSettings.addEventListener('toggle', () => { if (contextSettings.open) refreshContext(); });
+        contextRefreshBtn.onclick = refreshContext;
         // Small dependency-free Markdown subset. All model text is inserted
         // through textContent/text nodes; generated HTML is never trusted.
         function appendInline(parent, source) {
@@ -1349,7 +1563,7 @@ const htmlUI = `<!DOCTYPE html>
                 json: "false null true",
                 yaml: "false no null true yes",
                 c: "auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while",
-                cpp: "alignas auto bool break case catch char class const constexpr continue decltype default delete do double else enum explicit extern false float for friend goto if inline int int long mutable namespace new noexcept nullptr operator private protected public register return short signed sizeof static struct switch template this throw true try typedef typename union unsigned using virtual void volatile while",
+                cpp: "alignas auto bool break case catch char class const constexpr continue decltype default delete do double else enum explicit extern false float for friend goto if inline int long mutable namespace new noexcept nullptr operator private protected public register return short signed sizeof static struct switch template this throw true try typedef typename union unsigned using virtual void volatile while",
                 rust: "as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self static struct super trait true type unsafe use where while",
                 sql: "all alter and as asc begin between by case cast check column commit constraint create cross current_date current_timestamp database default delete desc distinct drop else end except exists false fetch for foreign from full group having in index inner insert intersect into is join key left like limit not null offset on or order outer primary references right rollback select set table then true union unique update values view when where with"
             };
@@ -1676,7 +1890,7 @@ const htmlUI = `<!DOCTYPE html>
             }
             promptInput.value = '';
             promptInput.style.height = 'auto';
-            promptInput.disabled = true;
+            promptInput.placeholder = 'Queue steering message… (Enter to steer)';
 
             currentAbortController = new AbortController();
             sendBtn.textContent = 'Stop';
@@ -1707,7 +1921,7 @@ const htmlUI = `<!DOCTYPE html>
                     assistantDiv.appendChild(currentThoughtDetails);
                 }
                 const tc = currentThoughtDetails.querySelector('.thought-content');
-                tc.textContent += (tc.textContent ? '\n' : '') + thoughtText;
+                tc.textContent += thoughtText;
                 chat.scrollTop = chat.scrollHeight;
             }
 
@@ -1888,6 +2102,7 @@ const htmlUI = `<!DOCTYPE html>
                     };
                     updateCountdown();
                     timer = setInterval(updateCountdown, 1000);
+                    activeQuotaTimers.push(timer);
                 } else {
                     const note = document.createElement('div');
                     note.className = 'model-quota-error-meta';
@@ -1911,10 +2126,39 @@ const htmlUI = `<!DOCTYPE html>
                     body: JSON.stringify({ prompt }),
                     signal: currentAbortController.signal
                 });
+                if (!res.ok) {
+                    const errText = await res.text().catch(() => '');
+                    let msg = errText || ('HTTP ' + res.status);
+                    try { const parsed = JSON.parse(errText); if (parsed.error) msg = parsed.error; } catch (_) {}
+                    throw new Error(msg);
+                }
 
                 const reader = res.body.getReader();
                 const decoder = new TextDecoder();
                 let buffer = '';
+                const handleSSELine = (line) => {
+                    if (!line.startsWith('data: ')) return;
+                    try {
+                        const data = JSON.parse(line.substring(6));
+                        if (data.text) {
+                            rawMarkdown += data.text;
+                            contentSpan.textContent += data.text;
+                            chat.scrollTop = chat.scrollHeight;
+                        }
+                        if (data.toolPhase) addToolActivity(data);
+                        if (data.workerPhase) addWorkerActivity(data);
+                        if (data.thought) addThought(data.thought);
+                        if (data.error) {
+                            if (data.quotaExhausted) {
+                                modelQuotaError = data;
+                                const model = data.quotaModel || 'the selected model';
+                                rawMarkdown += '\n\n[Model quota exhausted for ' + model + '. The provider reset estimate and countdown are shown below.]';
+                            } else {
+                                rawMarkdown += '\n[Error: ' + data.error + ']';
+                            }
+                        }
+                    } catch (err) {}
+                };
 
                 while (true) {
                     const { value, done } = await reader.read();
@@ -1923,37 +2167,9 @@ const htmlUI = `<!DOCTYPE html>
                     const lines = buffer.split('\n');
                     buffer = lines.pop();
 
-                    for (const line of lines) {
-                        if (line.startsWith('data: ')) {
-                            try {
-                                const data = JSON.parse(line.substring(6));
-                                if (data.text) {
-                                    rawMarkdown += data.text;
-                                    contentSpan.textContent += data.text;
-                                    chat.scrollTop = chat.scrollHeight;
-                                }
-                                if (data.toolPhase) {
-                                    addToolActivity(data);
-                                }
-                                if (data.workerPhase) {
-                                    addWorkerActivity(data);
-                                }
-                                if (data.thought) {
-                                    addThought(data.thought);
-                                }
-                                if (data.error) {
-                                    if (data.quotaExhausted) {
-                                        modelQuotaError = data;
-                                        const model = data.quotaModel || 'the selected model';
-                                        rawMarkdown += '\n\n[Model quota exhausted for ' + model + '. The provider reset estimate and countdown are shown below.]';
-                                    } else {
-                                        rawMarkdown += '\n[Error: ' + data.error + ']';
-                                    }
-                                }
-                            } catch (err) {}
-                        }
-                    }
+                    for (const line of lines) handleSSELine(line);
                 }
+                if (buffer.trim()) handleSSELine(buffer);
             } catch (err) {
                 if (err.name === 'AbortError') {
                     rawMarkdown += '\n[Stopped by user]';
@@ -2132,7 +2348,7 @@ small { color: #777; }
 <p><small>JavaScript-free interface. Markdown is displayed as plain text.</small></p>
 </main>
 </body>
-</html>`;
+</html>`
 
 var plainHTML = template.Must(template.New("agy-plain").Parse(plainUI))
 
@@ -2177,33 +2393,48 @@ button { border: 0; border-radius: 8px; padding: 10px 18px; cursor: pointer; fon
 {{end}}
 </main>
 </body>
-</html>`;
+</html>`
 
-var plainApprovalHTML = template.Must(template.New("agy-plain-approval").Parse(plainApprovalUI));
+var plainApprovalHTML = template.Must(template.New("agy-plain-approval").Parse(plainApprovalUI))
 
 type ChatRequest struct {
-	MaxTurns             *int   `json:"maxTurns,omitempty"`
-	Verbosity            string `json:"verbosity,omitempty"`
-	Trajectory           *bool  `json:"trajectory,omitempty"`
-	ShowStatus           *bool  `json:"showStatus,omitempty"`
-	Prompt               string `json:"prompt"`
-	Model                string `json:"model,omitempty"`
-	Effort               string `json:"effort,omitempty"`
-	ApprovalMode         string `json:"approvalMode,omitempty"`
-	Compression          string `json:"compression,omitempty"`
-	Theme                string `json:"theme,omitempty"`
-	WebBackground        string `json:"webBackground,omitempty"`
-	WebForeground        string `json:"webForeground,omitempty"`
-	WebAccent            string `json:"webAccent,omitempty"`
-	WebFont              string `json:"webFont,omitempty"`
-	WebCodeFont          string `json:"webCodeFont,omitempty"`
-	ResetWebAppearance   bool   `json:"resetWebAppearance,omitempty"`
-	ModelProvider        string `json:"modelProvider,omitempty"`
-	ModelBaseURL         string `json:"modelBaseURL,omitempty"`
-	AddApprovalPrefix    string `json:"addApprovalPrefix,omitempty"`
-	RemoveApprovalPrefix string `json:"removeApprovalPrefix,omitempty"`
-	AgentRole            string `json:"agentRole,omitempty"`
-	EnableTerminalSandbox *bool `json:"enableTerminalSandbox,omitempty"`
+	MaxTurns                *int    `json:"maxTurns,omitempty"`
+	MaxToolCalls            *int    `json:"maxToolCalls,omitempty"`
+	MaxRunSeconds           *int    `json:"maxRunSeconds,omitempty"`
+	MaxWorkers              *int    `json:"maxWorkers,omitempty"`
+	Verbosity               string  `json:"verbosity,omitempty"`
+	Trajectory              *bool   `json:"trajectory,omitempty"`
+	ShowStatus              *bool   `json:"showStatus,omitempty"`
+	ShowThoughts            *bool   `json:"showThoughts,omitempty"`
+	VerboseTools            *bool   `json:"verboseTools,omitempty"`
+	VerboseGemini           *bool   `json:"verboseGemini,omitempty"`
+	VerboseNVIDIA           *bool   `json:"verboseNVIDIA,omitempty"`
+	SystemPrompt            *string `json:"systemPrompt,omitempty"`
+	SystemPromptProfile     string  `json:"systemPromptProfile,omitempty"`
+	ShellBackend            string  `json:"shellBackend,omitempty"`
+	Temperature             *string `json:"temperature,omitempty"`
+	AllowNonWorkspaceAccess *bool   `json:"allowNonWorkspaceAccess,omitempty"`
+	MCPEnabled              *bool   `json:"mcpEnabled,omitempty"`
+	DisabledTools           *string `json:"disabledTools,omitempty"`
+	DisabledToolGroups      *string `json:"disabledToolGroups,omitempty"`
+	Prompt                  string  `json:"prompt"`
+	Model                   string  `json:"model,omitempty"`
+	Effort                  string  `json:"effort,omitempty"`
+	ApprovalMode            string  `json:"approvalMode,omitempty"`
+	Compression             string  `json:"compression,omitempty"`
+	Theme                   string  `json:"theme,omitempty"`
+	WebBackground           string  `json:"webBackground,omitempty"`
+	WebForeground           string  `json:"webForeground,omitempty"`
+	WebAccent               string  `json:"webAccent,omitempty"`
+	WebFont                 string  `json:"webFont,omitempty"`
+	WebCodeFont             string  `json:"webCodeFont,omitempty"`
+	ResetWebAppearance      bool    `json:"resetWebAppearance,omitempty"`
+	ModelProvider           string  `json:"modelProvider,omitempty"`
+	ModelBaseURL            string  `json:"modelBaseURL,omitempty"`
+	AddApprovalPrefix       string  `json:"addApprovalPrefix,omitempty"`
+	RemoveApprovalPrefix    string  `json:"removeApprovalPrefix,omitempty"`
+	AgentRole               string  `json:"agentRole,omitempty"`
+	EnableTerminalSandbox   *bool   `json:"enableTerminalSandbox,omitempty"`
 }
 
 type StreamEvent struct {
@@ -2307,17 +2538,23 @@ func (c *streamCommandCache) resolve(phase, workerID, callID, tool, command, tar
 }
 
 func validWebHexColor(value string) bool {
-	if len(value) != 7 || value[0] != '#' { return false }
+	if len(value) != 7 || value[0] != '#' {
+		return false
+	}
 	for _, ch := range value[1:] {
-		if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')) { return false }
+		if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')) {
+			return false
+		}
 	}
 	return true
 }
 
 func validWebFont(value string) bool {
 	switch value {
-	case "system", "sans", "mono", "terminus": return true
-	default: return false
+	case "system", "sans", "mono", "terminus":
+		return true
+	default:
+		return false
 	}
 }
 
@@ -2374,30 +2611,34 @@ func waitForApproval(ctx context.Context, reply <-chan tools.ApprovalDecision, t
 
 func Start(addr string, a *agent.Agent, schedulers ...*scheduler.Scheduler) error {
 	var (
-		mu                     sync.Mutex
-		activeApprovalContext  context.Context
-		pendingApproval        *struct {
+		mu                    sync.Mutex
+		activeApprovalContext context.Context
+		pendingApproval       *struct {
 			Action string
 			Target string
 			Reply  chan tools.ApprovalDecision
 		}
 	)
-	a.SetConfirm(func(action, target string) tools.ApprovalDecision {
-		if a.ApprovalMode() == "auto" && !tools.RequiresLifecycleApproval(target) {
+	promptApproval := func(ctx context.Context, action, target string) tools.ApprovalDecision {
+		isLifecycle := action == "shell" && tools.RequiresLifecycleApproval(target)
+		if a.ApprovalMode() == tools.ModeAuto && !isLifecycle {
 			return tools.ApprovalOnce
 		}
 		reply := make(chan tools.ApprovalDecision, 1)
 		mu.Lock()
-		approvalCtx := activeApprovalContext
+		approvalCtx := ctx
+		if approvalCtx == nil {
+			approvalCtx = activeApprovalContext
+		}
+		if approvalCtx == nil {
+			approvalCtx = context.Background()
+		}
 		pendingApproval = &struct {
 			Action string
 			Target string
 			Reply  chan tools.ApprovalDecision
 		}{Action: action, Target: target, Reply: reply}
 		mu.Unlock()
-		if approvalCtx == nil {
-			approvalCtx = context.Background()
-		}
 
 		decision := waitForApproval(approvalCtx, reply, 10*time.Minute)
 		mu.Lock()
@@ -2406,7 +2647,11 @@ func Start(addr string, a *agent.Agent, schedulers ...*scheduler.Scheduler) erro
 		}
 		mu.Unlock()
 		return decision
+	}
+	a.SetConfirm(func(action, target string) tools.ApprovalDecision {
+		return promptApproval(nil, action, target)
 	})
+	a.SetConfirmContext(promptApproval)
 	setApprovalContext := func(ctx context.Context) func() {
 		mu.Lock()
 		activeApprovalContext = ctx
@@ -2563,22 +2808,32 @@ func Start(addr string, a *agent.Agent, schedulers ...*scheduler.Scheduler) erro
 		_ = json.NewEncoder(w).Encode(sessions)
 	}))
 
+	writeConflict := func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "An agent run is active; stop it first"})
+	}
+
 	mux.HandleFunc("/api/sessions/resume", wrap(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 		var req struct {
 			ID string `json:"id"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID == "" {
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "Invalid request payload"})
+			writeAPIError(w, errors.New("Invalid request payload"))
 			return
 		}
+		if !chatMu.TryLock() {
+			writeConflict(w)
+			return
+		}
+		defer chatMu.Unlock()
 		if err := a.ResumeSession(req.ID); err != nil {
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			writeAPIError(w, err)
 			return
 		}
 		entry, _, _ := session.Find(req.ID)
@@ -2596,9 +2851,13 @@ func Start(addr string, a *agent.Agent, schedulers ...*scheduler.Scheduler) erro
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		if !chatMu.TryLock() {
+			writeConflict(w)
+			return
+		}
+		defer chatMu.Unlock()
 		if err := a.NewSession(); err != nil {
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			writeAPIError(w, err)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -2609,148 +2868,325 @@ func Start(addr string, a *agent.Agent, schedulers ...*scheduler.Scheduler) erro
 		})
 	}))
 
+	mux.HandleFunc("/api/sessions/rewind", wrap(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !chatMu.TryLock() {
+			writeConflict(w)
+			return
+		}
+		defer chatMu.Unlock()
+		if err := a.Rewind(); err != nil {
+			writeAPIError(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+	}))
+
 	mux.HandleFunc("/api/sessions/delete", wrap(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 		var req struct {
 			ID string `json:"id"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID == "" {
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "Invalid request payload"})
+			writeAPIError(w, errors.New("Invalid request payload"))
 			return
 		}
+		if !chatMu.TryLock() {
+			writeConflict(w)
+			return
+		}
+		defer chatMu.Unlock()
 		entry, found, err := session.Find(req.ID)
 		if err != nil || !found {
 			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": "Session not found"})
 			return
 		}
-		_ = os.Remove(entry.Path)
-		var activeID string
 		if a.SessionID() == req.ID {
-			_ = a.NewSession()
-			activeID = a.SessionID()
-		} else {
-			activeID = a.SessionID()
+			// Close the active handle before removing (required on Windows NTFS).
+			if err := a.NewSession(); err != nil {
+				writeAPIError(w, err)
+				return
+			}
+		}
+		if err := os.Remove(entry.Path); err != nil && !os.IsNotExist(err) {
+			writeAPIError(w, err)
+			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"status":    "ok",
-			"sessionId": activeID,
+			"sessionId": a.SessionID(),
 		})
 	}))
 
 	mux.HandleFunc("/api/settings", wrap(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
+			r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 			var req ChatRequest
-			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-                writeAPIError(w, fmt.Errorf("invalid settings payload: %w", err))
-                return
-            } else {
-                if req.AgentRole != "" {
-                    if err := a.SetRole(req.AgentRole); err != nil {
-                        w.Header().Set("Content-Type", "application/json")
-                        w.WriteHeader(http.StatusBadRequest)
-                        _ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
-                        return
-                    }
-                }
-				if req.ModelProvider != "" || req.ModelBaseURL != "" {
-					cfg := a.Config()
-					if req.ModelProvider != "" {
-						cfg.ModelProvider = req.ModelProvider
-					}
-					if req.ModelBaseURL != "" {
-						cfg.ModelBaseURL = req.ModelBaseURL
-					}
-					if err := a.UpdateConfig(cfg); err != nil {
-						w.Header().Set("Content-Type", "application/json")
-						w.WriteHeader(http.StatusBadRequest)
-						_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
-						return
+			dec := json.NewDecoder(r.Body)
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&req); err != nil {
+				writeAPIError(w, fmt.Errorf("invalid settings payload: %w", err))
+				return
+			}
+			if !chatMu.TryLock() {
+				writeConflict(w)
+				return
+			}
+			defer chatMu.Unlock()
+
+			if req.SystemPromptProfile != "" {
+				profiles, err := agent.ListSystemPromptProfiles()
+				if err != nil {
+					writeAPIError(w, err)
+					return
+				}
+				matched := ""
+				for _, p := range profiles {
+					if strings.EqualFold(p, req.SystemPromptProfile) || strings.EqualFold(p, req.SystemPromptProfile+".md") {
+						matched = p
+						break
 					}
 				}
-				if req.Model != "" {
-                    if err := a.SetModel(req.Model); err != nil { writeAPIError(w, err); return }
-                }
-				if req.Effort != "" {
-                    if err := a.SetEffort(req.Effort); err != nil { writeAPIError(w, err); return }
-                }
-				if req.ApprovalMode != "" {
-                    if err := a.SetApproval(req.ApprovalMode); err != nil { writeAPIError(w, err); return }
-                }
-				if req.Compression != "" {
-                    if err := a.SetSessionCompression(req.Compression); err != nil { writeAPIError(w, err); return }
-                }
-				if req.Theme != "" {
-                    if !theme.IsValid(req.Theme) { writeAPIError(w, fmt.Errorf("unsupported theme %q", req.Theme)); return }
-                    cfg := a.Config()
-                    cfg.Theme = req.Theme
-                    cfg.WebBackground, cfg.WebForeground, cfg.WebAccent = "", "", ""
-                    if err := a.UpdateConfig(cfg); err != nil { writeAPIError(w, err); return }
-                }
-                if req.ResetWebAppearance {
-                    cfg := a.Config()
-                    cfg.WebBackground, cfg.WebForeground, cfg.WebAccent, cfg.WebFont, cfg.WebCodeFont = "", "", "", "", ""
-                    if err := a.UpdateConfig(cfg); err != nil { writeAPIError(w, err); return }
-                }
-                if req.WebBackground != "" || req.WebForeground != "" || req.WebAccent != "" || req.WebFont != "" || req.WebCodeFont != "" {
-                    cfg := a.Config()
-                    if req.WebBackground != "" {
-                        if !validWebHexColor(req.WebBackground) { writeAPIError(w, fmt.Errorf("background must be a six-digit hex color")); return }
-                        cfg.WebBackground = req.WebBackground
-                    }
-                    if req.WebForeground != "" {
-                        if !validWebHexColor(req.WebForeground) { writeAPIError(w, fmt.Errorf("foreground must be a six-digit hex color")); return }
-                        cfg.WebForeground = req.WebForeground
-                    }
-                    if req.WebAccent != "" {
-                        if !validWebHexColor(req.WebAccent) { writeAPIError(w, fmt.Errorf("accent must be a six-digit hex color")); return }
-                        cfg.WebAccent = req.WebAccent
-                    }
-                    if req.WebFont != "" {
-                        if !validWebFont(req.WebFont) { writeAPIError(w, fmt.Errorf("web font must be system, sans, mono, or terminus")); return }
-                        cfg.WebFont = req.WebFont
-                    }
-                    if req.WebCodeFont != "" {
-                        if !validWebFont(req.WebCodeFont) { writeAPIError(w, fmt.Errorf("web code font must be system, sans, mono, or terminus")); return }
-                        cfg.WebCodeFont = req.WebCodeFont
-                    }
-                    if err := a.UpdateConfig(cfg); err != nil { writeAPIError(w, err); return }
-                }
-				if req.MaxTurns != nil {
-                    if err := a.SetMaxTurns(*req.MaxTurns); err != nil { writeAPIError(w, err); return }
-                }
-				if req.Verbosity != "" {
-                    if err := a.SetVerbosity(req.Verbosity); err != nil { writeAPIError(w, err); return }
-                }
-				if req.Trajectory != nil {
-                    if err := a.SetTrajectory(*req.Trajectory); err != nil { writeAPIError(w, err); return }
-                }
-				if req.ShowStatus != nil {
-                    if err := a.SetShowStatus(*req.ShowStatus); err != nil { writeAPIError(w, err); return }
-                }
-                if req.EnableTerminalSandbox != nil {
-                    if err := a.SetTerminalSandbox(*req.EnableTerminalSandbox); err != nil { writeAPIError(w, err); return }
-                }
-				if req.AddApprovalPrefix != "" {
-					if err := a.AddApprovalRule("shell", req.AddApprovalPrefix); err != nil {
-						w.Header().Set("Content-Type", "application/json")
-						w.WriteHeader(http.StatusBadRequest)
-						_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
-						return
+				if matched == "" {
+					writeAPIError(w, fmt.Errorf("unknown system prompt profile %q", req.SystemPromptProfile))
+					return
+				}
+				req.SystemPromptProfile = matched
+			}
+
+			cfg := a.Config()
+			cfg.ApprovalRules = append([]config.ApprovalRule(nil), cfg.ApprovalRules...)
+			cfg.SafetySettings = append([]config.SafetySetting(nil), cfg.SafetySettings...)
+
+			applyStr := func(key, value string) error {
+				if value == "" {
+					return nil
+				}
+				return config.SetSetting(&cfg, key, value)
+			}
+			if err := applyStr("modelProvider", req.ModelProvider); err != nil {
+				writeAPIError(w, err)
+				return
+			}
+			if err := applyStr("modelBaseURL", req.ModelBaseURL); err != nil {
+				writeAPIError(w, err)
+				return
+			}
+			if err := applyStr("model", req.Model); err != nil {
+				writeAPIError(w, err)
+				return
+			}
+			if err := applyStr("effort", req.Effort); err != nil {
+				writeAPIError(w, err)
+				return
+			}
+			if err := applyStr("approvalMode", req.ApprovalMode); err != nil {
+				writeAPIError(w, err)
+				return
+			}
+			if err := applyStr("sessionCompression", req.Compression); err != nil {
+				writeAPIError(w, err)
+				return
+			}
+			if err := applyStr("verbosity", req.Verbosity); err != nil {
+				writeAPIError(w, err)
+				return
+			}
+			if err := applyStr("shellBackend", req.ShellBackend); err != nil {
+				writeAPIError(w, err)
+				return
+			}
+			if req.AgentRole != "" {
+				cfg.AgentRole = req.AgentRole
+			}
+			if req.MaxTurns != nil {
+				if err := config.SetSetting(&cfg, "maxTurns", strconv.Itoa(*req.MaxTurns)); err != nil {
+					writeAPIError(w, err)
+					return
+				}
+			}
+			if req.MaxToolCalls != nil {
+				if err := config.SetSetting(&cfg, "maxToolCalls", strconv.Itoa(*req.MaxToolCalls)); err != nil {
+					writeAPIError(w, err)
+					return
+				}
+			}
+			if req.MaxRunSeconds != nil {
+				if err := config.SetSetting(&cfg, "maxRunSeconds", strconv.Itoa(*req.MaxRunSeconds)); err != nil {
+					writeAPIError(w, err)
+					return
+				}
+			}
+			if req.MaxWorkers != nil {
+				if err := config.SetSetting(&cfg, "maxWorkers", strconv.Itoa(*req.MaxWorkers)); err != nil {
+					writeAPIError(w, err)
+					return
+				}
+			}
+			if req.Trajectory != nil {
+				if err := config.SetSetting(&cfg, "trajectory", strconv.FormatBool(*req.Trajectory)); err != nil {
+					writeAPIError(w, err)
+					return
+				}
+			}
+			if req.ShowStatus != nil {
+				if err := config.SetSetting(&cfg, "showStatus", strconv.FormatBool(*req.ShowStatus)); err != nil {
+					writeAPIError(w, err)
+					return
+				}
+			}
+			if req.ShowThoughts != nil {
+				if err := config.SetSetting(&cfg, "showThoughts", strconv.FormatBool(*req.ShowThoughts)); err != nil {
+					writeAPIError(w, err)
+					return
+				}
+			}
+			if req.VerboseTools != nil {
+				if err := config.SetSetting(&cfg, "verboseTools", strconv.FormatBool(*req.VerboseTools)); err != nil {
+					writeAPIError(w, err)
+					return
+				}
+			}
+			if req.VerboseGemini != nil {
+				if err := config.SetSetting(&cfg, "verboseGemini", strconv.FormatBool(*req.VerboseGemini)); err != nil {
+					writeAPIError(w, err)
+					return
+				}
+			}
+			if req.VerboseNVIDIA != nil {
+				if err := config.SetSetting(&cfg, "verboseNVIDIA", strconv.FormatBool(*req.VerboseNVIDIA)); err != nil {
+					writeAPIError(w, err)
+					return
+				}
+			}
+			if req.EnableTerminalSandbox != nil {
+				if err := config.SetSetting(&cfg, "enableTerminalSandbox", strconv.FormatBool(*req.EnableTerminalSandbox)); err != nil {
+					writeAPIError(w, err)
+					return
+				}
+			}
+			if req.AllowNonWorkspaceAccess != nil {
+				if err := config.SetSetting(&cfg, "allowNonWorkspaceAccess", strconv.FormatBool(*req.AllowNonWorkspaceAccess)); err != nil {
+					writeAPIError(w, err)
+					return
+				}
+			}
+			if req.MCPEnabled != nil {
+				if err := config.SetSetting(&cfg, "mcpEnabled", strconv.FormatBool(*req.MCPEnabled)); err != nil {
+					writeAPIError(w, err)
+					return
+				}
+			}
+			if req.Temperature != nil {
+				if err := config.SetSetting(&cfg, "temperature", *req.Temperature); err != nil {
+					writeAPIError(w, err)
+					return
+				}
+			}
+			if req.DisabledTools != nil {
+				if err := config.SetSetting(&cfg, "disabledTools", *req.DisabledTools); err != nil {
+					writeAPIError(w, err)
+					return
+				}
+			}
+			if req.DisabledToolGroups != nil {
+				if err := config.SetSetting(&cfg, "disabledToolGroups", *req.DisabledToolGroups); err != nil {
+					writeAPIError(w, err)
+					return
+				}
+			}
+			if req.SystemPrompt != nil {
+				if err := config.SetSetting(&cfg, "systemPrompt", *req.SystemPrompt); err != nil {
+					writeAPIError(w, err)
+					return
+				}
+			}
+			if req.Theme != "" {
+				if !theme.IsValid(req.Theme) {
+					writeAPIError(w, fmt.Errorf("unsupported theme %q", req.Theme))
+					return
+				}
+				cfg.Theme = req.Theme
+				cfg.WebBackground, cfg.WebForeground, cfg.WebAccent = "", "", ""
+			}
+			if req.ResetWebAppearance {
+				cfg.WebBackground, cfg.WebForeground, cfg.WebAccent, cfg.WebFont, cfg.WebCodeFont = "", "", "", "", ""
+			}
+			if req.WebBackground != "" {
+				if !validWebHexColor(req.WebBackground) {
+					writeAPIError(w, fmt.Errorf("background must be a six-digit hex color"))
+					return
+				}
+				cfg.WebBackground = req.WebBackground
+			}
+			if req.WebForeground != "" {
+				if !validWebHexColor(req.WebForeground) {
+					writeAPIError(w, fmt.Errorf("foreground must be a six-digit hex color"))
+					return
+				}
+				cfg.WebForeground = req.WebForeground
+			}
+			if req.WebAccent != "" {
+				if !validWebHexColor(req.WebAccent) {
+					writeAPIError(w, fmt.Errorf("accent must be a six-digit hex color"))
+					return
+				}
+				cfg.WebAccent = req.WebAccent
+			}
+			if req.WebFont != "" {
+				if !validWebFont(req.WebFont) {
+					writeAPIError(w, fmt.Errorf("web font must be system, sans, mono, or terminus"))
+					return
+				}
+				cfg.WebFont = req.WebFont
+			}
+			if req.WebCodeFont != "" {
+				if !validWebFont(req.WebCodeFont) {
+					writeAPIError(w, fmt.Errorf("web code font must be system, sans, mono, or terminus"))
+					return
+				}
+				cfg.WebCodeFont = req.WebCodeFont
+			}
+			if prefix := strings.TrimSpace(req.AddApprovalPrefix); prefix != "" {
+				dup := false
+				for _, rule := range cfg.ApprovalRules {
+					if rule.Tool == "shell" && rule.CommandPrefix == prefix {
+						dup = true
+						break
 					}
 				}
-				if req.RemoveApprovalPrefix != "" {
-					if err := a.RemoveApprovalRule("shell", req.RemoveApprovalPrefix); err != nil {
-						w.Header().Set("Content-Type", "application/json")
-						w.WriteHeader(http.StatusBadRequest)
-						_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
-						return
+				if !dup {
+					cfg.ApprovalRules = append(cfg.ApprovalRules, config.ApprovalRule{Tool: "shell", CommandPrefix: prefix})
+				}
+			}
+			if prefix := strings.TrimSpace(req.RemoveApprovalPrefix); prefix != "" {
+				next := make([]config.ApprovalRule, 0, len(cfg.ApprovalRules))
+				for _, rule := range cfg.ApprovalRules {
+					if rule.Tool != "shell" || rule.CommandPrefix != prefix {
+						next = append(next, rule)
 					}
+				}
+				cfg.ApprovalRules = next
+			}
+			if err := a.UpdateConfig(cfg); err != nil {
+				writeAPIError(w, err)
+				return
+			}
+			if req.SystemPromptProfile != "" && req.SystemPrompt == nil {
+				if err := a.SetSystemPromptProfile(req.SystemPromptProfile); err != nil {
+					writeAPIError(w, err)
+					return
 				}
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -2760,148 +3196,179 @@ func Start(addr string, a *agent.Agent, schedulers ...*scheduler.Scheduler) erro
 
 		w.Header().Set("Content-Type", "application/json")
 		cfg := a.Config()
-        roleOptions := make([]map[string]string, 0)
-        for _, role := range a.Roles() {
-            roleOptions = append(roleOptions, map[string]string{
-                "name": role.Name,
-                "description": role.Description,
-            })
-        }
-		modelCtx, cancelModels := context.WithTimeout(context.Background(), 8*time.Second)
-		models, _ := a.ListModels(modelCtx)
-		cancelModels()
-		if cfg.ModelProvider == "openai-compatible" && len(models) > 0 {
-			selected := false
-			for _, model := range models {
-				if model == cfg.Model {
-					selected = true
-					break
+		roleOptions := make([]map[string]string, 0)
+		for _, role := range a.Roles() {
+			roleOptions = append(roleOptions, map[string]string{
+				"name":        role.Name,
+				"description": role.Description,
+			})
+		}
+		var models []string
+		if r.URL.Query().Get("models") != "0" {
+			modelCtx, cancelModels := context.WithTimeout(r.Context(), 8*time.Second)
+			models, _ = a.ListModels(modelCtx)
+			cancelModels()
+			if cfg.ModelProvider == "openai-compatible" && len(models) > 0 && chatMu.TryLock() {
+				selected := false
+				for _, model := range models {
+					if model == cfg.Model {
+						selected = true
+						break
+					}
 				}
-			}
-			if !selected {
-				if err := a.SetModel(models[0]); err == nil {
-					cfg = a.Config()
+				if !selected {
+					if err := a.SetModel(models[0]); err == nil {
+						cfg = a.Config()
+					}
 				}
+				chatMu.Unlock()
 			}
 		}
 		if len(models) == 0 && cfg.Model != "" {
 			models = []string{cfg.Model}
 		}
+		shellBackend, _ := config.SettingValue(cfg, "shellBackend")
+		temperature, _ := config.SettingValue(cfg, "temperature")
+		disabledTools, _ := config.SettingValue(cfg, "disabledTools")
+		disabledToolGroups, _ := config.SettingValue(cfg, "disabledToolGroups")
+		promptProfiles, _ := agent.ListSystemPromptProfiles()
 		msgs := a.ChatMessages()
 		if len(msgs) == 0 {
 			msgs, _ = session.LoadRecent(a.SessionPath(), 200)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"modelProvider": cfg.ModelProvider,
-            "modelBaseURL": cfg.ModelBaseURL,
-            "agentRole": a.RoleName(),
-            "agentRoles": roleOptions,
-			"model":        cfg.Model,
-			"models":       models,
-			"effort":       a.Effort(),
-			"approvalMode": a.ApprovalMode(),
-			"maxTurns":     cfg.MaxTurns,
-			"verbosity":    cfg.Verbosity,
-			"trajectory":   cfg.Trajectory,
-			"showStatus":   cfg.ShowStatus,
-			"compression":  cfg.SessionCompression,
-			"workspace":    a.WorkspaceRoot(),
-			"sessionId":    a.SessionID(),
-			"theme":        cfg.Theme,
-            "enableTerminalSandbox": cfg.EnableTerminalSandbox,
-			"webBackground": cfg.WebBackground,
-			"webForeground": cfg.WebForeground,
-			"webAccent": cfg.WebAccent,
-			"webFont": cfg.WebFont,
-			"webCodeFont": cfg.WebCodeFont,
-			"themes":       theme.ListNames(),
-			"approvalRules": cfg.ApprovalRules,
-			"messages":     msgs,
+			"modelProvider":           cfg.ModelProvider,
+			"modelBaseURL":            cfg.ModelBaseURL,
+			"agentRole":               a.RoleName(),
+			"agentRoles":              roleOptions,
+			"model":                   cfg.Model,
+			"models":                  models,
+			"effort":                  a.Effort(),
+			"temperature":             temperature,
+			"approvalMode":            a.ApprovalMode(),
+			"allowNonWorkspaceAccess": cfg.AllowNonWorkspaceAccess,
+			"mcpEnabled":              cfg.MCPEnabled,
+			"disabledTools":           disabledTools,
+			"disabledToolGroups":      disabledToolGroups,
+			"maxTurns":                cfg.MaxTurns,
+			"maxToolCalls":            cfg.MaxToolCalls,
+			"maxRunSeconds":           cfg.MaxRunSeconds,
+			"maxWorkers":              cfg.MaxWorkers,
+			"verbosity":               cfg.Verbosity,
+			"trajectory":              cfg.Trajectory,
+			"showStatus":              cfg.ShowStatus,
+			"showThoughts":            cfg.VerboseGemini || cfg.VerboseNVIDIA,
+			"verboseTools":            cfg.VerboseTools,
+			"verboseGemini":           cfg.VerboseGemini,
+			"verboseNVIDIA":           cfg.VerboseNVIDIA,
+			"systemPrompt":            cfg.SystemPrompt,
+			"systemPromptProfile":     cfg.SystemPromptProfile,
+			"systemPromptProfiles":    promptProfiles,
+			"shellBackend":            shellBackend,
+			"shellBackendSummary":     a.ShellBackendSummary(),
+			"compression":             cfg.SessionCompression,
+			"workspace":               a.WorkspaceRoot(),
+			"sessionId":               a.SessionID(),
+			"theme":                   cfg.Theme,
+			"enableTerminalSandbox":   cfg.EnableTerminalSandbox,
+			"webBackground":           cfg.WebBackground,
+			"webForeground":           cfg.WebForeground,
+			"webAccent":               cfg.WebAccent,
+			"webFont":                 cfg.WebFont,
+			"webCodeFont":             cfg.WebCodeFont,
+			"themes":                  theme.ListNames(),
+			"approvalRules":           cfg.ApprovalRules,
+			"messages":                msgs,
+		})
+	}))
+	mux.HandleFunc("/api/chat/steer", wrap(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
+		var req struct {
+			Prompt string `json:"prompt"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Prompt) == "" {
+			writeAPIError(w, errors.New("steering message is required"))
+			return
+		}
+		count := a.QueueUserMessage(req.Prompt)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "pending": count})
+	}))
+
+	mux.HandleFunc("/api/context", wrap(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		status := a.ContextStatus()
+		last, totals := a.ProviderUsageSummary()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"windowTokens":         status.WindowTokens,
+			"windowSource":         status.WindowSource,
+			"outputReserveTokens":  status.OutputReserveTokens,
+			"safetyHeadroomTokens": status.SafetyHeadroomTokens,
+			"inputBudgetTokens":    status.InputBudgetTokens,
+			"lastInputTokens":      status.LastInputTokens,
+			"remainingTokens":      status.RemainingTokens,
+			"activeMessages":       status.ActiveMessages,
+			"compactions":          status.Compactions,
+			"summaryActive":        status.SummaryActive,
+			"shellBackend":         a.ShellBackendSummary(),
+			"pendingSteering":      a.PendingUserMessages(false),
+			"lastRequest":          a.LastRequestMetrics(),
+			"lastUsage":            last,
+			"usageTotals":          totals,
 		})
 	}))
 
-	mux.HandleFunc("/api/approval/pending", wrap(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		if pendingApproval == nil {
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{}`))
+	mux.HandleFunc("/api/skills", wrap(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		active := make(map[string]bool)
+		for _, name := range a.ActiveSkillNames() {
+			active[strings.ToLower(name)] = true
+		}
+		list := a.RefreshSkills()
+		out := make([]map[string]any, 0, len(list))
+		for _, s := range list {
+			out = append(out, map[string]any{
+				"name":        s.Name,
+				"description": s.Description,
+				"source":      s.Source,
+				"active":      active[strings.ToLower(s.Name)],
+			})
+		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(pendingApprovalResponse(pendingApproval.Action, pendingApproval.Target))
+		_ = json.NewEncoder(w).Encode(out)
 	}))
 
-	mux.HandleFunc("/api/approval/respond", wrap(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/skills/toggle", wrap(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 		var req struct {
-			Decision      string `json:"decision,omitempty"`
-			Approved      *bool  `json:"approved,omitempty"`
-			AllowResponse bool   `json:"allowResponse,omitempty"`
-			DenyResponse  bool   `json:"denyResponse,omitempty"`
+			Name string `json:"name"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
+			writeAPIError(w, errors.New("skill name is required"))
 			return
 		}
-
-		mu.Lock()
-		pending := pendingApproval
-		pendingApproval = nil
-		mu.Unlock()
-
-		decision := tools.ApprovalDeny
-		var approvalError string
-		if pending != nil {
-			if req.AllowResponse {
-				a.AllowCurrentResponse()
-				decision = tools.ApprovalOnce
-			} else if req.DenyResponse {
-				a.DenyCurrentResponse()
-				decision = tools.ApprovalDeny
-			} else {
-				switch req.Decision {
-			case "once":
-				decision = tools.ApprovalOnce
-			case "session":
-				if pending.Action != "shell" || tools.RequiresShellMutationApproval(pending.Target) {
-					approvalError = "Mutations require one-time approval; reusable approval is limited to read-only shell commands"
-				} else {
-					decision = tools.ApprovalForSession
-				}
-			case "persistent":
-				prefix := tools.CommandPrefix(pending.Target)
-				if pending.Action != "shell" || prefix == "" || tools.RequiresShellMutationApproval(pending.Target) {
-					approvalError = "Persistent prefixes are limited to read-only shell commands"
-				} else if err := a.AddApprovalRule(pending.Action, prefix); err != nil {
-					approvalError = err.Error()
-				} else {
-					decision = tools.ApprovalPersistent
-				}
-			case "deny":
-				decision = tools.ApprovalDeny
-				default:
-					if req.Approved != nil {
-						decision = webApprovalDecision(*req.Approved)
-					}
-				}
-			}
-			select {
-			case pending.Reply <- decision:
-			default:
-			}
+		enabled, err := a.ToggleSkill(req.Name)
+		if err != nil {
+			writeAPIError(w, err)
+			return
 		}
-
 		w.Header().Set("Content-Type", "application/json")
-		if approvalError != "" {
-			w.WriteHeader(http.StatusBadRequest)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": approvalError})
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "name": req.Name, "enabled": enabled})
 	}))
 
 	mux.HandleFunc("/api/chat", wrap(func(w http.ResponseWriter, r *http.Request) {
@@ -2909,10 +3376,10 @@ func Start(addr string, a *agent.Agent, schedulers ...*scheduler.Scheduler) erro
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		var req ChatRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Prompt == "" {
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "Invalid request payload"})
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Prompt) == "" {
+			writeAPIError(w, errors.New("Invalid request payload"))
 			return
 		}
 
@@ -2932,10 +3399,15 @@ func Start(addr string, a *agent.Agent, schedulers ...*scheduler.Scheduler) erro
 		eventChan := make(chan StreamEvent, 100)
 		commandCache := &streamCommandCache{}
 
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Minute)
+		defer cancel()
+		clearApprovalContext := setApprovalContext(ctx)
+		defer clearApprovalContext()
+
 		sendEvent := func(ev StreamEvent) {
 			select {
 			case eventChan <- ev:
-			default:
+			case <-ctx.Done():
 			}
 		}
 
@@ -2954,60 +3426,76 @@ func Start(addr string, a *agent.Agent, schedulers ...*scheduler.Scheduler) erro
 			switch ev.Kind {
 			case "tool_start", "tool_end":
 				sendEvent(StreamEvent{
-					ToolPhase: ev.Kind,
-					CallID: ev.CallID,
-					Tool: ev.Tool,
-					Target: ev.Target,
-					Command: commandCache.resolve(ev.Kind, ev.WorkerID, ev.CallID, ev.Tool, ev.Command, ev.Target),
-					Output: ev.Output,
-					OK: ev.OK,
+					ToolPhase:  ev.Kind,
+					CallID:     ev.CallID,
+					Tool:       ev.Tool,
+					Target:     ev.Target,
+					Command:    commandCache.resolve(ev.Kind, ev.WorkerID, ev.CallID, ev.Tool, ev.Command, ev.Target),
+					Output:     ev.Output,
+					OK:         ev.OK,
 					DurationMS: ev.Duration.Milliseconds(),
-					WorkerID: ev.WorkerID,
+					WorkerID:   ev.WorkerID,
 					WorkerRole: ev.WorkerRole,
 				})
 			case "worker_start", "worker_end":
 				sendEvent(StreamEvent{
-					WorkerPhase: ev.Kind,
-					WorkerID: ev.WorkerID,
-					WorkerRole: ev.WorkerRole,
-					WorkerTask: ev.WorkerTask,
+					WorkerPhase:  ev.Kind,
+					WorkerID:     ev.WorkerID,
+					WorkerRole:   ev.WorkerRole,
+					WorkerTask:   ev.WorkerTask,
 					WorkerStatus: ev.WorkerStatus,
-					Output: ev.Output,
-					OK: ev.OK,
-					DurationMS: ev.Duration.Milliseconds(),
+					Output:       ev.Output,
+					OK:           ev.OK,
+					DurationMS:   ev.Duration.Milliseconds(),
 				})
 			case "team_phase":
 				sendEvent(StreamEvent{
-					WorkerPhase: "team_phase",
-					WorkerTask: ev.WorkerTask,
+					WorkerPhase:  "team_phase",
+					WorkerTask:   ev.WorkerTask,
 					WorkerStatus: ev.WorkerStatus,
 				})
+			case "thought":
+				text := ev.Output
+				// Non-streaming thought parts carry a CallID; streaming deltas do not.
+				if ev.CallID != "" && text != "" {
+					text += "\n"
+				}
+				sendEvent(StreamEvent{Thought: text})
+			case "steered":
+				sendEvent(StreamEvent{Text: "\n\n> [steered] " + ev.Output + "\n\n"})
+			case "stream_warning", "stream_retry", "mcp_status", "history_error":
+				if strings.TrimSpace(ev.Output) != "" {
+					sendEvent(StreamEvent{Text: "\n[" + ev.Kind + "] " + ev.Output + "\n"})
+				}
 			}
 		})
 
-		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Minute)
-        defer cancel()
-        clearApprovalContext := setApprovalContext(ctx)
-        defer clearApprovalContext()
-        runDone := make(chan struct{})
-        go func() {
-            defer close(runDone)
-            defer close(eventChan)
-            var buf bytes.Buffer
-            err := a.RunPrompt(ctx, req.Prompt, &buf)
-            if err != nil && r.Context().Err() == nil {
-                sendEvent(modelStreamError(err))
-            }
-        }()
-        for {
-            select {
-            case <-r.Context().Done():
-                cancel()
-                // Keep chatMu locked until the context-aware run has fully stopped.
-                <-runDone
-                return
+		runDone := make(chan struct{})
+		go func() {
+			defer close(runDone)
+			defer close(eventChan)
+			// LIFO: clear sinks BEFORE eventChan closes so later /plain calls never panic.
+			defer a.SetEventSink(nil)
+			defer a.SetTextSink(nil)
+			var buf bytes.Buffer
+			err := a.RunPrompt(ctx, req.Prompt, &buf)
+			if buf.Len() > 0 && strings.HasPrefix(strings.TrimSpace(req.Prompt), "/teamwork-recover") {
+				sendEvent(StreamEvent{Text: buf.String()})
+			}
+			if err != nil && r.Context().Err() == nil {
+				sendEvent(modelStreamError(err))
+			}
+		}()
+		for {
+			select {
+			case <-r.Context().Done():
+				cancel()
+				// Keep chatMu locked until the context-aware run has fully stopped.
+				<-runDone
+				return
 			case ev, ok := <-eventChan:
 				if !ok {
+					<-runDone
 					return
 				}
 				b, _ := json.Marshal(ev)
@@ -3018,7 +3506,8 @@ func Start(addr string, a *agent.Agent, schedulers ...*scheduler.Scheduler) erro
 	}))
 
 	fmt.Printf("agy-open server listening on http://%s\n", addr)
-	return http.ListenAndServe(addr, mux)
+	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	return srv.ListenAndServe()
 }
 
 func webApprovalDecision(approved bool) tools.ApprovalDecision {

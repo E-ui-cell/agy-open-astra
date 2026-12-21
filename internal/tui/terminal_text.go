@@ -43,25 +43,39 @@ func clipCells(text string, width int) string {
 		return ""
 	}
 	text = sanitizeTerminalText(text, true)
+	if terminalCellWidth(text) <= width {
+		return text
+	}
+	if width == 1 {
+		return "â€¦"
+	}
 	runes := []rune(text)
 	used := 0
+	limit := width - 1 // Reserve one cell for "â€¦".
 	for i, r := range runes {
 		w := runeCellWidth(r)
-		if used+w > width {
-			if width == 1 {
-				return "…"
-			}
-			return string(runes[:i]) + "…"
+		if used+w > limit {
+			return string(runes[:i]) + "â€¦"
 		}
 		used += w
 	}
 	return text
 }
-
 func terminalCellWidth(text string) int {
 	width := 0
 	for _, r := range text {
 		width += runeCellWidth(r)
 	}
 	return width
+}
+
+func padCells(text string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	clipped := clipCells(text, width)
+	if pad := width - terminalCellWidth(clipped); pad > 0 {
+		return clipped + strings.Repeat(" ", pad)
+	}
+	return clipped
 }

@@ -149,14 +149,14 @@ func resolveWindowsShellExecutable(backend string) (string, string, error) {
 	case "bash":
 		// Prefer Git Bash over unrelated shims such as the WSL bash.exe
 		// placed in System32 on Windows 10+.
-		for _, candidate := range []string{
-			filepath.Join(os.Getenv("ProgramFiles"), "Git", "bin", "bash.exe"),
-			filepath.Join(os.Getenv("ProgramFiles(x86)"), "Git", "bin", "bash.exe"),
-		} {
-			if candidate != "" && candidate != "Git" {
-				if _, err := os.Stat(candidate); err == nil {
-					return "bash", candidate, nil
-				}
+		for _, env := range []string{"ProgramFiles", "ProgramFiles(x86)"} {
+			base := strings.TrimSpace(os.Getenv(env))
+			if base == "" {
+				continue
+			}
+			candidate := filepath.Join(base, "Git", "bin", "bash.exe")
+			if _, err := os.Stat(candidate); err == nil {
+				return "bash", candidate, nil
 			}
 		}
 		p, err := exec.LookPath("bash.exe")

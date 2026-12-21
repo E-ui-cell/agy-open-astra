@@ -1,12 +1,12 @@
 package server
 
 import (
-	"regexp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +15,6 @@ import (
 	"github.com/AmrUser-48/agy-open/internal/theme"
 	"github.com/AmrUser-48/agy-open/internal/tools"
 )
-
 
 func TestWaitForApprovalReturnsExplicitDecision(t *testing.T) {
 	reply := make(chan tools.ApprovalDecision, 1)
@@ -101,7 +100,7 @@ func TestWebThemeListIncludesSystemAndLightModes(t *testing.T) {
 
 func TestPlainChatAndApprovalPagesRequireNoJavaScript(t *testing.T) {
 	for name, page := range map[string]string{
-		"plain chat": plainUI,
+		"plain chat":     plainUI,
 		"plain approval": plainApprovalUI,
 	} {
 		if strings.Contains(strings.ToLower(page), "<script") {
@@ -129,17 +128,24 @@ func TestPlainChatAndApprovalPagesRequireNoJavaScript(t *testing.T) {
 
 func TestWebAppearanceValidation(t *testing.T) {
 	for _, color := range []string{"#000000", "#aBcD09", "#FFFFFF"} {
-		if !validWebHexColor(color) { t.Errorf("expected valid color %q", color) }
+		if !validWebHexColor(color) {
+			t.Errorf("expected valid color %q", color)
+		}
 	}
 	for _, color := range []string{"", "#fff", "000000", "#gggggg", "#00000000"} {
-		if validWebHexColor(color) { t.Errorf("expected invalid color %q", color) }
+		if validWebHexColor(color) {
+			t.Errorf("expected invalid color %q", color)
+		}
 	}
 	for _, font := range []string{"system", "sans", "mono", "terminus"} {
-		if !validWebFont(font) { t.Errorf("expected valid web font %q", font) }
+		if !validWebFont(font) {
+			t.Errorf("expected valid web font %q", font)
+		}
 	}
-	if validWebFont("comic-sans") { t.Fatal("unsupported web font was accepted") }
+	if validWebFont("comic-sans") {
+		t.Fatal("unsupported web font was accepted")
+	}
 }
-
 
 func TestInteractiveWebUIExposesTerminalSandboxAndLifecycleApproval(t *testing.T) {
 	for _, required := range []string{
@@ -152,7 +158,6 @@ func TestInteractiveWebUIExposesTerminalSandboxAndLifecycleApproval(t *testing.T
 		}
 	}
 }
-
 
 func TestSameOriginRequest(t *testing.T) {
 	tests := []struct {
@@ -200,13 +205,11 @@ func TestInteractiveWebUIExposesPermissionPoliciesAndResponseApprovals(t *testin
 	}
 }
 
-
 func TestInteractiveWebUIAllowsUnlimitedTurns(t *testing.T) {
 	if !strings.Contains(htmlUI, `id="max-turns-input" min="0" max="500"`) {
 		t.Fatal("Web UI must allow maxTurns=0")
 	}
 }
-
 
 func TestWebUIRestoresToolActivityAndConfigNavigation(t *testing.T) {
 	for _, required := range []string{
@@ -229,7 +232,6 @@ func TestWebUIRestoresToolActivityAndConfigNavigation(t *testing.T) {
 	}
 }
 
-
 func TestPlainChatRendersStructuredToolHistory(t *testing.T) {
 	for _, required := range []string{
 		`eq .Kind "tool_call"`,
@@ -244,7 +246,6 @@ func TestPlainChatRendersStructuredToolHistory(t *testing.T) {
 		}
 	}
 }
-
 
 func TestLiveToolActivityStreamsExactShellCommand(t *testing.T) {
 	for _, required := range []string{
@@ -277,7 +278,7 @@ func TestLiveToolActivityStreamsExactShellCommand(t *testing.T) {
 
 func TestPendingApprovalResponseExposesOnlyValidReusableChoices(t *testing.T) {
 	cases := []struct {
-		action, target string
+		action, target    string
 		oneTime, reusable bool
 	}{
 		{"shell", "git status --short", false, true},
@@ -304,7 +305,6 @@ func TestPendingApprovalResponseExposesOnlyValidReusableChoices(t *testing.T) {
 	}
 }
 
-
 func TestWebStreamPreservesExactShellCommand(t *testing.T) {
 	command := "make -C /work/linux oldconfig"
 	mapped := streamToolCommand("shell", "", command)
@@ -313,17 +313,17 @@ func TestWebStreamPreservesExactShellCommand(t *testing.T) {
 	}
 	payload, err := json.Marshal(StreamEvent{
 		ToolPhase: "tool_end",
-		Tool: "shell",
-		Target: command,
-		Command: mapped,
-		Output: "HOSTCC scripts/kconfig/conf.o",
+		Tool:      "shell",
+		Target:    command,
+		Command:   mapped,
+		Output:    "HOSTCC scripts/kconfig/conf.o",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var decoded struct {
 		Command string `json:"command"`
-		Output string `json:"output"`
+		Output  string `json:"output"`
 	}
 	if err := json.Unmarshal(payload, &decoded); err != nil {
 		t.Fatal(err)
@@ -338,8 +338,8 @@ func TestWebStreamPreservesExactShellCommand(t *testing.T) {
 
 func TestEveryWebInterfaceRendersShellCommands(t *testing.T) {
 	for name, source := range map[string]string{
-		"interactive": htmlUI,
-		"plain": plainUI,
+		"interactive":    htmlUI,
+		"plain":          plainUI,
 		"plain approval": plainApprovalUI,
 	} {
 		if name == "plain approval" {
@@ -363,7 +363,6 @@ func TestEveryWebInterfaceRendersShellCommands(t *testing.T) {
 	}
 }
 
-
 func TestWebStreamRecoversShellCommandFromCorrelatedEvents(t *testing.T) {
 	cache := &streamCommandCache{}
 	command := "make -C /work/linux oldconfig"
@@ -379,17 +378,16 @@ func TestWebStreamRecoversShellCommandFromCorrelatedEvents(t *testing.T) {
 	}
 }
 
-
 func TestModelStreamErrorPreservesQuotaMetadata(t *testing.T) {
 	resetAt := time.Now().UTC().Add(48 * time.Hour).Truncate(time.Second)
 	providerErr := &gemini.HTTPError{
-		StatusCode: http.StatusTooManyRequests,
-		Status: "429 Too Many Requests",
-		QuotaExhausted: true,
-		QuotaReason: "QUOTA_EXHAUSTED",
-		QuotaModel: "gemini-3.1-flash-image",
-		QuotaMessage: "You have exhausted your capacity on this model.",
-		QuotaResetAt: resetAt,
+		StatusCode:      http.StatusTooManyRequests,
+		Status:          "429 Too Many Requests",
+		QuotaExhausted:  true,
+		QuotaReason:     "QUOTA_EXHAUSTED",
+		QuotaModel:      "gemini-3.1-flash-image",
+		QuotaMessage:    "You have exhausted your capacity on this model.",
+		QuotaResetAt:    resetAt,
 		QuotaResetDelay: 48 * time.Hour,
 	}
 	event := modelStreamError(providerErr)
@@ -445,7 +443,6 @@ func TestInteractiveWebUIHasLiveQuotaResetPresentation(t *testing.T) {
 	}
 }
 
-
 func TestWebCommandCorrelationIsScopedToWorker(t *testing.T) {
 	cache := &streamCommandCache{}
 	const sharedCallID = "call_1"
@@ -480,7 +477,6 @@ func TestWebWorkerActivityKeysDoNotCollideOnCallID(t *testing.T) {
 		}
 	}
 }
-
 
 func TestAllWebUIsKeepShellCommandAttachedToOutput(t *testing.T) {
 	for _, required := range []string{
@@ -570,5 +566,53 @@ func TestConfigurationMarkupHasUniqueIDsAndOrganizedControls(t *testing.T) {
 	if strings.Contains(htmlUI, `id="scheduler-settings"`) ||
 		strings.Contains(htmlUI, "/api/tasks") {
 		t.Fatal("scheduled task management must be exposed only through the TUI")
+	}
+}
+
+func TestChatRequestDecodesAgentSettings(t *testing.T) {
+	raw := `{"systemPrompt":"","showThoughts":true,"shellBackend":"pwsh","maxToolCalls":0,"maxRunSeconds":600,"maxWorkers":4}`
+	var req ChatRequest
+	if err := json.Unmarshal([]byte(raw), &req); err != nil {
+		t.Fatalf("decode agent settings: %v", err)
+	}
+	if req.SystemPrompt == nil || *req.SystemPrompt != "" {
+		t.Fatalf("systemPrompt = %v, want pointer to empty string", req.SystemPrompt)
+	}
+	if req.ShowThoughts == nil || !*req.ShowThoughts {
+		t.Fatalf("showThoughts = %v, want true", req.ShowThoughts)
+	}
+	if req.ShellBackend != "pwsh" {
+		t.Fatalf("shellBackend = %q, want pwsh", req.ShellBackend)
+	}
+	if req.MaxToolCalls == nil || *req.MaxToolCalls != 0 ||
+		req.MaxRunSeconds == nil || *req.MaxRunSeconds != 600 ||
+		req.MaxWorkers == nil || *req.MaxWorkers != 4 {
+		t.Fatalf("limits decoded unexpectedly: calls=%v secs=%v workers=%v",
+			req.MaxToolCalls, req.MaxRunSeconds, req.MaxWorkers)
+	}
+}
+
+func TestInteractiveWebUIExposesAgentSettingsAndControls(t *testing.T) {
+	for _, required := range []string{
+		`id="agent-settings"`,
+		`id="system-prompt-input"`,
+		`id="system-prompt-profile-select"`,
+		`id="show-thoughts-checkbox"`,
+		`id="shell-backend-select"`,
+		`id="max-tool-calls-input"`,
+		`id="max-run-seconds-input"`,
+		`id="max-workers-input"`,
+		`/api/chat/steer`,
+		`/api/context`,
+		`/api/skills`,
+		`/api/sessions/rewind`,
+		`row.className = 'command-rule-row'`,
+	} {
+		if !strings.Contains(htmlUI, required) {
+			t.Errorf("interactive UI missing %q", required)
+		}
+	}
+	if strings.Contains(htmlUI, "scheduler-task-row") {
+		t.Error("interactive UI still references missing scheduler-task-row class")
 	}
 }

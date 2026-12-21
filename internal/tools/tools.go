@@ -996,16 +996,17 @@ func (w *Workspace) restrictedShell(ctx context.Context, command string) Result 
 		return Result{Output: "empty command", OK: false}
 	}
 	name := args[0]
+	base := normalizeCommandBase(name)
 	if err := isPlatformBlockedProcess(name); err != nil {
 		return Result{Output: "PERMISSION_DENIED: " + err.Error(), OK: false}
 	}
-	if !platformWorkspaceCommands[normalizeCommandBase(name)] {
+	if !platformWorkspaceCommands[base] {
 		return Result{Output: "PERMISSION_DENIED: workspace mode allows only basic read commands, git and gh; sudo and arbitrary shell commands are disabled", OK: false}
 	}
-	if err := validateWorkspaceCommand(name, args[1:]); err != nil {
+	if err := validateWorkspaceCommand(base, args[1:]); err != nil {
 		return Result{Output: "PERMISSION_DENIED: " + err.Error(), OK: false}
 	}
-	if err := w.validateCommandPaths(name, args[1:]); err != nil {
+	if err := w.validateCommandPaths(base, args[1:]); err != nil {
 		return Result{Output: "PERMISSION_DENIED: " + err.Error(), OK: false}
 	}
 
@@ -1017,17 +1018,21 @@ func (w *Workspace) restrictedShell(ctx context.Context, command string) Result 
 		}
 	}
 
-	executable, err := platformExecutable(normalizeCommandBase(name))
+	executable, err := platformExecutable(base)
 	if err != nil {
 		return Result{Output: err.Error(), OK: false}
 	}
 	commandArgs := args[1:]
-	if name == "git" {
+	if base == "git" {
+		gitEditor := "/bin/false"
+		if runtime.GOOS == "windows" {
+			gitEditor = "false"
+		}
 		gitArgs := []string{
 			"-c", "core.hooksPath=" + platformNullDevice(),
 			"-c", "core.fsmonitor=false",
 			"-c", "core.pager=cat",
-			"-c", "core.editor=/bin/false",
+			"-c", "core.editor=" + gitEditor,
 			"-c", "commit.gpgsign=false",
 			"-c", "credential.helper=",
 			"-c", "diff.external=",
