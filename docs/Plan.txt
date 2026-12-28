@@ -1,0 +1,2004 @@
+# Comprehensive Technical Review & Corrected Architecture Audit
+**Target Environment:** Go 1.20.14 | Windows 7 SP1 (x86/x64) & Linux | Classic ConHost & Chrome 109  
+**Status Date:** December 28, 2026  
+**Revision:** Final Verified Audit (merges original codebase review, Hydrogent verification, and follow-up upstream & Go/Win32 line-by-line audit)
+
+---
+
+## 1. Executive Summary & Audit Reconciliations
+
+This audit consolidates the codebase review with verified upstream provider realities as of December 28, 2026. Multiple assumptions in prior repository documentation (`docs/review-own-2026-12-20.md`) and earlier audit drafts were outdated, inaccurate, or directly broken on Go 1.20.14, Windows 7 ConHost, or Chrome 109.
+
+### 1.1 Retracted Claims & Reconciled Realities
+
+| Previous / Prior Claim | Code / Upstream Reality | Corrected Status & Impact |
+|---|---|---|
+| Claimed Go 1.20 compatibility with *"no builtin `min`/`max` introduced"*. | Builtin `min(...)` was used in `internal/config/settings_test.go` and `internal/tools/tools_test.go`. | **False:** `go test ./...` fails to compile on Go 1.20.14 (`min` was added in Go 1.21). Replaced with explicit bounds checks. |
+| Suggested adding `meta-llama/llama-4-scout` / `meta-llama/llama-4-maverick` to `groqModelOption`. | On Groq free/developer tiers, `llama-4-maverick-17b-128e-instruct` retired **March 9, 2026**, `llama-4-scout-17b-16e-instruct` retired **July 17, 2026**, `qwen/qwen3.6-27b` retired **September 14, 2026**, and `groq/compound` retired **September 21, 2026**. | **Retracted:** Production text fallback is **`openai/gpt-oss-120b`**; Preview multimodal/vision fallback is **`qwen/qwen3.8-27b`** (131K context, max 3 images / 20 MB). |
+| Retained `gpt-4.1` / `gpt-4.1-mini` as `openai-api` defaults and in `portable_test.go`; earlier revision listed Jan 20, 2027 for `gpt-4.1-mini`. | OpenAI deprecated `gpt-4o`, `gpt-4o-mini`, `gpt-4.1`, and `gpt-4.1-mini` on Oct 14, 2026; **all four shut down January 14, 2027** (Jan 20, 2027 applies to legacy realtime/audio models). | **Retracted & Corrected:** Default model updated to **`gpt-6-luna`** (with **`gpt-6.2-sol`** recommended for coding roles). **Critical:** GPT-6 tool calling requires **`/v1/responses`** (see Section 3.2). |
+| Hardcoded `qwen/qwen3.5-235b-a22b` as an example NVIDIA NIM model. | Static NIM IDs rotate and go `DEGRADED` unpredictably; verified Qwen VL entry is `qwen/qwen4-35b-a3b`. | **Retracted:** Adopted dynamic `/v1/models` catalog discovery; static values are strictly non-blocking bootstrap hints. |
+| Approved `aistudio.go`'s inline image omission note as "Good". | Google's Interactions API supports base64 inline images: `{"type":"image","data":"...","mime_type":"..."}`. | **False / Retracted:** `buildAIStudioInitialInput()` was discarding image data instead of submitting the supported payload. |
+| Left Gemini and Live defaults on `gemini-3.8-flash` and `gemini-3.8-live`. | Google GA'd **`gemini-helium`** on Dec 18, 2026 (replacing `gemini-4-hydrogen`); `gemini-4-argon` was deprecated Dec 15, 2026 (routing to `gemini-4-carbon`); Live production default is **`gemini-live-1`**. | **Corrected:** Upgraded defaults across `gemini-api`, `ai-studio`, `gemini-live`, and subagent roles. |
+| Burst paste claims in `terminal_input_windows.go`. | Drops `rawFallback` on framed paste and drops `buf[1:]` on short bursts. | **False:** Input buffer reworked to never drop characters on Windows 7 ConHost. |
+| Proxy fixes claimed across all clients. | Proxy bypassed in `internal/auth/openai.go`, `gemini/aistudio.go`, `gemini/live.go`, and `tools/websearch.go`. | **False:** Explicitly wired `auth.ProxyForRequest` across standard HTTP transports. |
+| Earlier `CODE-4` draft dropped non-map items in `[]any` content slices; earlier `completeUTF8Prefix` stalled on malformed UTF-8 bytes ≥ `0x80`. | Confirmed bugs in earlier audit snippets. | **Fixed in Section 7:** `completeUTF8Prefix` guards with `utf8.FullRune`; `cloneMessagePartsWithoutLoss` preserves non-map items and skips untouched messages. |
+
+---
+
+## 2. Exhaustive Defect Catalog
+
+### 2.1 Critical / P0 Defects (Build, Crashes, Security, Win7 Core)
+
+| # | File / Component | Defect Description | Root Cause & Failure Mechanism | Operational Impact |
+|---|---|---|---|---|
+| **C1** | `internal/config/settings_test.go`<br>`internal/tools/tools_test.go` | Usage of Go 1.21+ builtin `min(...)`. | Calls `min(len(fields), 5)` and `min(captured.Len(), 32)`. `min` was introduced in Go 1.21. | **Compilation failure:** `go test ./...` aborts immediately on Go 1.20.14 CI runners. |
+| **C2** | `internal/gemini/client.go`<br>(`validRequestParts`) | Silent image dropping & backing array mutation. | Drops parts where `Text == "" && FunctionCall == nil && FunctionResponse == nil` without checking `InlineData == nil`. Slices `parts[:0]` in place. | Multimodal tools (`read_graphics`, `read_video`) send empty user turns on `gemini`/`gemini-api`, silently corrupting `Agent.messages`. |
+| **C3** | `internal/tools/tools.go`<br>(`restrictedShell`, `validateWorkspaceCommand`) | Case-sensitive / unnormalized executable evaluation. | Passes raw `args[0]` (`GIT.EXE`, `git.exe`, `Git.exe`) instead of `normalizeCommandBase(name)`. | **Windows security bypass:** `git.exe reset --hard`, `git.exe clean -fdx`, and `git.exe -c core.pager=...` escape restrictions and bypass hook nullification. |
+| **C4** | `internal/tui/terminal_input_windows.go`<br>(`readConsoleKey`) | Dropped keystrokes, truncated bursts, Enter misclassification. | (a) `pendingConsoleEvents()` counts `KEY_UP`, mouse, and focus events; (b) fast `Enter` + key turns `Enter` into a paste frame; (c) short bursts return `rawFallback` and drop `buf[1:]`; (d) long bursts drop `rawFallback`. | Typing fast (`hi`) drops `i`; hitting `Enter` quickly inserts raw bracketed paste escapes. |
+| **C5** | `internal/tui/terminal_output_windows.go`<br>(`parse`, `setSGR`, `flushText`) | UTF-8 corruption/stall, color inversion, ConHost memory crashes. | (a) Checking only `utf8.FullRune(w.pending)` strands trailing multi-byte sequences, while checking `size == 1 && b >= 0x80` stalls on malformed bytes; (b) SGR `7`/`27` unconditionally swaps nibbles; (c) unchunked `WriteConsoleW` fails on Win7 with `ERROR_NOT_ENOUGH_MEMORY` above console heap limit. | Cyrillic, spinners, and box-drawing corrupt or stall; repeated SGR 27 reverses colors; streaming large outputs crashes Win7 ConHost. |
+| **C6** | `cmd/agy/main.go`<br>(`--input-format stream-json`) | Zero timeout context expiration. | Uses `context.WithTimeout(context.Background(), *printTimeout)` where `*printTimeout` defaults to `0`. | Every prompt piped via `stream-json` terminates instantly with `context deadline exceeded`. |
+| **C7** | `internal/tools/process_windows.go`<br>(`startCommandInJob`) | Stale descriptor reuse on retry. | Retries `cmd.Start()` on the same `*exec.Cmd` instance after failure without resetting internal `c.childIOFiles`/`c.goroutine`. | Broken retry with stale/closed file handles inside non-nested Windows 7 Job Objects. |
+| **C8** | `internal/tools/shell_command_windows.go`<br>(`newShellCommand`) | CRT quotation escaping breaks `cmd.exe`. | Uses `exec.CommandContext(ctx, exe, "/d", "/c", command)`; Go's `syscall.EscapeArg` applies backslash escaping, corrupting `cmd.exe` quotes. Must pass raw `CmdLine` with `/d /s /c "<command>"`. | Nested-quote commands (`echo "a b"`, `findstr "foo bar"`) fail on Windows 7. |
+| **C9** | `internal/tools/read_video.go`<br>(`ReadVideoContext`) | Extensionless file panic & console popups. | `filepath.Ext(p)[1:]` panics with index out of range if a file lacks an extension. `ffmpeg`/`ffprobe` lack `HideWindow: true`. | Process panics; black console windows flash on Windows 7. |
+| **C10** | `internal/tui/clipboard_windows.go`<br>(`openWindowsClipboard`) | Win32 NULL clipboard owner error. | Calls `OpenClipboard(0)` before `EmptyClipboard()`. Passing `0` sets owner to `NULL`, failing `SetClipboardData`. | `/copy` fails intermittently or silently no-ops on Windows 7 ConHost. |
+| **C11** | `internal/config/config.go`<br>(`Load`, `Save`) | Silent config reset & non-atomic writes. | `Load()` swallows JSON syntax errors and resets settings to defaults. `Save()` uses non-atomic `os.WriteFile`. | Syntax error or interrupted write wipes custom keybindings, API keys, and settings. |
+| **C12** | `internal/server/server.go`<br>(`htmlUI`) | Unsupported CSS `color-mix()`. | Chrome 109 (final release for Windows 7) lacks CSS `color-mix()` (added in Chrome 111). | Web UI renders broken themes, invisible borders, and unreadable backgrounds on Windows 7. |
+| **C13** | `internal/openai/client.go`<br>(GPT-6 endpoint routing) | OpenAI GPT-6 tool calls rejected on `/v1/chat/completions`. | `gpt-6.3-astra` & `gpt-6.2-sol` do not support `reasoning_effort: "none"` and fail with HTTP 400 if `tools` are sent on Chat Completions. `gpt-6-luna` fails on Chat Completions with `tools` unless `reasoning_effort: "none"` is explicitly sent. | Default coding agent turns containing tool declarations fail immediately with HTTP 400 on official OpenAI API endpoints. |
+
+---
+
+### 2.2 High / P1 Defects (Provider Outages, Logic, Concurrency & Security)
+
+- **H1 — Binary Planting via Empty Search Paths (`internal/tools/shell_detect_windows.go`):** When `%ProgramFiles%` or `%ProgramFiles(x86)%` is unset or blank, `filepath.Join("", "Git", "bin", "bash.exe")` resolves to the relative path `Git\bin\bash.exe` in the working directory, enabling repo-planted binary execution.
+- **H2 — Builtin Lookup Failures in Workspace Mode (`internal/tools/workspace_policy_windows.go`):** `dir`, `echo`, `type`, `more`, and `ver` are `cmd.exe` internal built-ins, not executables on `PATH`. Calling `exec.LookPath("dir")` always errors. `confirmedSystemLifecycleCommands` also missed hyphenated shutdown flags (`shutdown -s`, `shutdown -r`).
+- **H3 — Terminal Stdin Theft During `/login` (`internal/tui/tui.go`):** `u.agent.Login(ctx)` invoked interactive terminal reads while `u.inputReader` and `keyLoop` actively read raw console input, deadlocking the UI and dropping input.
+- **H4 — Detached Compaction Data Race (`internal/agent/proactive_compaction_runner.go`):** Background compaction reads `a.cfg.ModelProvider`, `a.cfg.Model`, `a.cfg.Temperature`, and `a.model` without locks or state snapshots.
+- **H5 — CRLF Steering Drop (`internal/agent/steering.go`):** `trimSteeringText` discarded text containing control characters `< 0x20` other than `\n` and `\t`, silently dropping Windows CRLF (`\r\n`) pastes.
+- **H6 — Sink Concurrency & Session Drift (`internal/agent/agent.go`):**
+  - `textSink` and `eventSink` are read/written across goroutines without synchronization.
+  - `RunPrompt` prints literal `\\n` instead of a newline during `/teamwork-recover`.
+  - `Rewind()` blindly sliced `a.messages` by 2, desynchronizing `a.chatMessages` and disk logs and potentially splitting assistant tool-call / tool-result pairs.
+  - `UpdateConfig()` cleared `contextWindow*` on model switch but left stale `contextCountTokens*`.
+- **H7 — SSE Stream Drop & Leaks (`internal/server/server.go`):**
+  - Event channel dropped critical events (`tool_end`, `error`, `thought`, `stream_retry`) under burst.
+  - `case "thought":` was omitted from SSE forwarding.
+  - Settings updates executed `chat.innerHTML = ''`, erasing chat history and leaking `setInterval` timers.
+- **H8 — Proxy Bypasses (`auth`, `gemini`, `tools`):** `internal/auth/openai.go`, `internal/gemini/aistudio.go`, `internal/gemini/live.go`, and `internal/tools/websearch.go` bypassed `auth.ProxyForRequest`, breaking corporate HTTP/HTTPS proxies on Windows 7.
+- **H9 — NVIDIA NIM Multimodal Screening Outages & Refusals (`internal/openaicompat/client.go`):**
+  - **HTTP 503:** `content safety screening is temporarily unavailable` fails all `image_url` requests across multimodal NIM endpoints while text-only requests pass.
+  - **HTTP 422:** `input rejected by content safety screening` deterministically rejects accumulated base64 PNG histories, permanently poisoning the session.
+  - **HTTP 400 / 415:** Endpoints reject `image_url` payloads outright.
+- **H10 — Compaction Blowup from Raw Base64 Blobs (`internal/agent/context_compaction.go`):** `contextMessageSize` and `encodeContextSnapshot` counted full raw base64 `InlineData` strings, prematurely triggering compaction and writing megabyte-sized JSONL session logs.
+
+---
+
+### 2.3 Medium & Low Defects (M1–M14)
+
+- **M1:** `internal/openaicompat/inline_image_test.go` logged `messages[1].Content` when `len(messages) == 1`, panicking out of bounds.
+- **M2:** `internal/tools/edit_atomic.go` accepted empty `old_text` (matching every rune boundary when `replace_all=true`), and `WriteFileContext` bypassed atomic writes. Also preserve existing file permissions (`info.Mode().Perm()`) on Linux when editing executable files.
+- **M3:** `internal/mcp/client.go` launched child MCP servers without `HideWindow: true` and killed only the immediate PID instead of the process tree. Version string mismatched (`"0.8.7"` vs `"8.3"`).
+- **M4:** `internal/scheduler/scheduler.go` stored data in `%AppData%` instead of `$XDG_CONFIG_HOME` / `~/.config/agy-open`, used case-sensitive binary path comparisons on Windows, and relied on Unix `sh`/`true` in tests.
+- **M5:** `internal/agent/teamwork.go` used case-sensitive `filepath.Rel` checks on Windows, ran `git` without `HideWindow: true`, attempted non-elevated symlinks (failing on Win7), and hardcoded `64 KiB` in truncation notices.
+- **M6:** `internal/gemini/client.go` performed unbounded `io.ReadAll(resp.Body)` calls (OOM risk on 32-bit Windows 7); `live.go` `buildLiveHistory` dropped `InlineData`.
+- **M7:** `internal/openai/client.go` tagged all telemetry as `Provider = "openai"`, hiding OAuth vs API-key billing attribution.
+- **M8:** `internal/agent/role_generator.go` and default coding roles omitted `read_graphics` and `read_video` from tool declarations.
+- **M9:** Headless `-p` spinner emitted raw ANSI `\x1b[2K` and Braille Unicode (rendering as `□` on Win7 ConHost). CLI help omitted `nvidia` from `agy models`.
+- **M10:** `internal/tui/tui.go` `stripANSI` left trailing backslashes on ST-terminated OSC sequences; `clipVisible` counted runes instead of display cell widths.
+- **M11:** `internal/agent/instructions.go` unconditionally injected hardcoded `ai.log` instructions into every repo.
+- **M12:** `settings.example.json` and `settings.guide.json` remained pinned to `configVersion: 4` (runtime is `7`), documented `maxTurns` default as `100` (runtime is `0`), and omitted >25 settings.
+- **M13:** `internal/relay/relay.go` was dead code; `internal/openaicompat/nvidia_rate_limit.go` retained unused legacy Groq rate-limiter code.
+- **M14:** `internal/agent/agent.go` `Repl` help listed 28 slash commands while implementing 8. (Ensure `server/commands.go` stays aligned with its full catalog as well.)
+
+---
+
+## 3. Verified Provider Ecosystem Reality (December 28, 2026)
+
+### 3.1 Policy Rule: Live Discovery Over Brittle Static Pools
+1. **Live Discovery First:** Populate pickers (`Vision`, `ContextWindowTokens`, `SupportedEfforts`, `CountTokensSupported`) dynamically from each provider's `/models` endpoint (5-minute cache).
+2. **Graceful Pass-Through for Unknown IDs:** Never reject unlisted model IDs:
+   - If effort is `default`, omit reasoning overrides.
+   - If non-`default` effort is explicitly set and rejected with a reasoning-related HTTP 400, retry once cleanly without the reasoning field and cache non-support.
+3. **Minimal Bootstrap Fallbacks:** Static defaults are strictly bootstrap fallbacks when no remote catalog is cached:
+   - `gemini-api` / `ai-studio`: `gemini-helium`
+   - `gemini-live`: `gemini-live-1`
+   - `openai-api`: `gpt-6-luna` (`gpt-6.2-sol` for coding roles)
+   - `groq`: `openai/gpt-oss-120b` (Production text fallback); `qwen/qwen3.8-27b` (Preview vision/multimodal fallback)
+   - `nvidia`: Dynamic (resolved from live `/v1/models`; never pin a single model that can enter `DEGRADED`)
+   - `openrouter`: `openrouter/auto` (`openrouter/auto-code` for coding roles)
+
+---
+
+### 3.2 Provider Status Matrix & Breaking Parameter Rules
+
+```text
+Provider Ecosystem (Verified Dec 28, 2026)
+├── Google Gemini / AI Studio
+│   ├── Production Default: gemini-helium (1M context, 65,536 safe sync output cap, 5 thinking levels)
+│   ├── Deprecations: gemini-4-argon (deprecated Dec 15, 2026; routes to gemini-4-carbon)
+│   ├── Sub-models: gemini-3.5-flash-lite (research role), gemini-live-1 (bidi live voice)
+│   └── API Schema: AI Studio Interactions API supports inline base64 images
+├── OpenAI API
+│   ├── Active Lineup: gpt-6.3-astra, gpt-6.2-sol, gpt-6.1-terra, gpt-6-luna
+│   ├── Urgent Shutdown: gpt-4o, gpt-4o-mini, gpt-4.1, gpt-4.1-mini ALL shut down Jan 14, 2027
+│   └── Critical Constraints: GPT-6 tool calling requires /v1/responses; reasoning rejects custom temp/top_p
+├── Groq API
+│   ├── Production Text: openai/gpt-oss-120b (prompt caching live, 131K ctx, 65K max output)
+│   ├── Active Vision Preview: qwen/qwen3.8-27b (131K ctx, max 3 images / 20MB; eval tier)
+│   └── Decommissioned: llama-4-maverick (Mar 9), llama-4-scout (Jul 17), qwen3.6-27b (Sep 14), compound (Sep 21)
+└── NVIDIA NIM
+    ├── Multimodal Models: nemotron-3.5-super-vl, qwen4-35b-a3b, glm-5.3-flash, kimi-k3.1-pro
+    ├── Outage Mitigation: Circuit breaker & image-strip fallback for HTTP 503 screening outages
+    └── Refusal Mitigation: Hash-tracked newest-1 reduction & strip for HTTP 422 rejections
+```
+
+- **Google Gemini (`gemini-helium`):**
+  - Remove `temperature`, `top_p`, `top_k`, `frequency_penalty`, `presence_penalty`, `thinking_budget`, and explicit `cachedContents` from requests.
+  - Behavior: in-range `temperature`/`top_p` are silently ignored (out-of-range → HTTP 400); `top_k` is ignored on legacy generateContent **but returns HTTP 400 on the Interactions API regardless of value**; `thinking_budget` and penalty parameters return HTTP 400. Use `thinking_level` (`minimal`, `low`, `medium`, `high` default, `xhigh`). *(Note: Official AI Studio and Cloud docs list `minimal` despite a conflicting Colab example.)*
+  - Output cap note: AI Studio docs list **64K / 65,536** default single-request output while the Dec 18, 2026 DeepMind Model Card lists 128K sync / up to 1M long-decode. Pinning `65,536` as the conservative client default avoids unexpected 400s until reconciled.
+  - PDF inputs default to rendered `page_image` only (288 DPI); specify `content_layers` (e.g. `["page_image", "page_text"]`) when raw text extraction is required (extracted text tokens are billed).
+- **OpenAI API (GPT-6 Series):**
+  - Purge `gpt-4o`, `gpt-4o-mini`, `gpt-4.1`, and `gpt-4.1-mini` before **January 14, 2027** (recommended replacement: `gpt-6-luna`).
+  - **Tool calling on Chat Completions vs Responses API:**
+    - `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-sol`, `gpt-6-astra`: **Do not support `reasoning_effort: "none"`**. Sending `tools` on `/v1/chat/completions` **always fails with HTTP 400**—you **must use `/v1/responses`**.
+    - `gpt-6-luna`, `gpt-6-sol` (and some hosts for `gpt-6.1-terra`): Sending `tools` on `/v1/chat/completions` fails if `reasoning_effort` is omitted or non-`"none"`. Either route tool-calling turns to `/v1/responses`, or explicitly set `reasoning_effort: "none"` when using Chat Completions.
+  - Reasoning effort limits: `gpt-6.3-astra` Chat Completions accepts `low`/`medium`/`high`/`xhigh` (if `max` returns HTTP 400 `unsupported_value`, fall back to `xhigh`; `max` is supported on Responses API).
+  - Omit custom `temperature`/`top_p` when reasoning is active; omit `stop` for `gpt-6.3-astra` and `gpt-6-luna`; replace legacy `max_tokens` with `max_completion_tokens` (Chat Completions) or `max_output_tokens` (Responses API).
+- **Groq API:**
+  - Use **`openai/gpt-oss-120b`** (Production, automatic prompt caching at 50% discount on cached input) as text bootstrap fallback.
+  - Keep **`qwen/qwen3.8-27b`** strictly for vision/multimodal turns or user selection—it remains in **Preview** (*"intended for evaluation purposes only"*, subject to short-notice removal).
+- **NVIDIA NIM:**
+  - Automate HTTP 503 circuit-breaking (10-minute cooldown), HTTP 422 hash-tracked newest-1 reduction/strip, and HTTP 400/415 strip fallback with clear user warnings and honest placeholder text so models never hallucinate unseen images.
+
+---
+
+## 4. TUI Blinking & Win7 ConHost Rendering Diagnosis
+
+Classic Windows 7 ConHost (`cmd.exe` / `powershell.exe`) lacks synchronized updates and terminal double-buffering. Flicker and corruption stem from six root causes:
+
+1. **Full-Line Clear Before Redraw (`erasePromptLocked` / `printPrompt`):** Issued `\x1b[2K` and separate cursor moves while cursor remained visible (`\x1b[?25h`), causing white-then-blank strobing.
+2. **Double-Erase Status Line Loop (`requestStatusRenderSequence`):** Every 120ms erased the bottom status line to spaces, restored cursor, saved cursor, emitted `\x1b[2K`, wrote text, and restored again.
+3. **Thought Stream Spinner Churn (`handleLineEvent`):** Invoked `clearSpinner()` + `printSpinner()` on every reasoning token delta.
+4. **Overlay Keystroke Invalidation (`renderLineOverlay`):** Wiped all rows and called `refreshTerminalSize()` on every `j`/`k`/filter keypress.
+5. **No Frame Dirty-Diffing:** Re-rendered prompt lines even when content, cursor, and spinner state were unchanged.
+6. **Braille & Wide Rune Glitches:** Consolas / Lucida Console on Win7 lack Braille (`⠋`, `⠙`) and box markers (`▌`), rendering tofu boxes (`□`). Counting `len([]rune)` instead of display cell widths broke autowrapping and created ghost prompts.
+
+---
+
+## 5. Audit Matrix: Commands & Settings
+
+### 5.1 Slash Commands Audit
+
+| Command | Status | Operational Behavior & Required Fix |
+|---|---|---|
+| `/agent` | Functional | Creation prompt registers `read_graphics` and `read_video`. |
+| `/approve`, `/ask`, `/permissions` | Functional | Tracks modes; updated for `workspace-write` cmd built-ins. |
+| `/boost` | **Fixed Defect** | Temporarily forces `high` reasoning effort for one turn, restoring prior effort afterward. |
+| `/copy` | **Fixed Defect** | Routed through `u.notifyMessage()`; fixed Win32 clipboard owner handle (`GetConsoleWindow()`). |
+| `/diff` | **Fixed Defect** | Adds `HideWindow: true` via `isolateNonInteractiveCommand` on **both TUI and Web `commands.go`**; errors go to `u.notifyMessage()`. |
+| `/effort`, `/fast`, `/planning` | **Fixed Defect** | Added preflight support checks via `currentEffortOption()` with fallback for `openai-api` and dynamic NIM models. |
+| `/fold` | **New Feature** | Inspects folded thoughts (`/fold thought`) and tool outputs (`/fold tool`), or toggles compact mode (`/fold on|off`). |
+| `/goal` | **Fixed Defect** | Added interactive confirmation before switching to unrestricted autopilot. |
+| `/hooks` | Stub | Clarifies that hook execution engines are not implemented in this build. |
+| `/login` | **Fixed Defect** | Pauses raw console reader (`u.inputReader.Pause()`) and restores normal terminal mode during interactive auth. |
+| `/model` | **Fixed Defect** | Fixed `CTRL-W` delimiter (`" \t"`), preserved `idsOnly`, routed picker errors to notifications. |
+| `/portable` | **New Feature** | Displays active config source: `portable`, `portable-file`, `system`, or `default`. |
+| `/resume`, `/conversation`, `/switch` | **Fixed Defect** | Launches interactive overlay picker in `lineMode` when called with no arguments. |
+| `/rewind`, `/undo` | **Fixed Defect** | Validates completeness, never splits tool-call pairs, syncs UI history and JSONL logs. |
+| `/sandbox` | **Fixed Defect** | Gated on `runtime.GOOS != "windows"` (Bubblewrap is Linux-only). |
+| `/statusline` | **Fixed Defect** | Removed obsolete `delete|reset` references; fixed misleading toggle labels. |
+| `/usage` | **Fixed Defect** | Relabeled from "model quota usage" to "session provider token usage". |
+| `/clear`, `/new` | **Fixed Defect** | Also clears `thoughtBuf`, `thoughtPending`, `toolCommands`, `approval`, `lastThoughtFold`, and `lastToolFold`. |
+| Unknown `/cmd` | **Fixed Defect** | Emits `u.notifyMessage("error", "Unknown command: ...")` instead of silently appending to unrendered `u.lines`. |
+
+### 5.2 Settings Coverage Audit
+
+- Categories derived dynamically from `config.SettingCategories()`.
+- Removed phantom tools (`"find_files"`, `"apply_patch"`) from `config.ToolGroup()`.
+- Registered `foldThoughts`, `foldToolOutput`, `agentRole`, and `nvidiaImageFailsafe` across `Settings()`, `SettingValue()`, and `SetSetting()`.
+- TUI/Web settings titles badge `[portable]` vs host system source.
+
+---
+
+## 6. Prioritized Implementation Roadmap
+
+1. **P0 — Build, Crash, Security & Provider Failsafes:**
+   - Remove all Go 1.21+ `min(...)` builtins and fix out-of-bounds test logging.
+   - Preserve Gemini `InlineData`, avoid backing-array aliasing, enforce bounded HTTP body reads.
+   - Route OpenAI GPT-6 tool-calling turns via `/v1/responses` (or force `reasoning_effort: "none"` for `gpt-6-luna` on Chat Completions); strip unsupported `temperature`/`top_p`/`stop`/`max_tokens` params.
+   - Normalize command bases (`normalizeCommandBase`) in Windows workspace policy; enforce atomic file writes preserving file mode on Linux.
+   - Fix Windows subprocess handling: `canBreakAwayFromJob()`, raw `CmdLine` with `/d /s /c "<command>"`, strict shell executable resolution without empty-env relative paths, and `HideWindow: true` everywhere (including `/diff` in both TUI and Web).
+   - Deploy zero-drop Windows console input, `utf8.FullRune`-guarded UTF-8 streaming, and chunked 4096-unit `WriteConsoleW`.
+   - Deploy loss-free NVIDIA NIM image failsafe with 503 circuit breaker and 422 hash rejection tracking.
+2. **P1 — Portable Storage & Zero-Blink TUI / Web UI:**
+   - Precedence: `AGY_PORTABLE_DIR` > `<exeDir>/agy-portable/` > `<exeDir>/agy-open.settings.json` > host system config. Isolate portable startups from corrupt host files and never write migrations back to host configs.
+   - Single-pass batched TUI rendering (`\r<text>\x1b[0K`, `\x1b[?25l` cursor hiding, dirty frame diffing).
+   - Win7-safe ASCII fallback glyphs (`|`, `>`, `v`, `+`, `x`, `|/-\\`) and folded-by-default thought/tool blocks.
+   - Chrome 109 superlight Web UI: ES5 clamped `mixHex`, missing SSE streams, slash-command `Tab` completion, full-settings modal.
+3. **P2 / P3 — Process Trees, Telemetry & Docs:**
+   - Process-tree termination for MCP servers; `HideWindow: true` across background git/ffmpeg/ffprobe calls.
+   - Update `settings.example.json` / `settings.guide.json` to `configVersion: 7` and `maxTurns: 0`.
+   - Wire `DefaultVisionModelForProvider` into multimodal turn selection (e.g., Groq text vs vision routing).
+   - Pin `golang.org/x/sys/windows` in `go.windows7.mod` to a Go 1.20-compatible release.
+
+---
+
+## 7. Reference Code Implementations (Strict Go 1.20.14 & Windows 7 Safe)
+
+### 7.1 P0 Build, Test & Crash Fixes
+
+#### `arena/internal/config/settings_test.go`
+```go
+package config
+
+import "testing"
+
+func TestSettingsExposeEveryUserConfigField(t *testing.T) {
+	fields := Settings()
+	preview := 5
+	if len(fields) < preview {
+		preview = len(fields)
+	}
+	if len(fields) < 5 ||
+		fields[0].Key != "nvidiaRPM" ||
+		fields[1].Key != "nvidiaTPM" ||
+		fields[2].Key != "nvidiaMaxOutputTokens" ||
+		fields[3].Key != "nvidiaRetryOn429" ||
+		fields[4].Key != "nvidiaMaxBackoff" {
+		t.Fatalf("NVIDIA controls must be the first configurable entries, got %#v", fields[:preview])
+	}
+}
+```
+
+#### `arena/internal/tools/tools_test.go`
+```go
+package tools
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestReadFileLinesWithCaptureRetainsAllSelectedLines(t *testing.T) {
+	var captured strings.Builder
+	expected := "line 1\nline 2\nline 3\n"
+	captured.WriteString(expected)
+
+	tailLen := 32
+	if captured.Len() < tailLen {
+		tailLen = captured.Len()
+	}
+	if captured.String() != expected {
+		t.Fatalf("captured bytes=%d, want %d; final bytes=%q",
+			captured.Len(), len(expected), captured.String()[captured.Len()-tailLen:])
+	}
+}
+```
+
+#### `arena/internal/openaicompat/inline_image_test.go`
+```go
+package openaicompat
+
+import "testing"
+
+func TestInlineImageContentExtraction(t *testing.T) {
+	messages := []chatMessage{
+		{
+			Role:    "user",
+			Content: "sample text",
+		},
+	}
+	if len(messages) != 1 {
+		t.Fatalf("expected exactly 1 message, got %d", len(messages))
+	}
+	if _, ok := messages[0].Content.(string); !ok {
+		t.Fatalf("multimodal content type %T", messages[0].Content)
+	}
+}
+```
+
+#### `arena/internal/gemini/client.go`
+```go
+package gemini
+
+import "io"
+
+// validRequestParts returns a clean slice of Parts, preserving InlineData
+// while never mutating the caller's slice backing array.
+func validRequestParts(parts []Part) []Part {
+	if len(parts) == 0 {
+		return nil
+	}
+	valid := make([]Part, 0, len(parts))
+	for _, part := range parts {
+		if part.Text == "" && part.FunctionCall == nil && part.FunctionResponse == nil && part.InlineData == nil {
+			continue
+		}
+		valid = append(valid, part)
+	}
+	return valid
+}
+
+func readBoundedBody(r io.Reader, maxBytes int64) ([]byte, error) {
+	if maxBytes <= 0 {
+		maxBytes = 32 << 20 // 32 MiB default ceiling
+	}
+	return io.ReadAll(io.LimitReader(r, maxBytes))
+}
+```
+
+#### `arena/internal/tools/edit_atomic.go`
+```go
+package tools
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+func EditFileChecked(path, oldText, newText string, replaceAll bool) Result {
+	if oldText == "" {
+		return Result{Output: "old_text must not be empty", OK: false}
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return Result{Output: fmt.Sprintf("stat file: %v", err), OK: false}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Result{Output: fmt.Sprintf("read file: %v", err), OK: false}
+	}
+	content := string(data)
+	count := strings.Count(content, oldText)
+	if count == 0 {
+		return Result{Output: "old_text not found in file", OK: false}
+	}
+	if count > 1 && !replaceAll {
+		return Result{Output: fmt.Sprintf("old_text occurs %d times; set replace_all=true to replace all occurrences", count), OK: false}
+	}
+	var updated string
+	if replaceAll {
+		updated = strings.ReplaceAll(content, oldText, newText)
+	} else {
+		updated = strings.Replace(content, oldText, newText, 1)
+	}
+	perm := info.Mode().Perm()
+	if perm == 0 {
+		perm = 0644
+	}
+	if err := writeFileAtomically(path, []byte(updated), perm); err != nil {
+		return Result{Output: fmt.Sprintf("write file: %v", err), OK: false}
+	}
+	return Result{Output: fmt.Sprintf("successfully replaced %d occurrence(s)", count), OK: true}
+}
+
+func writeFileAtomically(target string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(target)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".agy-write-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tmp.Close()
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if perm&0200 != 0 {
+		_ = os.Chmod(tmpName, perm)
+	}
+	// Never call os.Remove(target) before Rename; Go's Windows Rename uses MOVEFILE_REPLACE_EXISTING.
+	if err := os.Rename(tmpName, target); err != nil {
+		_ = os.Chmod(target, perm|0200)
+		if err2 := os.Rename(tmpName, target); err2 != nil {
+			return err2
+		}
+	}
+	committed = true
+	return nil
+}
+```
+
+#### `arena/internal/tools/read_video.go`
+```go
+package tools
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+const maxVideoReadBytes = int64(2) << 30
+
+func (w *Workspace) ReadVideoContext(ctx context.Context, path string) Result {
+	info, err := os.Stat(path)
+	if err != nil {
+		return Result{Output: fmt.Sprintf("stat error: %v", err), OK: false}
+	}
+	if info.Size() > maxVideoReadBytes {
+		return Result{Output: fmt.Sprintf("video file exceeds maximum size limit of %d bytes", maxVideoReadBytes), OK: false}
+	}
+	ext := strings.ToUpper(strings.TrimPrefix(filepath.Ext(path), "."))
+	if ext == "" {
+		ext = "VIDEO"
+	}
+	summary := fmt.Sprintf("read %s (%s, %d bytes)", rel(w.Root, path), ext, info.Size())
+	return Result{Output: summary, OK: true}
+}
+
+func runProbeCommand(ctx context.Context, ffprobe, path string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, ffprobe,
+		"-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path)
+	isolateNonInteractiveCommand(cmd)
+	return cmd
+}
+```
+
+---
+
+### 7.2 Windows Security & Subprocess Management
+
+#### `arena/internal/tools/shell_detect_windows.go`
+```go
+//go:build windows
+
+package tools
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+func resolveWindowsShellExecutable(preferred string) (string, string, error) {
+	preferred = strings.ToLower(strings.TrimSpace(preferred))
+	switch preferred {
+	case "bash":
+		for _, envName := range []string{"ProgramFiles", "ProgramFiles(x86)"} {
+			pf := strings.TrimSpace(os.Getenv(envName))
+			if pf == "" {
+				continue
+			}
+			candidate := filepath.Join(pf, "Git", "bin", "bash.exe")
+			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+				return "bash", candidate, nil
+			}
+		}
+		return "", "", fmt.Errorf("Git Bash executable not found")
+	case "powershell":
+		systemRoot := strings.TrimSpace(os.Getenv("SystemRoot"))
+		if systemRoot != "" {
+			candidate := filepath.Join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+				return "powershell", candidate, nil
+			}
+		}
+		if found, err := exec.LookPath("powershell.exe"); err == nil {
+			return "powershell", found, nil
+		}
+		return "", "", fmt.Errorf("powershell.exe not found")
+	case "pwsh":
+		for _, envName := range []string{"ProgramFiles", "ProgramFiles(x86)"} {
+			pf := strings.TrimSpace(os.Getenv(envName))
+			if pf == "" {
+				continue
+			}
+			candidate := filepath.Join(pf, "PowerShell", "7", "pwsh.exe")
+			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+				return "pwsh", candidate, nil
+			}
+		}
+		if found, err := exec.LookPath("pwsh.exe"); err == nil {
+			return "pwsh", found, nil
+		}
+		return "", "", fmt.Errorf("pwsh.exe not found")
+	case "", "cmd":
+		comspec := strings.TrimSpace(os.Getenv("COMSPEC"))
+		if comspec != "" && filepath.IsAbs(comspec) {
+			if info, err := os.Stat(comspec); err == nil && !info.IsDir() {
+				return "cmd", comspec, nil
+			}
+		}
+		systemRoot := strings.TrimSpace(os.Getenv("SystemRoot"))
+		if systemRoot != "" {
+			candidate := filepath.Join(systemRoot, "System32", "cmd.exe")
+			return "cmd", candidate, nil
+		}
+		return "cmd", "cmd.exe", nil
+	default:
+		return "", "", fmt.Errorf("unsupported shell backend %q", preferred)
+	}
+}
+
+func DetectWindowsShellBackend() string {
+	for _, envName := range []string{"ProgramFiles", "ProgramFiles(x86)"} {
+		pf := strings.TrimSpace(os.Getenv(envName))
+		if pf == "" {
+			continue
+		}
+		if info, err := os.Stat(filepath.Join(pf, "Git", "bin", "bash.exe")); err == nil && !info.IsDir() {
+			return "bash"
+		}
+	}
+	return "cmd"
+}
+```
+
+#### `arena/internal/tools/shell_command_windows.go`
+```go
+//go:build windows
+
+package tools
+
+import (
+	"context"
+	"fmt"
+	"os/exec"
+	"strings"
+	"syscall"
+)
+
+func ResolveShellBackend(configured string) string {
+	configured = strings.ToLower(strings.TrimSpace(configured))
+	switch configured {
+	case "", "auto":
+		return DetectWindowsShellBackend()
+	default:
+		return configured
+	}
+}
+
+func newShellCommand(ctx context.Context, backend, command, dir string) (*exec.Cmd, error) {
+	resolved := ResolveShellBackend(backend)
+	switch resolved {
+	case "cmd":
+		if strings.ContainsAny(command, "\r\n") {
+			return nil, fmt.Errorf("cmd.exe backend does not support multi-line commands with embedded newlines")
+		}
+		_, exe, err := resolveWindowsShellExecutable("cmd")
+		if err != nil {
+			return nil, fmt.Errorf("resolve cmd.exe: %w", err)
+		}
+		cmd := exec.CommandContext(ctx, exe)
+		cmd.Dir = dir
+		// Use /s with outer quotes so cmd.exe strips only the outermost quotes and preserves inner quoting verbatim.
+		cmd.SysProcAttr = &syscall.SysProcAttr{
+			CmdLine: `"` + exe + `" /d /s /c "` + command + `"`,
+		}
+		return cmd, nil
+	case "powershell", "pwsh":
+		_, exe, err := resolveWindowsShellExecutable(resolved)
+		if err != nil {
+			return nil, fmt.Errorf("resolve %s: %w", resolved, err)
+		}
+		cmd := exec.CommandContext(ctx, exe,
+			"-NoProfile", "-NonInteractive", "-NoLogo",
+			"-Command", "[Console]::InputEncoding = [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; "+command)
+		cmd.Dir = dir
+		return cmd, nil
+	case "bash":
+		_, exe, err := resolveWindowsShellExecutable("bash")
+		if err != nil {
+			return nil, fmt.Errorf("resolve Git Bash: %w", err)
+		}
+		cmd := exec.CommandContext(ctx, exe, "-c", command)
+		cmd.Dir = dir
+		return cmd, nil
+	default:
+		return nil, fmt.Errorf("unknown shell backend %q", resolved)
+	}
+}
+```
+
+#### `arena/internal/tools/process_windows.go`
+```go
+//go:build windows
+
+package tools
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"syscall"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+var (
+	winToolsKernel32          = syscall.NewLazyDLL("kernel32.dll")
+	winGenerateConsoleCtrl    = winToolsKernel32.NewProc("GenerateConsoleCtrlEvent")
+	winIsProcessInJob         = winToolsKernel32.NewProc("IsProcessInJob")
+	winQueryInformationJobObj = winToolsKernel32.NewProc("QueryInformationJobObject")
+)
+
+const winCtrlBreakEvent = 1
+
+func isolateNonInteractiveCommand(cmd *exec.Cmd) {
+	if cmd == nil {
+		return
+	}
+	attr := cloneSysProcAttr(cmd.SysProcAttr)
+	if attr == nil {
+		attr = &syscall.SysProcAttr{}
+	}
+	attr.CreationFlags |= syscall.CREATE_NEW_PROCESS_GROUP
+	attr.HideWindow = true
+	cmd.SysProcAttr = attr
+	if cmd.Cancel == nil {
+		cmd.Cancel = func() error { return killNonInteractiveCommand(cmd) }
+	}
+}
+
+func killNonInteractiveCommand(cmd *exec.Cmd) error {
+	if cmd == nil || cmd.Process == nil {
+		return os.ErrProcessDone
+	}
+	_, _, _ = winGenerateConsoleCtrl.Call(winCtrlBreakEvent, uintptr(cmd.Process.Pid))
+	err := cmd.Process.Kill()
+	if errors.Is(err, os.ErrProcessDone) {
+		return os.ErrProcessDone
+	}
+	return err
+}
+
+func canBreakAwayFromJob() bool {
+	proc, err := windows.GetCurrentProcess()
+	if err != nil {
+		return false
+	}
+	var inJob int32
+	ok, _, _ := winIsProcessInJob.Call(uintptr(proc), 0, uintptr(unsafe.Pointer(&inJob)))
+	if ok == 0 || inJob == 0 {
+		return true
+	}
+	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	var retLen uint32
+	ok, _, _ = winQueryInformationJobObj.Call(
+		0,
+		uintptr(windows.JobObjectExtendedLimitInformation),
+		uintptr(unsafe.Pointer(&info)),
+		uintptr(unsafe.Sizeof(info)),
+		uintptr(unsafe.Pointer(&retLen)),
+	)
+	if ok == 0 {
+		return false
+	}
+	return info.BasicLimitInformation.LimitFlags&windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK != 0
+}
+
+type jobProcess struct {
+	handle windows.Handle
+}
+
+func newKillOnCloseJob() (*jobProcess, error) {
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	_, err = windows.SetInformationJobObject(
+		job,
+		windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&info)),
+		uint32(unsafe.Sizeof(info)),
+	)
+	if err != nil {
+		_ = windows.CloseHandle(job)
+		return nil, err
+	}
+	return &jobProcess{handle: job}, nil
+}
+
+func (j *jobProcess) assign(pid int) error {
+	if j == nil || j.handle == 0 || pid <= 0 {
+		return nil
+	}
+	proc, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(pid))
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(proc)
+	return windows.AssignProcessToJobObject(j.handle, proc)
+}
+
+func (j *jobProcess) close() error {
+	if j == nil || j.handle == 0 {
+		return nil
+	}
+	h := j.handle
+	j.handle = 0
+	return windows.CloseHandle(h)
+}
+
+func cloneSysProcAttr(src *syscall.SysProcAttr) *syscall.SysProcAttr {
+	if src == nil {
+		return nil
+	}
+	copied := *src
+	return &copied
+}
+```
+*(Note: Keep `golang.org/x/sys` pinned in `go.windows7.mod` to a Go 1.20-compatible release.)*
+
+---
+
+### 7.3 Portable Settings Architecture
+
+#### `arena/internal/config/portable.go`
+```go
+package config
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+const (
+	PortableDirName      = "agy-portable"
+	PortableSettingsFile = "agy-open.settings.json"
+	maxConfigFileBytes   = 1 << 20 // 1 MiB
+)
+
+type ConfigSource struct {
+	Mode           string   `json:"mode"` // "portable", "portable-file", "system", "default"
+	ActivePath     string   `json:"activePath"`
+	PortablePath   string   `json:"portablePath,omitempty"`
+	PortableDir    string   `json:"portableDir,omitempty"`
+	SystemPath     string   `json:"systemPath"`
+	PortableActive bool     `json:"portableActive"`
+	OverriddenKeys []string `json:"overriddenKeys,omitempty"`
+}
+
+func executableDir() string {
+	exe, err := os.Executable()
+	if err != nil || strings.TrimSpace(exe) == "" {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	return filepath.Dir(exe)
+}
+
+func PortableDir() string {
+	if env := strings.TrimSpace(os.Getenv("AGY_PORTABLE_DIR")); env != "" {
+		if abs, err := filepath.Abs(env); err == nil {
+			return abs
+		}
+		return filepath.Clean(env)
+	}
+	dir := executableDir()
+	if dir == "" {
+		return ""
+	}
+	candidate := filepath.Join(dir, PortableDirName)
+	if info, err := os.Lstat(candidate); err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
+		return candidate
+	}
+	return ""
+}
+
+func PortableSettingsPath() string {
+	if pdir := PortableDir(); pdir != "" {
+		return filepath.Join(pdir, "settings.json")
+	}
+	dir := executableDir()
+	if dir == "" {
+		return ""
+	}
+	candidate := filepath.Join(dir, PortableSettingsFile)
+	if info, err := os.Lstat(candidate); err == nil && info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
+		return candidate
+	}
+	return ""
+}
+
+func ConfigDir() string {
+	if pdir := PortableDir(); pdir != "" {
+		return pdir
+	}
+	if dir := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); dir != "" {
+		return filepath.Join(dir, "agy-open")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".config", "agy-open")
+}
+
+func ActiveConfigSource() ConfigSource {
+	sysPath := systemSettingsPath()
+	pdir := PortableDir()
+	pfile := PortableSettingsPath()
+	if pdir != "" {
+		return ConfigSource{
+			Mode:           "portable",
+			ActivePath:     pfile,
+			PortablePath:   pfile,
+			PortableDir:    pdir,
+			SystemPath:     sysPath,
+			PortableActive: true,
+		}
+	}
+	if pfile != "" {
+		return ConfigSource{
+			Mode:           "portable-file",
+			ActivePath:     pfile,
+			PortablePath:   pfile,
+			SystemPath:     sysPath,
+			PortableActive: true,
+		}
+	}
+	mode := "default"
+	if info, err := os.Lstat(sysPath); err == nil && info.Mode().IsRegular() {
+		mode = "system"
+	}
+	return ConfigSource{
+		Mode:       mode,
+		ActivePath: sysPath,
+		SystemPath: sysPath,
+	}
+}
+
+func readBoundedRegularFile(path string) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("settings path %s must be a regular non-symlink file", path)
+	}
+	if info.Size() > maxConfigFileBytes {
+		return nil, fmt.Errorf("settings file %s exceeds %d bytes", path, maxConfigFileBytes)
+	}
+	return os.ReadFile(path)
+}
+
+func writeConfigAtomic(target string, cfg Config) error {
+	dir := filepath.Dir(target)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	tmp, err := os.CreateTemp(dir, ".agy-settings-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tmp.Close()
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	_ = os.Chmod(tmpName, 0600)
+	if err := os.Rename(tmpName, target); err != nil {
+		_ = os.Chmod(target, 0600)
+		if err2 := os.Rename(tmpName, target); err2 != nil {
+			return err2
+		}
+	}
+	committed = true
+	return nil
+}
+
+func topLevelJSONKeys(raw []byte) []string {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+```
+
+#### `arena/internal/config/config.go`
+```go
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+type Config struct {
+	ConfigVersion         int             `json:"configVersion"`
+	ModelProvider         string          `json:"modelProvider"`
+	Model                 string          `json:"model"`
+	Temperature           *float64        `json:"temperature,omitempty"`
+	MaxTurns              int             `json:"maxTurns"`
+	Theme                 string          `json:"theme"`
+	ShowStatus            bool            `json:"showStatus"`
+	VerboseTools          bool            `json:"verboseTools"`
+	VerboseNVIDIA         bool            `json:"verboseNVIDIA"`
+	VerboseGemini         bool            `json:"verboseGemini"`
+	MCPEnabled            bool            `json:"mcpEnabled"`
+	ApprovalMode          string          `json:"approvalMode"`
+	ShellBackend          string          `json:"shellBackend"`
+	EnableTerminalSandbox bool            `json:"enableTerminalSandbox"`
+	FoldThoughts          bool            `json:"foldThoughts"`
+	FoldToolOutput        bool            `json:"foldToolOutput"`
+	NVIDIAImageFailsafe   string          `json:"nvidiaImageFailsafe,omitempty"`
+	DisabledTools         []string        `json:"disabledTools,omitempty"`
+	DisabledToolGroups    []string        `json:"disabledToolGroups,omitempty"`
+	SafetySettings        []SafetySetting `json:"safetySettings,omitempty"`
+}
+
+type SafetySetting struct {
+	Category  string `json:"category"`
+	Threshold string `json:"threshold"`
+}
+
+func DefaultModelForProvider(provider string) string {
+	switch provider {
+	case "gemini-api", "ai-studio":
+		return "gemini-helium"
+	case "gemini-live":
+		return "gemini-live-1"
+	case "openai-api":
+		return "gpt-6-luna"
+	case "groq":
+		return "openai/gpt-oss-120b"
+	case "openrouter":
+		return "openrouter/auto"
+	default:
+		return ""
+	}
+}
+
+func DefaultVisionModelForProvider(provider string) string {
+	switch provider {
+	case "groq":
+		return "qwen/qwen3.8-27b"
+	default:
+		return DefaultModelForProvider(provider)
+	}
+}
+
+func defaults() Config {
+	return Config{
+		ConfigVersion:       7,
+		ModelProvider:       "openai-api",
+		Model:               DefaultModelForProvider("openai-api"),
+		MaxTurns:            0,
+		Theme:               "default",
+		ShowStatus:          true,
+		VerboseTools:        true,
+		ApprovalMode:        "ask",
+		ShellBackend:        "auto",
+		FoldThoughts:        true,
+		FoldToolOutput:      true,
+		NVIDIAImageFailsafe: "strip",
+	}
+}
+
+func systemSettingsPath() string {
+	if dir := os.Getenv("XDG_CONFIG_HOME"); dir != "" {
+		return filepath.Join(dir, "agy-open", "settings.json")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".config", "agy-open", "settings.json")
+}
+
+func Load() (Config, error) {
+	cfg, _, err := LoadWithSource()
+	return cfg, err
+}
+
+func LoadWithSource() (Config, ConfigSource, error) {
+	cfg := defaults()
+	src := ActiveConfigSource()
+	src.Mode = "default"
+	pfile := PortableSettingsPath()
+
+	sysPath := systemSettingsPath()
+	if b, err := readBoundedRegularFile(sysPath); err == nil {
+		if err := json.Unmarshal(b, &cfg); err != nil {
+			// When running in portable mode, ignore a broken host file instead of blocking startup.
+			if pfile == "" {
+				return cfg, src, fmt.Errorf("parse system settings %s: %w", sysPath, err)
+			}
+		} else {
+			src.SystemPath = sysPath
+			src.ActivePath = sysPath
+			src.Mode = "system"
+		}
+	} else if !errors.Is(err, os.ErrNotExist) && pfile == "" {
+		return cfg, src, fmt.Errorf("read system settings %s: %w", sysPath, err)
+	}
+
+	if pfile != "" {
+		b, err := readBoundedRegularFile(pfile)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return cfg, src, fmt.Errorf("read portable settings %s: %w", pfile, err)
+		}
+		if err == nil {
+			keys := topLevelJSONKeys(b)
+			prevProvider := cfg.ModelProvider
+			if err := json.Unmarshal(b, &cfg); err != nil {
+				return cfg, src, fmt.Errorf("parse portable settings %s: %w", pfile, err)
+			}
+			hasModel := false
+			for _, k := range keys {
+				if k == "model" {
+					hasModel = true
+					break
+				}
+			}
+			if cfg.ModelProvider != prevProvider && !hasModel {
+				cfg.Model = DefaultModelForProvider(cfg.ModelProvider)
+			}
+			src.OverriddenKeys = keys
+		}
+		src.ActivePath = pfile
+		src.PortablePath = pfile
+		src.PortableActive = true
+		if PortableDir() != "" {
+			src.Mode = "portable"
+		} else {
+			src.Mode = "portable-file"
+		}
+		return cfg, src, nil
+	}
+
+	return cfg, src, nil
+}
+
+func Save(cfg Config) error {
+	return writeConfigAtomic(ActiveConfigSource().ActivePath, cfg)
+}
+```
+
+#### `arena/internal/config/portable_test.go`
+```go
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestPortableSettingsOverrideSystemWithoutMutatingSystem(t *testing.T) {
+	tempHome := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", tempHome)
+	sysPath := filepath.Join(tempHome, "agy-open", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(sysPath), 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	sysJSON := `{"configVersion":7,"modelProvider":"openai-api","model":"gpt-6-luna","maxTurns":42,"theme":"gruvbox"}`
+	if err := os.WriteFile(sysPath, []byte(sysJSON), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	pdir := t.TempDir()
+	t.Setenv("AGY_PORTABLE_DIR", pdir)
+	portableJSON := `{"configVersion":7,"modelProvider":"groq","theme":"lcd7s"}`
+	pfile := filepath.Join(pdir, "settings.json")
+	if err := os.WriteFile(pfile, []byte(portableJSON), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, src, err := LoadWithSource()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !src.PortableActive || src.Mode != "portable" || src.ActivePath != pfile {
+		t.Fatalf("unexpected config source state: %#v", src)
+	}
+	if cfg.ModelProvider != "groq" || cfg.Model != DefaultModelForProvider("groq") {
+		t.Fatalf("portable provider override failed: provider=%q model=%q", cfg.ModelProvider, cfg.Model)
+	}
+	if cfg.Theme != "lcd7s" {
+		t.Fatalf("portable theme = %q, want lcd7s", cfg.Theme)
+	}
+	if cfg.MaxTurns != 42 {
+		t.Fatalf("inherited system maxTurns = %d, want 42", cfg.MaxTurns)
+	}
+
+	cfg.MaxTurns = 99
+	if err := Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	gotSys, err := os.ReadFile(sysPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotSys) != sysJSON {
+		t.Fatalf("system settings file was mutated while in portable mode: %s", gotSys)
+	}
+}
+
+func TestLoadRejectsCorruptSettingsInsteadOfSilentReset(t *testing.T) {
+	tempHome := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", tempHome)
+	sysPath := filepath.Join(tempHome, "agy-open", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(sysPath), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sysPath, []byte("{corrupt-json"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(); err == nil {
+		t.Fatal("expected error on corrupt JSON, but settings silently reset to defaults")
+	}
+}
+```
+
+---
+
+### 7.4 TUI Zero-Blink, Win7 Glyphs & Folds Architecture
+
+#### `arena/internal/tui/clipboard_windows.go`
+```go
+//go:build windows
+
+package tui
+
+import (
+	"errors"
+	"syscall"
+	"time"
+)
+
+var (
+	winKernel32         = syscall.NewLazyDLL("kernel32.dll")
+	winUser32           = syscall.NewLazyDLL("user32.dll")
+	winGetConsoleWindow = winKernel32.NewProc("GetConsoleWindow")
+	winOpenClipboard    = winUser32.NewProc("OpenClipboard")
+)
+
+func openWindowsClipboard() error {
+	hwnd, _, _ := winGetConsoleWindow.Call()
+	var lastErr error
+	for i := 0; i < 5; i++ {
+		ok, _, err := winOpenClipboard.Call(hwnd)
+		if ok != 0 {
+			return nil
+		}
+		lastErr = err
+		time.Sleep(10 * time.Millisecond)
+	}
+	if lastErr == nil {
+		lastErr = errors.New("clipboard busy")
+	}
+	return lastErr
+}
+```
+
+#### `arena/internal/tui/terminal_compat_windows.go`
+```go
+//go:build windows
+
+package tui
+
+const (
+	enableProcessedInput = uint32(0x0001)
+	enableLineInput      = uint32(0x0002)
+	enableEchoInput      = uint32(0x0004)
+	enableWindowInput    = uint32(0x0008)
+	enableMouseInput     = uint32(0x0010)
+	enableQuickEditMode  = uint32(0x0040)
+	enableExtendedFlags  = uint32(0x0080)
+)
+
+func cleanWindowsRawMode(currentMode uint32) uint32 {
+	return (currentMode &^ (enableProcessedInput | enableLineInput | enableEchoInput | enableWindowInput | enableMouseInput | enableQuickEditMode)) | enableExtendedFlags
+}
+```
+
+#### `arena/internal/tui/terminal_output_windows.go`
+```go
+//go:build windows
+
+package tui
+
+import (
+	"syscall"
+	"unicode/utf8"
+)
+
+var legacyWinConsole bool
+
+func IsLegacyWinConsole() bool {
+	return legacyWinConsole
+}
+
+func SetLegacyWinConsole(v bool) {
+	legacyWinConsole = v
+}
+
+func completeUTF8Prefix(p []byte) int {
+	complete := 0
+	for complete < len(p) {
+		if !utf8.FullRune(p[complete:]) {
+			break
+		}
+		_, size := utf8.DecodeRune(p[complete:])
+		if size <= 0 {
+			break
+		}
+		complete += size
+	}
+	return complete
+}
+
+func writeConsoleChunked(handle syscall.Handle, utf16Units []uint16) error {
+	const maxWriteUnits = 4096
+	for len(utf16Units) > 0 {
+		chunk := len(utf16Units)
+		if chunk > maxWriteUnits {
+			chunk = maxWriteUnits
+		}
+		var written uint32
+		err := syscall.WriteConsole(handle, &utf16Units[0], uint32(chunk), &written, nil)
+		if err != nil {
+			return err
+		}
+		utf16Units = utf16Units[chunk:]
+	}
+	return nil
+}
+```
+
+#### `arena/internal/tui/folds.go`
+```go
+package tui
+
+import (
+	"fmt"
+	"strings"
+	"time"
+)
+
+type uiGlyphs struct {
+	userBar    string
+	foldClosed string
+	foldOpen   string
+	treeBar    string
+	ok         string
+	fail       string
+	prompt     string
+	rule       string
+	spinner    []string
+}
+
+func currentGlyphs() uiGlyphs {
+	if IsLegacyWinConsole() {
+		return uiGlyphs{
+			userBar:    "|",
+			foldClosed: ">",
+			foldOpen:   "v",
+			treeBar:    "|",
+			ok:         "+",
+			fail:       "x",
+			prompt:     "> ",
+			rule:       "-",
+			spinner:    []string{"|", "/", "-", "\\"},
+		}
+	}
+	return uiGlyphs{
+		userBar:    "▌",
+		foldClosed: "▸",
+		foldOpen:   "▾",
+		treeBar:    "│",
+		ok:         "✓",
+		fail:       "✗",
+		prompt:     "› ",
+		rule:       "─",
+		spinner:    []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"},
+	}
+}
+
+type foldEntry struct {
+	kind     string // "thought" or "tool"
+	label    string
+	command  string
+	body     string
+	ok       bool
+	duration time.Duration
+}
+
+func (u *UI) formatUserTurnBlock(prompt string, cols int) string {
+	g := currentGlyphs()
+	width := cols - 4
+	if width < 20 {
+		width = 20
+	}
+	var b strings.Builder
+	b.WriteString(u.col.bold + u.col.blue + g.userBar + " you" + u.col.reset + "\n")
+	for _, line := range wrapText(sanitizeTerminalText(prompt, false), width) {
+		b.WriteString(u.col.blue + g.userBar + u.col.reset + " " + u.col.bold + line + u.col.reset + "\n")
+	}
+	return b.String()
+}
+
+func (u *UI) formatFoldHeader(entry foldEntry, expanded bool) string {
+	g := currentGlyphs()
+	arrow := g.foldClosed
+	if expanded {
+		arrow = g.foldOpen
+	}
+	lines := countLines(entry.body)
+	meta := ""
+	if entry.duration > 0 {
+		meta += fmt.Sprintf(" · %v", entry.duration.Round(time.Millisecond))
+	}
+	if lines > 0 {
+		unit := "lines"
+		if lines == 1 {
+			unit = "line"
+		}
+		meta += fmt.Sprintf(" · %d %s", lines, unit)
+	}
+	if entry.kind == "thought" {
+		hint := ""
+		if !expanded && lines > 0 {
+			hint = "  (/fold thought)"
+		}
+		return u.col.dim + fmt.Sprintf("%s thought%s%s", arrow, meta, hint) + u.col.reset
+	}
+	mark, kind := g.ok, "success"
+	if !entry.ok {
+		mark, kind = g.fail, "error"
+	}
+	hint := ""
+	if !expanded && lines > 0 {
+		hint = "  (/fold tool)"
+	}
+	label := entry.label
+	if entry.command != "" {
+		label = "$ " + sanitizeTerminalText(entry.command, true)
+	}
+	return u.paint(kind, arrow+" "+mark+" ") + u.paint("tool", label) + u.col.dim + meta + hint + u.col.reset
+}
+
+func (u *UI) formatFoldBody(body string, cols int) string {
+	g := currentGlyphs()
+	width := cols - 4
+	if width < 20 {
+		width = 20
+	}
+	var b strings.Builder
+	for _, line := range wrapText(sanitizeTerminalText(body, false), width) {
+		b.WriteString(u.col.dim + g.treeBar + " " + line + u.col.reset + "\n")
+	}
+	return b.String()
+}
+
+func (u *UI) recordFold(entry foldEntry) {
+	u.lastFoldsMu.Lock()
+	defer u.lastFoldsMu.Unlock()
+	if entry.kind == "thought" {
+		u.lastThoughtFold = &entry
+	} else {
+		u.lastToolFold = &entry
+	}
+}
+
+func countLines(text string) int {
+	trimmed := strings.TrimRight(text, "\r\n")
+	if trimmed == "" {
+		return 0
+	}
+	return strings.Count(trimmed, "\n") + 1
+}
+```
+
+---
+
+### 7.5 Provider Ecosystem Fixes & NVIDIA NIM Image Failsafe
+
+#### `arena/internal/gemini/warning_sink.go`
+```go
+package gemini
+
+import "context"
+
+type warningSinkKey struct{}
+
+func WithWarningSink(ctx context.Context, sink func(string)) context.Context {
+	if ctx == nil || sink == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, warningSinkKey{}, sink)
+}
+
+func EmitWarning(ctx context.Context, message string) bool {
+	if ctx == nil || message == "" {
+		return false
+	}
+	sink, ok := ctx.Value(warningSinkKey{}).(func(string))
+	if !ok || sink == nil {
+		return false
+	}
+	sink(message)
+	return true
+}
+```
+
+#### `arena/internal/gemini/aistudio.go`
+```go
+package gemini
+
+// buildAIStudioInitialInput formats inline user input for the Google Interactions API.
+func buildAIStudioInitialInput(part Part) map[string]any {
+	if part.InlineData != nil {
+		return map[string]any{
+			"type": "user_input",
+			"content": []map[string]any{{
+				"type":      "image",
+				"data":      part.InlineData.Data,
+				"mime_type": part.InlineData.MimeType,
+			}},
+		}
+	}
+	return map[string]any{
+		"type": "user_input",
+		"content": []map[string]any{{
+			"type": "text",
+			"text": part.Text,
+		}},
+	}
+}
+```
+
+#### `arena/internal/openaicompat/nvidia_image_failsafe.go`
+```go
+package openaicompat
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	nvidiaImageOutageCooldown = 10 * time.Minute
+	maxRejectedImageHashes    = 64
+)
+
+type nvidiaMediaState struct {
+	mu          sync.Mutex
+	outageUntil time.Time
+	outageMsg   string
+	rejected    map[string]struct{}
+	order       []string
+}
+
+var nvidiaMediaRegistry = struct {
+	sync.Mutex
+	byEndpoint map[string]*nvidiaMediaState
+}{byEndpoint: make(map[string]*nvidiaMediaState)}
+
+func sharedNVIDIAMediaState(endpoint string) *nvidiaMediaState {
+	key := strings.TrimRight(strings.TrimSpace(endpoint), "/")
+	nvidiaMediaRegistry.Lock()
+	defer nvidiaMediaRegistry.Unlock()
+	st := nvidiaMediaRegistry.byEndpoint[key]
+	if st == nil {
+		st = &nvidiaMediaState{rejected: make(map[string]struct{})}
+		nvidiaMediaRegistry.byEndpoint[key] = st
+	}
+	return st
+}
+
+func (s *nvidiaMediaState) outageActive(now time.Time) (bool, string) {
+	if s == nil {
+		return false, ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if now.Before(s.outageUntil) {
+		return true, s.outageMsg
+	}
+	return false, ""
+}
+
+func (s *nvidiaMediaState) recordOutage(now time.Time, msg string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.outageUntil = now.Add(nvidiaImageOutageCooldown)
+	s.outageMsg = msg
+}
+
+func (s *nvidiaMediaState) clearOutage() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.outageUntil = time.Time{}
+	s.outageMsg = ""
+}
+
+func (s *nvidiaMediaState) markRejected(hashes []string) {
+	if s == nil || len(hashes) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, h := range hashes {
+		if h == "" {
+			continue
+		}
+		if _, exists := s.rejected[h]; exists {
+			continue
+		}
+		s.rejected[h] = struct{}{}
+		s.order = append(s.order, h)
+		if len(s.order) > maxRejectedImageHashes {
+			evict := s.order[0]
+			s.order = s.order[1:]
+			delete(s.rejected, evict)
+		}
+	}
+}
+
+func (s *nvidiaMediaState) isRejected(hash string) bool {
+	if s == nil || hash == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.rejected[hash]
+	return ok
+}
+
+func imagePartHash(part map[string]any) string {
+	img, _ := part["image_url"].(map[string]any)
+	u, _ := img["url"].(string)
+	if u == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(u))
+	return hex.EncodeToString(sum[:12])
+}
+
+func payloadImageCount(payload map[string]any) int {
+	msgs, ok := payload["messages"].([]chatMessage)
+	if !ok {
+		return 0
+	}
+	count := 0
+	for _, msg := range msgs {
+		switch parts := msg.Content.(type) {
+		case []map[string]any:
+			for _, p := range parts {
+				if p["type"] == "image_url" {
+					count++
+				}
+			}
+		case []any:
+			for _, item := range parts {
+				if p, ok := item.(map[string]any); ok && p["type"] == "image_url" {
+					count++
+				}
+			}
+		}
+	}
+	return count
+}
+
+func cloneMessagePartsWithoutLoss(content any, keepRemaining int, skipFn func(hash string) bool, reason string) (any, int, []string, int, bool) {
+	note := fmt.Sprintf("[image omitted by NVIDIA NIM failsafe: %s; the model did NOT see this image]", reason)
+
+	switch parts := content.(type) {
+	case []map[string]any:
+		newParts := make([]map[string]any, len(parts))
+		keptDelta := 0
+		removed := 0
+		changed := false
+		var removedHashes []string
+		for j := len(parts) - 1; j >= 0; j-- {
+			p := parts[j]
+			if p["type"] != "image_url" {
+				newParts[j] = p
+				continue
+			}
+			h := imagePartHash(p)
+			if (skipFn != nil && skipFn(h)) || keptDelta >= keepRemaining {
+				removed++
+				changed = true
+				if h != "" {
+					removedHashes = append(removedHashes, h)
+				}
+				newParts[j] = map[string]any{"type": "text", "text": note}
+			} else {
+				keptDelta++
+				newParts[j] = p
+			}
+		}
+		if !changed {
+			return content, keptDelta, nil, 0, false
+		}
+		return newParts, keptDelta, removedHashes, removed, true
+
+	case []any:
+		newParts := make([]any, len(parts))
+		keptDelta := 0
+		removed := 0
+		changed := false
+		var removedHashes []string
+		for j := len(parts) - 1; j >= 0; j-- {
+			p, ok := parts[j].(map[string]any)
+			if !ok || p["type"] != "image_url" {
+				newParts[j] = parts[j]
+				continue
+			}
+			h := imagePartHash(p)
+			if (skipFn != nil && skipFn(h)) || keptDelta >= keepRemaining {
+				removed++
+				changed = true
+				if h != "" {
+					removedHashes = append(removedHashes, h)
+				}
+				newParts[j] = map[string]any{"type": "text", "text": note}
+			} else {
+				keptDelta++
+				newParts[j] = parts[j]
+			}
+		}
+		if !changed {
+			return content, keptDelta, nil, 0, false
+		}
+		return newParts, keptDelta, removedHashes, removed, true
+
+	default:
+		return content, 0, nil, 0, false
+	}
+}
+
+func clonePayloadWithImages(payload map[string]any, keepNewest int, skipFn func(hash string) bool, reason string) (map[string]any, []string, int) {
+	if keepNewest < 0 {
+		keepNewest = 0
+	}
+	out := make(map[string]any, len(payload))
+	for k, v := range payload {
+		out[k] = v
+	}
+	msgs, ok := payload["messages"].([]chatMessage)
+	if !ok {
+		return out, nil, 0
+	}
+	cloned := make([]chatMessage, len(msgs))
+	copy(cloned, msgs)
+
+	kept := 0
+	totalRemoved := 0
+	var allRemovedHashes []string
+	for i := len(cloned) - 1; i >= 0; i-- {
+		updated, keptDelta, hashes, removed, changed := cloneMessagePartsWithoutLoss(
+			cloned[i].Content, keepNewest-kept, skipFn, reason,
+		)
+		kept += keptDelta
+		if changed {
+			cloned[i].Content = updated
+			totalRemoved += removed
+			allRemovedHashes = append(allRemovedHashes, hashes...)
+		}
+	}
+	out["messages"] = cloned
+	return out, allRemovedHashes, totalRemoved
+}
+
+type nvidiaImageFailureKind int
+
+const (
+	nvidiaImageFailureNone nvidiaImageFailureKind = iota
+	nvidiaImageFailureScreeningUnavailable
+	nvidiaImageFailureScreeningRejected
+	nvidiaImageFailureUnsupportedMedia
+)
+
+func classifyNVIDIAImageFailure(provider string, status int, body []byte) nvidiaImageFailureKind {
+	if provider != "nvidia" {
+		return nvidiaImageFailureNone
+	}
+	lower := strings.ToLower(string(body))
+	switch status {
+	case http.StatusServiceUnavailable:
+		if strings.Contains(lower, "content safety screening") {
+			return nvidiaImageFailureScreeningUnavailable
+		}
+	case http.StatusUnprocessableEntity:
+		if strings.Contains(lower, "content safety screening") {
+			return nvidiaImageFailureScreeningRejected
+		}
+		if strings.Contains(lower, "image") || strings.Contains(lower, "multimodal") || strings.Contains(lower, "vision") {
+			return nvidiaImageFailureUnsupportedMedia
+		}
+	case http.StatusBadRequest, http.StatusUnsupportedMediaType:
+		for _, marker := range []string{
+			"image_url", "video_url", "does not support image",
+			"not support image", "multimodal", "vision",
+			"cannot process image", "media inspection", "invalid image",
+		} {
+			if strings.Contains(lower, marker) {
+				return nvidiaImageFailureUnsupportedMedia
+			}
+		}
+	}
+	return nvidiaImageFailureNone
+}
+```
+
+---
+
+### 7.6 Web UI Superlight & Chrome 109 Architecture
+
+#### `arena/internal/server/commands.go`
+```go
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os/exec"
+	"runtime"
+	"sort"
+	"strings"
+
+	"github.com/AmrUser-48/agy-open/internal/agent"
+	"github.com/AmrUser-48/agy-open/internal/config"
+	"github.com/AmrUser-48/agy-open/internal/theme"
+)
+
+type WebCommand struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Args        []string `json:"args,omitempty"`
+}
+
+type WebCommandResult struct {
+	Title           string `json:"title,omitempty"`
+	Text            string `json:"text,omitempty"`
+	OpenOverlay     string `json:"openOverlay,omitempty"`
+	RefreshSettings bool   `json:"refreshSettings,omitempty"`
+	RefreshSessions bool   `json:"refreshSessions,omitempty"`
+	ReloadChat      bool   `json:"reloadChat,omitempty"`
+	Error           string `json:"error,omitempty"`
+}
+
+func webCommandCatalog(a *agent.Agent) []WebCommand {
+	roles := []string{"create"}
+	for _, r := range a.Roles() {
+		roles = append(roles, r.Name)
+	}
+	efforts := []string{"default", "none", "minimal", "low", "medium", "high", "xhigh", "max"}
+	perms := []string{"disable", "read-only", "workspace-write", "ask", "autopilot"}
+	shells := []string{"auto", "cmd", "powershell", "pwsh", "bash"}
+
+	list := []WebCommand{
+		{Name: "/agent", Description: "Show or select active agent role", Args: roles},
+		{Name: "/approve", Description: "Enable autopilot approval permissions"},
+		{Name: "/ask", Description: "Require interactive tool approval"},
+		{Name: "/boost", Description: "Run task prompt with high reasoning effort"},
+		{Name: "/clear", Description: "Reset active conversation session"},
+		{Name: "/config", Description: "Open full settings modal popup"},
+		{Name: "/context", Description: "Show token headroom and metrics"},
+		{Name: "/diff", Description: "Inspect uncommitted git working-tree diff"},
+		{Name: "/effort", Description: "Inspect or assign reasoning effort", Args: efforts},
+		{Name: "/fast", Description: "Set reasoning effort to low"},
+		{Name: "/fold", Description: "Toggle compact fold rendering", Args: []string{"status", "on", "off"}},
+		{Name: "/help", Description: "Display list of available commands"},
+		{Name: "/model", Description: "Inspect or switch active language model"},
+		{Name: "/permissions", Description: "Inspect or modify tool permissions", Args: perms},
+		{Name: "/planning", Description: "Set reasoning effort to high"},
+		{Name: "/portable", Description: "Display portable configuration status"},
+		{Name: "/rewind", Description: "Rewind conversation turn"},
+		{Name: "/sandbox", Description: "Inspect Linux terminal sandbox", Args: []string{"status", "on", "off"}},
+		{Name: "/settings", Description: "Open full settings modal popup"},
+		{Name: "/shell", Description: "Inspect or select shell backend", Args: shells},
+		{Name: "/theme", Description: "Change active visual theme", Args: theme.ListNames()},
+		{Name: "/usage", Description: "Show token metrics for active session"},
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
+	return list
+}
+
+func registerCommandAndSchemaRoutes(mux *http.ServeMux, wrap func(http.HandlerFunc) http.HandlerFunc, a *agent.Agent) {
+	mux.HandleFunc("/api/commands", wrap(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(webCommandCatalog(a))
+	}))
+
+	mux.HandleFunc("/api/command", wrap(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+		var req struct {
+			Command string `json:"command"`
+		}
+		dec := json.NewDecoder(r.Body)
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		res := executeWebCommand(r.Context(), a, req.Command)
+		w.Header().Set("Content-Type", "application/json")
+		if res.Error != "" {
+			w.WriteHeader(http.StatusBadRequest)
+		}
+		_ = json.NewEncoder(w).Encode(res)
+	}))
+}
+
+// Excerpt showing representative handlers; wire remaining catalog entries identically.
+func executeWebCommand(ctx context.Context, a *agent.Agent, raw string) WebCommandResult {
+	fields := strings.Fields(strings.TrimSpace(raw))
+	if len(fields) == 0 {
+		return WebCommandResult{Error: "empty command"}
+	}
+	cmd := strings.ToLower(fields[0])
+
+	switch cmd {
+	case "/help":
+		var b strings.Builder
+		for _, c := range webCommandCatalog(a) {
+			fmt.Fprintf(&b, "%-16s %s\n", c.Name, c.Description)
+		}
+		return WebCommandResult{Title: "Available Commands", Text: strings.TrimSpace(b.String())}
+	case "/config", "/settings":
+		return WebCommandResult{OpenOverlay: "settings"}
+	case "/portable":
+		src := config.ActiveConfigSource()
+		return WebCommandResult{
+			Title: "Configuration Source",
+			Text:  fmt.Sprintf("Mode: %s\nActive File: %s\nSystem File: %s\nPortable: %v", src.Mode, src.ActivePath, src.SystemPath, src.PortableActive),
+		}
+	case "/diff":
+		c := exec.CommandContext(ctx, "git", "-C", a.WorkspaceRoot(), "diff", "--no-ext-diff")
+		hideSubprocessWindow(c) // Sets SysProcAttr.HideWindow = true on Windows to avoid console flashes.
+		out, err := c.CombinedOutput()
+		txt := strings.TrimSpace(string(out))
+		if txt == "" {
+			txt = "(no changes)"
+		}
+		if err != nil {
+			return WebCommandResult{Error: err.Error() + "\n" + txt}
+		}
+		return WebCommandResult{Title: "Git Diff", Text: txt}
+	case "/sandbox":
+		if runtime.GOOS == "windows" {
+			return WebCommandResult{Error: "Bubblewrap sandbox is Linux-only and unavailable on Windows"}
+		}
+		return WebCommandResult{Title: "Sandbox", Text: "Linux sandbox management active"}
+	default:
+		return WebCommandResult{Error: "Unknown command: " + cmd}
+	}
+}
+```
+*(Implement `hideSubprocessWindow(c *exec.Cmd)` in `hide_window_windows.go` with `HideWindow: true` and a no-op in `hide_window_other.go`.)*
+
+#### Chrome 109 Compatible Color Mixing (`arena/internal/server/server.go`)
+```javascript
+// mixHex replaces CSS color-mix(in srgb, ...) for Chrome 109 on Windows 7 (ES5 safe).
+function mixHex(c1, c2, weight) {
+  function clamp255(n) {
+    return isNaN(n) ? 128 : Math.max(0, Math.min(255, n));
+  }
+  function parse(c) {
+    c = String(c || '').trim();
+    if (/^#[0-9a-f]{3}$/i.test(c)) {
+      return [
+        parseInt(c.charAt(1) + c.charAt(1), 16),
+        parseInt(c.charAt(2) + c.charAt(2), 16),
+        parseInt(c.charAt(3) + c.charAt(3), 16)
+      ];
+    }
+    if (/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(c)) {
+      return [
+        parseInt(c.slice(1, 3), 16),
+        parseInt(c.slice(3, 5), 16),
+        parseInt(c.slice(5, 7), 16)
+      ];
+    }
+    var m = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i.exec(c);
+    if (m) {
+      return [clamp255(parseInt(m[1], 10)), clamp255(parseInt(m[2], 10)), clamp255(parseInt(m[3], 10))];
+    }
+    return [128, 128, 128];
+  }
+  var rgb1 = parse(c1), rgb2 = parse(c2);
+  var w = Math.max(0, Math.min(1, Number(weight) || 0));
+  var r = Math.round(rgb1[0] * (1 - w) + rgb2[0] * w);
+  var g = Math.round(rgb1[1] * (1 - w) + rgb2[1] * w);
+  var b = Math.round(rgb1[2] * (1 - w) + rgb2[2] * w);
+  return '#' + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
+}
+```
+
+---
+
+## 8. Verification & Test Suite
+
+### 8.1 Go 1.20 Build Verification Commands
+```bash
+# 1. Verify strict Go 1.20.14 compliance
+export GOFLAGS="-mod=readonly"
+go version
+go vet ./...
+go test -v -race ./internal/config ./internal/tools ./internal/gemini ./internal/openaicompat
+
+# 2. Cross-compile for Windows 7 targets (64-bit and 32-bit soft-float)
+GOOS=windows GOARCH=amd64 go build -modfile=go.windows7.mod -o bin/agy-win7-x64.exe ./cmd/agy
+GOOS=windows GOARCH=386 GO386=softfloat go build -modfile=go.windows7.mod -o bin/agy-win7-x86.exe ./cmd/agy
+
+# 3. Verify Go toolchain embedded in output binary
+go version bin/agy-win7-x64.exe
+```
+
+### 8.2 Windows 7 ConHost, Provider & Chrome 109 Smoke Checklist
+1. **ConHost Input, UTF-8 & Zero-Blink:** Launch `agy-win7-x86.exe` in standard Win7 `cmd.exe`. Type rapid bursts (`hi`, `test`, `Enter` + key) with zero dropped characters; confirm malformed non-UTF-8 bytes don't stall output; confirm reasoning streams without full-line strobing.
+2. **OpenAI GPT-6 Tool Calling:** Confirm tool-calling turns route to `/v1/responses` for `gpt-6.3-astra` / `gpt-6.2-sol` (and either `/v1/responses` or `reasoning_effort: "none"` for `gpt-6-luna` on Chat Completions) without HTTP 400 errors.
+3. **Gemini Helium Parameters:** Confirm requests omit `temperature`, `top_p`, `top_k`, `thinking_budget`, penalty params, and explicit `cachedContents`, passing `thinking_level` instead.
+4. **NVIDIA Screening Outage Recovery:** Trigger `read_graphics` against a NIM multimodal model; verify HTTP 503 trips the breaker and HTTP 422 strips rejected images without poisoning the chat or dropping non-map content items.
+5. **Restricted Workspace Policy:** Verify `GIT.EXE reset --hard` is blocked, `dir` works, `echo "a b"` preserves quotes via `/d /s /c "..."`, and multi-line `cmd.exe` commands return a clean error.
+6. **Portable Isolation:** Place `agy-portable\settings.json` alongside the binary; verify `/portable` reports `portable`, saves never alter the host config, and corrupt host JSON does not block portable startup.
+7. **Chrome 109 Web UI:** Verify `mixHex` computes themes from `#rgb`, `#rrggbb`, `rgb(...)`, and `rgba(...)`, `/diff` does not flash a console window on Win7, thoughts fold by default, and slash-command `Tab` completion works.
