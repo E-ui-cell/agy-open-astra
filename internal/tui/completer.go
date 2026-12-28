@@ -14,7 +14,6 @@ const completionPathLimit = 200
 // text. An @path token inside that text is completed as a workspace mention.
 var mentionCommands = map[string]bool{
 	"/boost":            true,
-	"/btw":              true,
 	"/codesearch":       true,
 	"/goal":             true,
 	"/grill-me":         true,

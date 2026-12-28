@@ -406,9 +406,15 @@ func TestPathArgumentsCompleteNestedAndDirectoryOnly(t *testing.T) {
 	if got, want := u.completionMatches(), []string{"/open internal/tui/tui.go"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("/open nested matches = %v, want %v", got, want)
 	}
-	u.setTestInput("/add-dir in", -1)
-	if got, want := u.completionMatches(), []string{"/add-dir internal/"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("/add-dir matches = %v, want only directories %v", got, want)
+	u.setTestInput("/open internal/", -1)
+	matches := u.completionMatches()
+	if len(matches) == 0 {
+		t.Fatalf("directory completion returned no matches")
+	}
+	for _, match := range matches {
+		if !strings.HasSuffix(match, "/") {
+			t.Fatalf("directory completion returned a file: %v", matches)
+		}
 	}
 }
 

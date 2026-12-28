@@ -148,7 +148,7 @@ func TestGenerateStreamDecodesTextAndIncrementalToolCalls(t *testing.T) {
 	}
 	request := gemini.Request{
 		SystemInstruction: gemini.Content{Parts: []gemini.Part{{Text: "You are Agy."}}},
-		Contents: []gemini.Content{{Role: "user", Parts: []gemini.Part{{Text: "Read README.md"}}}},
+		Contents:          []gemini.Content{{Role: "user", Parts: []gemini.Part{{Text: "Read README.md"}}}},
 		Tools: []map[string]any{{
 			"functionDeclarations": []gemini.FunctionDeclaration{{
 				Name: "read_file", Description: "Read a file",
@@ -207,7 +207,7 @@ func TestGenerateStreamDecodesNonStreamingJSONResponse(t *testing.T) {
 func TestBuildRequestPreservesToolCallHistory(t *testing.T) {
 	request := gemini.Request{
 		SystemInstruction: gemini.Content{Parts: []gemini.Part{{Text: "Instructions"}}},
-		GenerationConfig: map[string]any{"responseMimeType": "application/json"},
+		GenerationConfig:  map[string]any{"responseMimeType": "application/json"},
 		Contents: []gemini.Content{
 			{Role: "user", Parts: []gemini.Part{{Text: "Read a file"}}},
 			{Role: "model", Parts: []gemini.Part{{FunctionCall: &gemini.FunctionCall{
@@ -431,7 +431,7 @@ func TestGroqUsesNamespacedModelsAndGroqAPIEndpoint(t *testing.T) {
 		t.Fatal("Groq TTS model was accepted by the chat-completions client")
 	}
 	result, err := client.Generate(context.Background(), gemini.Request{
-		Contents: []gemini.Content{{Role: "user", Parts: []gemini.Part{{Text: "hello"}}}},
+		Contents:         []gemini.Content{{Role: "user", Parts: []gemini.Part{{Text: "hello"}}}},
 		GenerationConfig: map[string]any{"thinkingConfig": map[string]any{"thinkingLevel": "HIGH"}},
 	})
 	if err != nil {
@@ -693,7 +693,6 @@ func TestNVIDIA429RetryHonorsRetryAfterAndReacquiresSlot(t *testing.T) {
 	}
 }
 
-
 func TestNVIDIA429RetryCanBeDisabledInSettings(t *testing.T) {
 	var requests int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -732,44 +731,48 @@ func TestNVIDIAConstructorValidatesConfiguredBackoff(t *testing.T) {
 	}
 }
 
-
-
 func requestWithEffort(level string) gemini.Request {
 	return gemini.Request{
 		Contents: []gemini.Content{{Role: "user", Parts: []gemini.Part{{Text: "test"}}}},
 		GenerationConfig: map[string]any{
-		"thinkingConfig": map[string]any{"thinkingLevel": strings.ToUpper(level)},
-	}}
+			"thinkingConfig": map[string]any{"thinkingLevel": strings.ToUpper(level)},
+		}}
 }
 
 func TestAPIProviderReasoningMappingsAreModelSpecific(t *testing.T) {
 	tests := []struct {
 		name, provider, model, effort string
-		wantEffort string
-		wantBudget int
-		wantThinking *bool
-		wantMediumEffort bool
-		wantNoReasoning bool
+		wantEffort                    string
+		wantBudget                    int
+		wantThinking                  *bool
+		wantMediumEffort              bool
+		wantNoReasoning               bool
 	}{
-		{name:"Groq Qwen disable", provider:"groq", model:"qwen/qwen3.8-27b", effort:"none", wantEffort:"none"},
-		{name:"Groq GPT-OSS high", provider:"groq", model:"openai/gpt-oss-20b", effort:"high", wantEffort:"high"},
-		{name:"Groq Qwen xhigh is rejected", provider:"groq", model:"qwen/qwen3.8-27b", effort:"xhigh", wantNoReasoning:true},
-		{name:"Nemotron Super VL disable", provider:"nvidia", model:"nvidia/nemotron-3.5-super-vl-120b-a12b", effort:"none", wantEffort:"none"},
-		{name:"Nemotron Super VL low effort", provider:"nvidia", model:"nvidia/nemotron-3.5-super-vl-120b-a12b", effort:"low", wantEffort:"low"},
-		{name:"Nemotron Super VL high effort", provider:"nvidia", model:"nvidia/nemotron-3.5-super-vl-120b-a12b", effort:"high", wantEffort:"high"},
-		{name:"Nemotron Super low effort", provider:"nvidia", model:"nvidia/nemotron-3-super-120b-a12b", effort:"low", wantEffort:"low"},
-		{name:"Nemotron Ultra medium mode", provider:"nvidia", model:"nvidia/nemotron-3-ultra-550b-a55b", effort:"medium", wantEffort:"medium"},
-		{name:"Nemotron 3 Super no reasoning", provider:"nvidia", model:"nvidia/nemotron-3-super-120b-a12b", effort:"none", wantEffort:"none"},
-		{name:"Nemotron Lightning high budget", provider:"nvidia", model:"nvidia/nemotron-3.5-lightning-30b-a3b", effort:"high", wantThinking:boolPointer(true), wantBudget:16384},
-		{name:"Nemotron Bolt toggle", provider:"nvidia", model:"nvidia/nemotron-3.5-bolt-e4b", effort:"high", wantThinking:boolPointer(true)},
-		{name:"Nano Omni toggle", provider:"nvidia", model:"nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", effort:"none", wantThinking:boolPointer(false)},
-		{name:"GLM native effort", provider:"nvidia", model:"z-ai/glm-5.3-flash", effort:"max", wantEffort:"max"},
-		{name:"MiniMax template effort", provider:"nvidia", model:"minimaxai/minimax-m3.1-flash", effort:"xhigh", wantEffort:"xhigh"},
-		{name:"Mistral native effort", provider:"nvidia", model:"mistralai/mistral-large-4-1t-a52b", effort:"high", wantEffort:"high"},
-		{name:"GPT-OSS native effort", provider:"nvidia", model:"openai/gpt-oss-20b", effort:"low", wantEffort:"low"},
-		{name:"Gemma thinking toggle", provider:"nvidia", model:"google/gemma-4-31b-it", effort:"high", wantThinking:boolPointer(true)},
-		{name:"Step 5 fixed reasoning", provider:"nvidia", model:"stepfun-ai/step-5-preview", effort:"high", wantNoReasoning:true},
-		{name:"Unverified DeepSeek field omitted", provider:"nvidia", model:"deepseek-ai/deepseek-v4.1-flash", effort:"high", wantNoReasoning:true},
+		{name: "Groq Qwen disable", provider: "groq", model: "qwen/qwen3.8-27b", effort: "none", wantEffort: "none"},
+		{name: "Groq GPT-OSS high", provider: "groq", model: "openai/gpt-oss-20b", effort: "high", wantEffort: "high"},
+		{name: "Groq Qwen xhigh is rejected", provider: "groq", model: "qwen/qwen3.8-27b", effort: "xhigh", wantNoReasoning: true},
+		{name: "Nemotron Super VL disable", provider: "nvidia", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", effort: "none", wantEffort: "none"},
+		{name: "Nemotron Super VL low effort", provider: "nvidia", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", effort: "low", wantEffort: "low"},
+		{name: "Nemotron Super VL high effort", provider: "nvidia", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", effort: "high", wantEffort: "high"},
+		{name: "Nemotron Super low effort", provider: "nvidia", model: "nvidia/nemotron-3-super-120b-a12b", effort: "low", wantEffort: "low"},
+		{name: "Nemotron Ultra medium mode", provider: "nvidia", model: "nvidia/nemotron-3-ultra-550b-a55b", effort: "medium", wantEffort: "medium"},
+		{name: "Nemotron 3 Super no reasoning", provider: "nvidia", model: "nvidia/nemotron-3-super-120b-a12b", effort: "none", wantEffort: "none"},
+		{name: "Nemotron Lightning high budget", provider: "nvidia", model: "nvidia/nemotron-3.5-lightning-30b-a3b", effort: "high", wantThinking: boolPointer(true), wantBudget: 16384},
+		{name: "Nemotron Bolt toggle", provider: "nvidia", model: "nvidia/nemotron-3.5-bolt-e4b", effort: "high", wantThinking: boolPointer(true)},
+		{name: "Nano Omni toggle", provider: "nvidia", model: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", effort: "none", wantThinking: boolPointer(false)},
+		{name: "GLM native effort", provider: "nvidia", model: "z-ai/glm-5.3-flash", effort: "max", wantEffort: "max"},
+		{name: "MiniMax template effort", provider: "nvidia", model: "minimaxai/minimax-m3.1-flash", effort: "xhigh", wantEffort: "xhigh"},
+		{name: "Mistral native effort", provider: "nvidia", model: "mistralai/mistral-large-4-1t-a52b", effort: "high", wantEffort: "high"},
+		{name: "GPT-OSS native effort", provider: "nvidia", model: "openai/gpt-oss-20b", effort: "low", wantEffort: "low"},
+		{name: "Gemma thinking toggle", provider: "nvidia", model: "google/gemma-4-31b-it", effort: "high", wantThinking: boolPointer(true)},
+		{name: "Step 5 fixed reasoning", provider: "nvidia", model: "stepfun-ai/step-5-preview", effort: "high", wantNoReasoning: true},
+		{name: "Unverified DeepSeek field omitted", provider: "nvidia", model: "deepseek-ai/deepseek-v4.1-flash", effort: "high", wantNoReasoning: true},
+		{name: "NVIDIA Qwen4 thinking on from high", provider: "nvidia", model: "qwen/qwen4-32b-instruct", effort: "high", wantThinking: boolPointer(true)},
+		{name: "NVIDIA Qwen4 thinking on from low", provider: "nvidia", model: "qwen/qwen4-32b-instruct", effort: "low", wantThinking: boolPointer(true)},
+		{name: "NVIDIA Qwen4 thinking off", provider: "nvidia", model: "qwen/qwen4-32b-instruct", effort: "none", wantThinking: boolPointer(false)},
+		{name: "NVIDIA Qwen3 thinking on from medium", provider: "nvidia", model: "qwen/qwen3.5-235b-a22b", effort: "medium", wantThinking: boolPointer(true)},
+		{name: "NVIDIA GPT-OSS 120b effort", provider: "nvidia", model: "openai/gpt-oss-120b", effort: "low", wantEffort: "low"},
+		{name: "Nemotron Bolt low translates to on", provider: "nvidia", model: "nvidia/nemotron-3.5-bolt-e4b", effort: "low", wantThinking: boolPointer(true)},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -884,7 +887,6 @@ func TestOpenRouterCatalogControlsReasoningFields(t *testing.T) {
 	}
 }
 
-
 func TestStaticProviderModelReasoningCapabilities(t *testing.T) {
 	qwen := ModelReasoningOption("groq", "groq:qwen/qwen3.8-27b")
 	if !qwen.ReasoningKnown || strings.Join(qwen.SupportedEfforts, ",") != "none,low,medium,high" {
@@ -899,7 +901,6 @@ func TestStaticProviderModelReasoningCapabilities(t *testing.T) {
 		t.Fatalf("unverified NVIDIA model must not claim reasoning support: %#v", unknown)
 	}
 }
-
 
 func TestGroqQwen38RejectsUnlistedXHigh(t *testing.T) {
 	payload, err := buildProviderRequest("groq", "qwen/qwen3.8-27b", requestWithEffort("xhigh"), nil)
@@ -918,7 +919,6 @@ func TestGroqQwen38RejectsUnlistedXHigh(t *testing.T) {
 		t.Fatalf("unverified Groq model unexpectedly has reasoning mapping: %#v", unknown)
 	}
 }
-
 
 func TestGroqRequestUsesToolChoiceAndPreservesToolResultIDs(t *testing.T) {
 	request := gemini.Request{
@@ -985,7 +985,6 @@ func TestNewGroqWithSettingsInstallsRateLimitPolicy(t *testing.T) {
 	}
 }
 
-
 func TestGroq429RetryHonorsResetHintAndRequestSettings(t *testing.T) {
 	attempts := 0
 	var firstPayload map[string]any
@@ -1041,8 +1040,6 @@ func TestGroq429RetryHonorsResetHintAndRequestSettings(t *testing.T) {
 	}
 }
 
-
-
 func TestGenerateRecordsExactProviderPayloadSize(t *testing.T) {
 	bodyCh := make(chan []byte, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1067,7 +1064,7 @@ func TestGenerateRecordsExactProviderPayloadSize(t *testing.T) {
 	}
 	diagnostics := &gemini.RequestDiagnostics{}
 	_, err = client.Generate(context.Background(), gemini.Request{
-		Contents: []gemini.Content{{Role: "user", Parts: []gemini.Part{{Text: "test prompt"}}}},
+		Contents:    []gemini.Content{{Role: "user", Parts: []gemini.Part{{Text: "test prompt"}}}},
 		Diagnostics: diagnostics,
 	})
 	if err != nil {
@@ -1086,7 +1083,6 @@ func TestGenerateRecordsExactProviderPayloadSize(t *testing.T) {
 	}
 }
 
- 
 func TestGroqStreamingUsageTrailerIsCaptured(t *testing.T) {
 	var requestBody map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1176,7 +1172,6 @@ func TestOpenAICompatibleRetriesWithoutUnsupportedUsageOption(t *testing.T) {
 	}
 }
 
-
 func TestOpenRouterStreamUsesReturnedUsageWithoutStreamOptions(t *testing.T) {
 	var requestBody map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1213,18 +1208,25 @@ func TestOpenRouterStreamUsesReturnedUsageWithoutStreamOptions(t *testing.T) {
 	}
 }
 
-
 func TestChatCompletionsForwardsExplicitTemperatureForGroqAndNVIDIA(t *testing.T) {
-	for _, tc := range []struct{ provider, model string }{{"groq","qwen/qwen3.8-27b"},{"nvidia","meta/llama-3.1-8b-instruct"}} {
+	for _, tc := range []struct{ provider, model string }{{"groq", "qwen/qwen3.8-27b"}, {"nvidia", "meta/llama-3.1-8b-instruct"}} {
 		t.Run(tc.provider, func(t *testing.T) {
-			request := gemini.Request{Contents:[]gemini.Content{{Role:"user",Parts:[]gemini.Part{{Text:"hello"}}}},GenerationConfig:map[string]any{"temperature":0.3}}
-			payload, err := buildProviderRequest(tc.provider,tc.model,request,nil)
-			if err != nil { t.Fatal(err) }
-			if payload["temperature"] != 0.3 { t.Fatalf("temperature = %#v, want 0.3",payload["temperature"]) }
-			request.GenerationConfig = map[string]any{"thinkingConfig":map[string]any{"includeThoughts":false}}
-			defaultPayload, err := buildProviderRequest(tc.provider,tc.model,request,nil)
-			if err != nil { t.Fatal(err) }
-			if _, exists := defaultPayload["temperature"]; exists { t.Fatalf("unset temperature must be omitted: %#v",defaultPayload) }
+			request := gemini.Request{Contents: []gemini.Content{{Role: "user", Parts: []gemini.Part{{Text: "hello"}}}}, GenerationConfig: map[string]any{"temperature": 0.3}}
+			payload, err := buildProviderRequest(tc.provider, tc.model, request, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if payload["temperature"] != 0.3 {
+				t.Fatalf("temperature = %#v, want 0.3", payload["temperature"])
+			}
+			request.GenerationConfig = map[string]any{"thinkingConfig": map[string]any{"includeThoughts": false}}
+			defaultPayload, err := buildProviderRequest(tc.provider, tc.model, request, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, exists := defaultPayload["temperature"]; exists {
+				t.Fatalf("unset temperature must be omitted: %#v", defaultPayload)
+			}
 		})
 	}
 }

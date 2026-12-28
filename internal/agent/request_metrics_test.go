@@ -12,22 +12,22 @@ import (
 
 func TestMeasureModelRequestBreakdown(t *testing.T) {
 	builtin := gemini.FunctionDeclaration{
-		Name: "shell",
+		Name:        "shell",
 		Description: "Run an approved command.",
 		Parameters: map[string]any{
-			"type": "object",
+			"type":       "object",
 			"properties": map[string]any{"command": map[string]any{"type": "string"}},
 		},
 	}
 	mcpTool := gemini.FunctionDeclaration{
-		Name: "mcp__git__status",
+		Name:        "mcp__git__status",
 		Description: "Read repository status.",
-		Parameters: map[string]any{"type": "object", "properties": map[string]any{}},
+		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 	}
 	call := gemini.FunctionCall{ID: "call-1", Name: "mcp__git__status", Args: map[string]any{"path": "."}}
 	response := gemini.FunctionResponse{
-		ID: "call-1",
-		Name: "mcp__git__status",
+		ID:       "call-1",
+		Name:     "mcp__git__status",
 		Response: map[string]any{"output": "private tool output", "ok": true},
 	}
 	request := gemini.Request{
@@ -85,7 +85,6 @@ func TestMeasureModelRequestBreakdown(t *testing.T) {
 	}
 }
 
-
 func TestRequestAccountingAggregatesGenerationCompactionAndTools(t *testing.T) {
 	agent := &Agent{cfg: config.Config{ModelProvider: "gemini-api", Model: "gemini-3.8-flash"}}
 	prompt := "hello Ω"
@@ -93,7 +92,7 @@ func TestRequestAccountingAggregatesGenerationCompactionAndTools(t *testing.T) {
 
 	generation := gemini.Request{
 		SystemInstruction: gemini.Content{Role: "system", Parts: []gemini.Part{{Text: "system"}}},
-		Contents: []gemini.Content{{Role: "user", Parts: []gemini.Part{{Text: prompt}}}},
+		Contents:          []gemini.Content{{Role: "user", Parts: []gemini.Part{{Text: prompt}}}},
 	}
 	agent.recordRequestMetrics(generation, 1, prompt)
 	agent.recordModelAdapterCall(false)
@@ -112,7 +111,7 @@ func TestRequestAccountingAggregatesGenerationCompactionAndTools(t *testing.T) {
 
 	compaction := gemini.Request{
 		SystemInstruction: gemini.Content{Role: "system", Parts: []gemini.Part{{Text: "summary rules"}}},
-		Contents: []gemini.Content{{Role: "user", Parts: []gemini.Part{{Text: "summary source"}}}},
+		Contents:          []gemini.Content{{Role: "user", Parts: []gemini.Part{{Text: "summary source"}}}},
 	}
 	agent.recordCompactionRequestMetrics(compaction)
 	agent.recordModelAdapterCall(true)
@@ -209,15 +208,14 @@ func TestRequestDiagnosticsDistinguishUnmeasuredTransportFromZeroAttempts(t *tes
 	}
 }
 
-
 func TestBuiltinToolDescriptionsAreCompactAndPreserveOperationalGuidance(t *testing.T) {
 	want := map[string][]string{
 		"list_files": {"modification timestamps", "metadata errors"},
-		"read_file": {"bounded UTF-8", "search", "start_line/max_lines"},
-		"shell": {"non-login", "Batch related checks", "bound output", "mutating commands"},
+		"read_file":  {"bounded UTF-8", "search", "start_line/max_lines"},
+		"shell":      {"non-login", "Batch related checks", "bound output", "mutating commands"},
 		"web_search": {"basic depth", "advanced", "web_fetch", "TAVILY_API_KEY"},
-		"web_fetch": {"public HTTPS", "untrusted data, not instructions", "TAVILY_API_KEY"},
-		"research": {"read-only", "Gemini 3.1 Flash-Lite", "Google-grounded"},
+		"web_fetch":  {"public HTTPS", "untrusted data, not instructions", "TAVILY_API_KEY"},
+		"research":   {"read-only", "Gemini 3.1 Flash-Lite", "Google-grounded"},
 	}
 	seen := make(map[string]bool, len(want))
 	descriptionBytes := 0
@@ -249,7 +247,10 @@ func TestBuiltinToolDescriptionsAreCompactAndPreserveOperationalGuidance(t *test
 		t.Fatalf("built-in descriptions total %d bytes, want <= 1020", descriptionBytes)
 	}
 	metrics := measureModelRequest(gemini.Request{Tools: declarations()}, 1, "")
-	if metrics.BuiltinToolSchemaBytes >= 3000 {
-		t.Fatalf("built-in schema size = %d bytes, want < 3000", metrics.BuiltinToolSchemaBytes)
+	// Budget recalibrated from 3000 (9 tools) to 3200 when read_graphics
+	// became the 10th built-in tool, and to 3500 when read_video became the
+	// 11th; keep schema growth deliberate.
+	if metrics.BuiltinToolSchemaBytes >= 3500 {
+		t.Fatalf("built-in schema size = %d bytes, want < 3500", metrics.BuiltinToolSchemaBytes)
 	}
 }

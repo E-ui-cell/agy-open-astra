@@ -3,6 +3,7 @@
 package tui
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"os"
@@ -18,40 +19,45 @@ import (
 // Win32 console operations. Windows 7 has no VT processing mode, so writing
 // escape sequences directly would display them as literal text.
 type windowsConsoleOutput struct {
-	mu sync.Mutex
-	out syscall.Handle
-	pending []byte
-	attr uint16
-	defaultAttr uint16
+	mu             sync.Mutex
+	out            syscall.Handle
+	pending        []byte
+	attr           uint16
+	defaultAttr    uint16
 	savedX, savedY int
-	cursorVisible bool
-	closed bool
+	cursorVisible  bool
+	closed         bool
 }
 
 var (
-	winKernel32 = syscall.NewLazyDLL("kernel32.dll")
-	winSetConsoleCursorPosition = winKernel32.NewProc("SetConsoleCursorPosition")
-	winSetConsoleTextAttribute = winKernel32.NewProc("SetConsoleTextAttribute")
+	winKernel32                    = syscall.NewLazyDLL("kernel32.dll")
+	winSetConsoleCursorPosition    = winKernel32.NewProc("SetConsoleCursorPosition")
+	winSetConsoleTextAttribute     = winKernel32.NewProc("SetConsoleTextAttribute")
 	winFillConsoleOutputCharacterW = winKernel32.NewProc("FillConsoleOutputCharacterW")
-	winFillConsoleOutputAttribute = winKernel32.NewProc("FillConsoleOutputAttribute")
-	winSetConsoleCursorInfo = winKernel32.NewProc("SetConsoleCursorInfo")
-	winSetConsoleTitleW = winKernel32.NewProc("SetConsoleTitleW")
+	winFillConsoleOutputAttribute  = winKernel32.NewProc("FillConsoleOutputAttribute")
+	winSetConsoleCursorInfo        = winKernel32.NewProc("SetConsoleCursorInfo")
+	winSetConsoleTitleW            = winKernel32.NewProc("SetConsoleTitleW")
 )
 
-type winCoord struct { X, Y int16 }
-type winCursorInfo struct { Size uint32; Visible int32 }
+type winCoord struct{ X, Y int16 }
+type winCursorInfo struct {
+	Size    uint32
+	Visible int32
+}
 type winConsoleInfo struct {
-	Size winCoord
-	Cursor winCoord
-	Attributes uint16
-	Window struct { Left, Top, Right, Bottom int16 }
+	Size          winCoord
+	Cursor        winCoord
+	Attributes    uint16
+	Window        struct{ Left, Top, Right, Bottom int16 }
 	MaxWindowSize winCoord
 }
 
 func installWindowsConsoleOutput() (func(), error) {
 	// CONOUT$ bypasses stdout redirection and always addresses the console.
 	h, err := syscall.Open("CONOUT$", syscall.O_RDWR, 0)
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	// Prefer native VT output on Windows 10+; Windows 7 rejects this mode
 	// and falls through to the classic Win32 renderer below.
 	var outputMode uint32
@@ -67,11 +73,17 @@ func installWindowsConsoleOutput() (func(), error) {
 	}
 	var info winConsoleInfo
 	r, _, callErr := winKernel32.NewProc("GetConsoleScreenBufferInfo").Call(uintptr(h), uintptr(unsafePointer(&info)))
-	if r == 0 { _ = syscall.Close(h); return nil, callErr }
+	if r == 0 {
+		_ = syscall.Close(h)
+		return nil, callErr
+	}
 	pipeR, pipeW, err := os.Pipe()
-	if err != nil { _ = syscall.Close(h); return nil, err }
+	if err != nil {
+		_ = syscall.Close(h)
+		return nil, err
+	}
 	original := os.Stdout
-	renderer := &windowsConsoleOutput{out:h, attr:info.Attributes, defaultAttr:info.Attributes, cursorVisible:true}
+	renderer := &windowsConsoleOutput{out: h, attr: info.Attributes, defaultAttr: info.Attributes, cursorVisible: true}
 	os.Stdout = pipeW
 	done := make(chan struct{})
 	go func() {
@@ -98,7 +110,9 @@ func unsafePointer(p *winConsoleInfo) uintptr { return uintptr(unsafe.Pointer(p)
 func (w *windowsConsoleOutput) close() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.closed { return }
+	if w.closed {
+		return
+	}
 	w.parse(true)
 	_ = syscall.Close(w.out)
 	w.closed = true
@@ -107,29 +121,45 @@ func (w *windowsConsoleOutput) close() {
 func (w *windowsConsoleOutput) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.closed { return 0, errors.New("Windows console writer is closed") }
+	if w.closed {
+		return 0, errors.New("Windows console writer is closed")
+	}
 	w.pending = append(w.pending, p...)
 	w.parse(false)
 	return len(p), nil
 }
 
+// completeUTF8Prefix returns the byte length ending at the last complete rune.
+// utf8.FullRune is true for malformed encodings, allowing flushText to replace
+// those bytes while incomplete-but-valid tails stay buffered across writes.
+func completeUTF8Prefix(b []byte) int {
+	for offset := 0; offset < len(b); {
+		if !utf8.FullRune(b[offset:]) {
+			return offset
+		}
+		_, size := utf8.DecodeRune(b[offset:])
+		if size == 0 {
+			return offset
+		}
+		offset += size
+	}
+	return len(b)
+}
+
 func (w *windowsConsoleOutput) parse(final bool) {
 	for len(w.pending) > 0 {
-		i := strings.IndexByte(string(w.pending), 0x1b)
+		i := bytes.IndexByte(w.pending, 0x1b)
 		if i < 0 {
 			if final {
 				w.flushText(w.pending)
 				w.pending = nil
 				return
 			}
-			if !utf8.FullRune(w.pending) {
-				n := len(w.pending)
-				for n > 0 && !utf8.RuneStart(w.pending[n-1]) {
-					n--
-				}
-				if n > 0 {
-					w.flushText(w.pending[:n])
-					w.pending = w.pending[n:]
+			complete := completeUTF8Prefix(w.pending)
+			if complete < len(w.pending) {
+				if complete > 0 {
+					w.flushText(w.pending[:complete])
+					w.pending = w.pending[complete:]
 				}
 				return
 			}
@@ -142,7 +172,9 @@ func (w *windowsConsoleOutput) parse(final bool) {
 			w.pending = w.pending[i:]
 		}
 		if len(w.pending) < 2 {
-			if final { w.pending = nil }
+			if final {
+				w.pending = nil
+			}
 			return
 		}
 		switch w.pending[1] {
@@ -155,7 +187,9 @@ func (w *windowsConsoleOutput) parse(final bool) {
 				}
 			}
 			if end < 0 {
-				if final { w.pending = nil }
+				if final {
+					w.pending = nil
+				}
 				return
 			}
 			w.handleCSI(string(w.pending[2:end]), rune(w.pending[end]))
@@ -173,7 +207,9 @@ func (w *windowsConsoleOutput) parse(final bool) {
 				}
 			}
 			if end < 0 {
-				if final { w.pending = nil }
+				if final {
+					w.pending = nil
+				}
 				return
 			}
 			w.handleOSC(string(w.pending[2:end]))
@@ -185,19 +221,23 @@ func (w *windowsConsoleOutput) parse(final bool) {
 }
 
 func (w *windowsConsoleOutput) flushText(b []byte) {
-	if len(b)==0 { return }
-	s:=strings.ToValidUTF8(string(b),"�")
-	s=strings.ReplaceAll(s,"\r\n","\n")
-	s=strings.ReplaceAll(s,"\n","\r\n")
-	runes:=[]rune(s)
-	u:=utf16.Encode(runes)
-	if len(u)==0 { return }
+	if len(b) == 0 {
+		return
+	}
+	s := strings.ToValidUTF8(string(b), "�")
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\n", "\r\n")
+	runes := []rune(s)
+	u := utf16.Encode(runes)
+	if len(u) == 0 {
+		return
+	}
 	var written uint32
-	_ = syscall.WriteConsole(w.out,&u[0],uint32(len(u)),&written,nil)
+	_ = syscall.WriteConsole(w.out, &u[0], uint32(len(u)), &written, nil)
 }
 func (w *windowsConsoleOutput) info() winConsoleInfo {
 	var v winConsoleInfo
-	_,_,_=winKernel32.NewProc("GetConsoleScreenBufferInfo").Call(uintptr(w.out),unsafePointer(&v))
+	_, _, _ = winKernel32.NewProc("GetConsoleScreenBufferInfo").Call(uintptr(w.out), unsafePointer(&v))
 	return v
 }
 func (w *windowsConsoleOutput) cursor(x, y int) {
@@ -205,10 +245,18 @@ func (w *windowsConsoleOutput) cursor(x, y int) {
 	w.cursorBuffer(x+int(v.Window.Left), y+int(v.Window.Top), v)
 }
 func (w *windowsConsoleOutput) cursorBuffer(x, y int, v winConsoleInfo) {
-	if x < 0 { x = 0 }
-	if y < 0 { y = 0 }
-	if x >= int(v.Size.X) { x = int(v.Size.X)-1 }
-	if y >= int(v.Size.Y) { y = int(v.Size.Y)-1 }
+	if x < 0 {
+		x = 0
+	}
+	if y < 0 {
+		y = 0
+	}
+	if x >= int(v.Size.X) {
+		x = int(v.Size.X) - 1
+	}
+	if y >= int(v.Size.Y) {
+		y = int(v.Size.Y) - 1
+	}
 	_, _, _ = winSetConsoleCursorPosition.Call(uintptr(w.out), uintptr(uint16(x))|uintptr(uint16(y))<<16)
 }
 func (w *windowsConsoleOutput) fillLine(mode int) {
@@ -282,23 +330,27 @@ func (w *windowsConsoleOutput) clearScreen(mode int) {
 		}
 	}
 }
-func (w *windowsConsoleOutput) fillRect(x,y,count int) {
-	if count<=0{return}; pos:=uintptr(uint16(x))|uintptr(uint16(y))<<16; var n uint32
-	_,_,_=winFillConsoleOutputCharacterW.Call(uintptr(w.out),uintptr(' '),uintptr(count),pos,uintptr(unsafe.Pointer(&n)))
-	_,_,_=winFillConsoleOutputAttribute.Call(uintptr(w.out),uintptr(w.attr),uintptr(count),pos,uintptr(unsafe.Pointer(&n)))
+func (w *windowsConsoleOutput) fillRect(x, y, count int) {
+	if count <= 0 {
+		return
+	}
+	pos := uintptr(uint16(x)) | uintptr(uint16(y))<<16
+	var n uint32
+	_, _, _ = winFillConsoleOutputCharacterW.Call(uintptr(w.out), uintptr(' '), uintptr(count), pos, uintptr(unsafe.Pointer(&n)))
+	_, _, _ = winFillConsoleOutputAttribute.Call(uintptr(w.out), uintptr(w.attr), uintptr(count), pos, uintptr(unsafe.Pointer(&n)))
 }
 func ansiColor(n int) uint16 {
 	n &= 15
 	// ANSI RGB bit order differs from the Win32 BGR attribute bit order.
-	m:=[]uint16{0,4,2,6,1,5,3,7,8,12,10,14,9,13,11,15}
+	m := []uint16{0, 4, 2, 6, 1, 5, 3, 7, 8, 12, 10, 14, 9, 13, 11, 15}
 	return m[n]
 }
 func nearestConsoleColor(r, g, b int) uint16 {
 	palette := [][3]int{
-		{0,0,0},{128,0,0},{0,128,0},{128,128,0},
-		{0,0,128},{128,0,128},{0,128,128},{192,192,192},
-		{128,128,128},{255,0,0},{0,255,0},{255,255,0},
-		{0,0,255},{255,0,255},{0,255,255},{255,255,255},
+		{0, 0, 0}, {128, 0, 0}, {0, 128, 0}, {128, 128, 0},
+		{0, 0, 128}, {128, 0, 128}, {0, 128, 128}, {192, 192, 192},
+		{128, 128, 128}, {255, 0, 0}, {0, 255, 0}, {255, 255, 0},
+		{0, 0, 255}, {255, 0, 255}, {0, 255, 255}, {255, 255, 255},
 	}
 	best, bestDistance := 0, int(^uint(0)>>1)
 	for i, color := range palette {
@@ -311,88 +363,171 @@ func nearestConsoleColor(r, g, b int) uint16 {
 	return ansiColor(best)
 }
 func xtermColor(index int) uint16 {
-	if index < 16 { return ansiColor(index) }
-	if index > 255 { index = 255 }
+	if index < 16 {
+		return ansiColor(index)
+	}
+	if index > 255 {
+		index = 255
+	}
 	if index < 232 {
 		n := index - 16
-		level := func(v int) int { if v == 0 { return 0 }; return 55 + 40*v }
+		level := func(v int) int {
+			if v == 0 {
+				return 0
+			}
+			return 55 + 40*v
+		}
 		return nearestConsoleColor(level(n/36), level((n/6)%6), level(n%6))
 	}
 	gray := 8 + (index-232)*10
 	return nearestConsoleColor(gray, gray, gray)
 }
 func (w *windowsConsoleOutput) setSGR(parts []int) {
-	if len(parts)==0 {parts=[]int{0}}
-	for i:=0;i<len(parts);i++ {
-		n:=parts[i]
+	if len(parts) == 0 {
+		parts = []int{0}
+	}
+	for i := 0; i < len(parts); i++ {
+		n := parts[i]
 		switch {
-		case n==0: w.attr=w.defaultAttr
-		case n==1: w.attr|=0x08
-		case n==2: w.attr&^=0x08
-		case n==4: // classic console has no underline attribute
-		case n==7: w.attr=(w.attr&0x88)|((w.attr&0x07)<<4)|((w.attr&0x70)>>4)
-		case n==27: w.attr=(w.attr&0x88)|((w.attr&0x07)<<4)|((w.attr&0x70)>>4)
-		case n==22: w.attr&^=0x08
-		case n>=30&&n<=37: w.attr=(w.attr&0xf0)|ansiColor(n-30)
-		case n>=90&&n<=97: w.attr=(w.attr&0xf0)|ansiColor(n-90+8)
-		case n>=40&&n<=47: w.attr=(w.attr&0x0f)|(ansiColor(n-40)<<4)
-		case n>=100&&n<=107: w.attr=(w.attr&0x0f)|(ansiColor(n-100+8)<<4)
-		case n==39: w.attr=(w.attr&0xf0)|(w.defaultAttr&0x0f)
-		case n==49: w.attr=(w.attr&0x0f)|(w.defaultAttr&0xf0)
-		case (n==38||n==48)&&i+2<len(parts)&&parts[i+1]==5:
-			c:=xtermColor(parts[i+2]);i+=2
-			if n==38 {w.attr=(w.attr&0xf0)|c} else {w.attr=(w.attr&0x0f)|(c<<4)}
-		case (n==38||n==48)&&i+4<len(parts)&&parts[i+1]==2:
-			c:=nearestConsoleColor(parts[i+2],parts[i+3],parts[i+4]);i+=4
-			if n==38 {w.attr=(w.attr&0xf0)|c} else {w.attr=(w.attr&0x0f)|(c<<4)}
+		case n == 0:
+			w.attr = w.defaultAttr
+		case n == 1:
+			w.attr |= 0x08
+		case n == 2:
+			w.attr &^= 0x08
+		case n == 4: // classic console has no underline attribute
+		case n == 7:
+			w.attr = (w.attr & 0x88) | ((w.attr & 0x07) << 4) | ((w.attr & 0x70) >> 4)
+		case n == 27:
+			w.attr = (w.attr & 0x88) | ((w.attr & 0x07) << 4) | ((w.attr & 0x70) >> 4)
+		case n == 22:
+			w.attr &^= 0x08
+		case n >= 30 && n <= 37:
+			w.attr = (w.attr & 0xf0) | ansiColor(n-30)
+		case n >= 90 && n <= 97:
+			w.attr = (w.attr & 0xf0) | ansiColor(n-90+8)
+		case n >= 40 && n <= 47:
+			w.attr = (w.attr & 0x0f) | (ansiColor(n-40) << 4)
+		case n >= 100 && n <= 107:
+			w.attr = (w.attr & 0x0f) | (ansiColor(n-100+8) << 4)
+		case n == 39:
+			w.attr = (w.attr & 0xf0) | (w.defaultAttr & 0x0f)
+		case n == 49:
+			w.attr = (w.attr & 0x0f) | (w.defaultAttr & 0xf0)
+		case (n == 38 || n == 48) && i+2 < len(parts) && parts[i+1] == 5:
+			c := xtermColor(parts[i+2])
+			i += 2
+			if n == 38 {
+				w.attr = (w.attr & 0xf0) | c
+			} else {
+				w.attr = (w.attr & 0x0f) | (c << 4)
+			}
+		case (n == 38 || n == 48) && i+4 < len(parts) && parts[i+1] == 2:
+			c := nearestConsoleColor(parts[i+2], parts[i+3], parts[i+4])
+			i += 4
+			if n == 38 {
+				w.attr = (w.attr & 0xf0) | c
+			} else {
+				w.attr = (w.attr & 0x0f) | (c << 4)
+			}
 		}
 	}
-	_,_,_=winSetConsoleTextAttribute.Call(uintptr(w.out),uintptr(w.attr))
+	_, _, _ = winSetConsoleTextAttribute.Call(uintptr(w.out), uintptr(w.attr))
 }
 func parseParams(s string) []int {
-	if s=="" {return []int{0}}
-	parts:=strings.Split(s,";"); out:=make([]int,0,len(parts))
-	for _,p:=range parts { if p=="" {out=append(out,0);continue}; n:=0; for _,r:=range p {if r<'0'||r>'9'{n=0;break};n=n*10+int(r-'0')};out=append(out,n) }
+	if s == "" {
+		return []int{0}
+	}
+	parts := strings.Split(s, ";")
+	out := make([]int, 0, len(parts))
+	for _, p := range parts {
+		if p == "" {
+			out = append(out, 0)
+			continue
+		}
+		n := 0
+		for _, r := range p {
+			if r < '0' || r > '9' {
+				n = 0
+				break
+			}
+			n = n*10 + int(r-'0')
+		}
+		out = append(out, n)
+	}
 	return out
 }
-func param(p []int,i,def int) int {if i>=len(p)||p[i]==0{return def};return p[i]}
+func param(p []int, i, def int) int {
+	if i >= len(p) || p[i] == 0 {
+		return def
+	}
+	return p[i]
+}
 func (w *windowsConsoleOutput) handleCSI(raw string, final rune) {
-	private:=strings.HasPrefix(raw,"?")||strings.HasPrefix(raw,">")||strings.HasPrefix(raw,"<")
-	if private {raw=raw[1:]}
-	p:=parseParams(raw); a:=param(p,0,1)
+	private := strings.HasPrefix(raw, "?") || strings.HasPrefix(raw, ">") || strings.HasPrefix(raw, "<")
+	if private {
+		raw = raw[1:]
+	}
+	p := parseParams(raw)
+	a := param(p, 0, 1)
 	v := w.info()
 	switch final {
-	case 'm':w.setSGR(p)
-	case 'H','f':w.cursor(param(p,1,1)-1,param(p,0,1)-1)
-	case 'A':w.cursor(int(v.Cursor.X)-int(v.Window.Left),int(v.Cursor.Y)-int(v.Window.Top)-a)
-	case 'B':w.cursor(int(v.Cursor.X)-int(v.Window.Left),int(v.Cursor.Y)-int(v.Window.Top)+a)
-	case 'C':w.cursor(int(v.Cursor.X)-int(v.Window.Left)+a,int(v.Cursor.Y)-int(v.Window.Top))
-	case 'D':w.cursor(int(v.Cursor.X)-int(v.Window.Left)-a,int(v.Cursor.Y)-int(v.Window.Top))
-	case 'G':w.cursor(a-1,int(v.Cursor.Y)-int(v.Window.Top))
-	case 'd':w.cursor(int(v.Cursor.X)-int(v.Window.Left),a-1)
-	case 'E':w.cursor(0,int(v.Cursor.Y)-int(v.Window.Top)+a)
-	case 'F':w.cursor(0,int(v.Cursor.Y)-int(v.Window.Top)-a)
-	case 'K':w.fillLine(param(p,0,0))
-	case 'J':w.clearScreen(param(p,0,0))
+	case 'm':
+		w.setSGR(p)
+	case 'H', 'f':
+		w.cursor(param(p, 1, 1)-1, param(p, 0, 1)-1)
+	case 'A':
+		w.cursor(int(v.Cursor.X)-int(v.Window.Left), int(v.Cursor.Y)-int(v.Window.Top)-a)
+	case 'B':
+		w.cursor(int(v.Cursor.X)-int(v.Window.Left), int(v.Cursor.Y)-int(v.Window.Top)+a)
+	case 'C':
+		w.cursor(int(v.Cursor.X)-int(v.Window.Left)+a, int(v.Cursor.Y)-int(v.Window.Top))
+	case 'D':
+		w.cursor(int(v.Cursor.X)-int(v.Window.Left)-a, int(v.Cursor.Y)-int(v.Window.Top))
+	case 'G':
+		w.cursor(a-1, int(v.Cursor.Y)-int(v.Window.Top))
+	case 'd':
+		w.cursor(int(v.Cursor.X)-int(v.Window.Left), a-1)
+	case 'E':
+		w.cursor(0, int(v.Cursor.Y)-int(v.Window.Top)+a)
+	case 'F':
+		w.cursor(0, int(v.Cursor.Y)-int(v.Window.Top)-a)
+	case 'K':
+		w.fillLine(param(p, 0, 0))
+	case 'J':
+		w.clearScreen(param(p, 0, 0))
 	case 's':
 		// Save viewport-relative coordinates because CSI u restores through
 		// cursor(), which also expects viewport-relative coordinates. Keeping
 		// absolute buffer coordinates here adds the scrollback offset twice.
 		w.savedX = int(v.Cursor.X) - int(v.Window.Left)
 		w.savedY = int(v.Cursor.Y) - int(v.Window.Top)
-	case 'u':w.cursor(w.savedX,w.savedY)
-	case 'h','l':
-		if private && len(p)>0 && p[0]==25 {w.setCursorVisible(final=='h')}
-		if private && len(p)>0 && p[0]==1049 && final=='h' {w.clearScreen(2);w.cursor(0,0)}
+	case 'u':
+		w.cursor(w.savedX, w.savedY)
+	case 'h', 'l':
+		if private && len(p) > 0 && p[0] == 25 {
+			w.setCursorVisible(final == 'h')
+		}
+		if private && len(p) > 0 && p[0] == 1049 && final == 'h' {
+			w.clearScreen(2)
+			w.cursor(0, 0)
+		}
 	}
 }
 func (w *windowsConsoleOutput) setCursorVisible(show bool) {
-	v:=winCursorInfo{Size:25,Visible:0};if show {v.Visible=1}
-	_,_,_=winSetConsoleCursorInfo.Call(uintptr(w.out),unsafePointerCursor(&v))
+	v := winCursorInfo{Size: 25, Visible: 0}
+	if show {
+		v.Visible = 1
+	}
+	_, _, _ = winSetConsoleCursorInfo.Call(uintptr(w.out), unsafePointerCursor(&v))
 }
-func unsafePointerCursor(p *winCursorInfo) uintptr {return uintptr(unsafe.Pointer(p))}
+func unsafePointerCursor(p *winCursorInfo) uintptr { return uintptr(unsafe.Pointer(p)) }
 func (w *windowsConsoleOutput) handleOSC(s string) {
-	if strings.HasPrefix(s,"0;")||strings.HasPrefix(s,"2;") {
-		title:=s[2:];u,err:=syscall.UTF16PtrFromString(title);if err==nil {_,_,_=winSetConsoleTitleW.Call(uintptr(unsafe.Pointer(u)))}
+	if strings.HasPrefix(s, "0;") || strings.HasPrefix(s, "2;") {
+		title := s[2:]
+		u, err := syscall.UTF16PtrFromString(title)
+		if err == nil {
+			_, _, _ = winSetConsoleTitleW.Call(uintptr(unsafe.Pointer(u)))
+		}
 	}
 }

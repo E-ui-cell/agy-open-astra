@@ -13,12 +13,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -26,8 +25,8 @@ var (
 	// Antigravity's installed-app OAuth client is published by the product.
 	// Keep it source-obfuscated so GitHub secret scanning does not classify the
 	// public desktop client credentials as user secrets.
-	EmbeddedClientID     = string([]byte{49,48,55,49,48,48,54,48,54,48,53,57,49,45,116,109,104,115,115,105,110,50,104,50,49,108,99,114,101,50,51,53,118,116,111,108,111,106,104,52,103,52,48,51,101,112,46,97,112,112,115,46,103,111,111,103,108,101,117,115,101,114,99,111,110,116,101,110,116,46,99,111,109})
-	EmbeddedClientSecret = string([]byte{71,79,67,83,80,88,45,75,53,56,70,87,82,52,56,54,76,100,76,74,49,109,76,66,56,115,88,67,52,122,54,113,68,65,102})
+	EmbeddedClientID     = string([]byte{49, 48, 55, 49, 48, 48, 54, 48, 54, 48, 53, 57, 49, 45, 116, 109, 104, 115, 115, 105, 110, 50, 104, 50, 49, 108, 99, 114, 101, 50, 51, 53, 118, 116, 111, 108, 111, 106, 104, 52, 103, 52, 48, 51, 101, 112, 46, 97, 112, 112, 115, 46, 103, 111, 111, 103, 108, 101, 117, 115, 101, 114, 99, 111, 110, 116, 101, 110, 116, 46, 99, 111, 109})
+	EmbeddedClientSecret = string([]byte{71, 79, 67, 83, 80, 88, 45, 75, 53, 56, 70, 87, 82, 52, 56, 54, 76, 100, 76, 74, 49, 109, 76, 66, 56, 115, 88, 67, 52, 122, 54, 113, 68, 65, 102})
 )
 
 const (
@@ -58,9 +57,9 @@ type tokenPayload struct {
 }
 
 type tokenFile struct {
-	AuthMethod string        `json:"auth_method"`
-	Token      tokenPayload  `json:"token"`
-	Email      string        `json:"email,omitempty"`
+	AuthMethod        string       `json:"auth_method"`
+	Token             tokenPayload `json:"token"`
+	Email             string       `json:"email,omitempty"`
 	environmentSource bool
 }
 
@@ -87,8 +86,8 @@ func WrapNetworkError(operation string, err error) error {
 }
 
 type Manager struct {
-	mu sync.Mutex
-	envToken *tokenFile
+	mu              sync.Mutex
+	envToken        *tokenFile
 	envRefreshToken string
 }
 
@@ -259,7 +258,7 @@ func (m *Manager) refresh(ctx context.Context, t *tokenFile) (string, error) {
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := oauthHTTPClient.Do(req)
 	if err != nil {
 		return "", WrapNetworkError("Antigravity OAuth refresh", err)
 	}
@@ -294,14 +293,18 @@ func (m *Manager) refresh(ctx context.Context, t *tokenFile) (string, error) {
 	return t.Token.AccessToken, nil
 }
 
-func (m *Manager) fetchUserInfo(ctx context.Context, accessToken string) (struct{ Email string `json:"email"` }, error) {
-	var profile struct{ Email string `json:"email"` }
+func (m *Manager) fetchUserInfo(ctx context.Context, accessToken string) (struct {
+	Email string `json:"email"`
+}, error) {
+	var profile struct {
+		Email string `json:"email"`
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, userInfoURI, nil)
 	if err != nil {
 		return profile, err
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := oauthHTTPClient.Do(req)
 	if err != nil {
 		return profile, WrapNetworkError("Google user-info request", err)
 	}
@@ -344,8 +347,8 @@ func (m *Manager) load() (tokenFile, error) {
 		m.envRefreshToken = refreshToken
 		m.envToken = nil
 		return tokenFile{
-			AuthMethod: "consumer",
-			Token: tokenPayload{RefreshToken: refreshToken},
+			AuthMethod:        "consumer",
+			Token:             tokenPayload{RefreshToken: refreshToken},
 			environmentSource: true,
 		}, nil
 	}
@@ -412,18 +415,6 @@ func randomString(n int) (string, error) {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(b), nil
-}
-
-func openBrowser(target string) error {
-	for _, cmd := range []string{"xdg-open", "gio", "sensible-browser"} {
-		if _, err := exec.LookPath(cmd); err != nil {
-			continue
-		}
-		if err := exec.Command(cmd, target).Start(); err == nil {
-			return nil
-		}
-	}
-	return errors.New("browser launcher not found")
 }
 
 func isSSHSession() bool {

@@ -7,8 +7,11 @@ import (
 
 func TestHotkeyDefaultsAndCtrlMAlias(t *testing.T) {
 	cfg := defaults()
-	if got := DefaultHotkeys()["openShell"]; got != "CTRL-O" {
-		t.Fatalf("openShell default = %q", got)
+	if got := DefaultHotkeys()["toggleDetails"]; got != "CTRL-O" {
+		t.Fatalf("toggleDetails default = %q, want CTRL-O", got)
+	}
+	if got := DefaultHotkeys()["openShell"]; got != "ALT-S" {
+		t.Fatalf("openShell default = %q, want ALT-S", got)
 	}
 	if got := DefaultHotkeys()["toggleTrajectory"]; got != "ALT-O" {
 		t.Fatalf("trajectory default = %q", got)
@@ -60,12 +63,27 @@ func TestHotkeysSettingRoundTripsRemapsAndUnbinds(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := ResolveHotkey(cfg, "ALT-S"); got != "CTRL-O" {
-		t.Fatalf("remapped shell binding resolves to %q, want CTRL-O action", got)
+		t.Fatalf("remapped shell binding resolves to %q, want shell action", got)
 	}
-	if got := ResolveHotkey(cfg, "CTRL-O"); got != "HOTKEY-UNBOUND" {
-		t.Fatalf("old shell shortcut resolves to %q, want unbound", got)
+	if got := ResolveHotkey(cfg, "CTRL-O"); got != "TOGGLE-DETAILS" {
+		t.Fatalf("Ctrl+O resolves to %q, want fold/unfold action", got)
 	}
 	if got := ResolveHotkey(cfg, "ALT-O"); got != "HOTKEY-UNBOUND" {
 		t.Fatalf("cleared trajectory shortcut resolves to %q, want unbound", got)
+	}
+}
+
+func TestLegacyCtrlOOpenShellBindingMovesToAltS(t *testing.T) {
+	cfg := defaults()
+	cfg.Hotkeys = map[string]string{"openShell": "CTRL-O"}
+	bindings := EffectiveHotkeys(cfg)
+	if bindings["toggleDetails"] != "CTRL-O" || bindings["openShell"] != "ALT-S" {
+		t.Fatalf("legacy bindings = %#v, want fold=CTRL-O and shell=ALT-S", bindings)
+	}
+	if got := ResolveHotkey(cfg, "CTRL-O"); got != "TOGGLE-DETAILS" {
+		t.Fatalf("legacy Ctrl+O resolves to %q, want fold/unfold", got)
+	}
+	if got := ResolveHotkey(cfg, "ALT-S"); got != "CTRL-O" {
+		t.Fatalf("migrated shell binding resolves to %q, want shell action", got)
 	}
 }

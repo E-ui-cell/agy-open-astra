@@ -20,36 +20,38 @@ const (
 )
 
 type Definition struct {
-	Name             string   `json:"name"`
-	Description      string   `json:"description"`
-	Instructions     string   `json:"instructions"`
-	AllowedTools     []string `json:"allowedTools"`
-	PermissionMode   string   `json:"permissionMode"`
-	Provider         string   `json:"provider,omitempty"`
-	Model            string   `json:"model,omitempty"`
-	SearchMode       string   `json:"searchMode,omitempty"`
-	Effort           string   `json:"effort,omitempty"`
-	WorkspaceSubdir  string   `json:"workspaceSubdir,omitempty"`
-	MaxConcurrent    int      `json:"maxConcurrent,omitempty"`
-	MaxTurns         int      `json:"maxTurns,omitempty"`
-	MaxToolCalls     int      `json:"maxToolCalls,omitempty"`
-	MaxRunSeconds    int      `json:"maxRunSeconds,omitempty"`
-	MaxOutputBytes   int      `json:"maxOutputBytes,omitempty"`
+	Name            string   `json:"name"`
+	Description     string   `json:"description"`
+	Instructions    string   `json:"instructions"`
+	AllowedTools    []string `json:"allowedTools"`
+	PermissionMode  string   `json:"permissionMode"`
+	Provider        string   `json:"provider,omitempty"`
+	Model           string   `json:"model,omitempty"`
+	SearchMode      string   `json:"searchMode,omitempty"`
+	Effort          string   `json:"effort,omitempty"`
+	WorkspaceSubdir string   `json:"workspaceSubdir,omitempty"`
+	MaxConcurrent   int      `json:"maxConcurrent,omitempty"`
+	MaxTurns        int      `json:"maxTurns,omitempty"`
+	MaxToolCalls    int      `json:"maxToolCalls,omitempty"`
+	MaxRunSeconds   int      `json:"maxRunSeconds,omitempty"`
+	MaxOutputBytes  int      `json:"maxOutputBytes,omitempty"`
 }
 
 var knownTools = map[string]bool{
-	"list_files": true,
-	"read_file":  true,
-	"search":            true,
-	"read_tool_output":  true,
+	"list_files":         true,
+	"read_file":          true,
+	"read_graphics":      true,
+	"read_video":         true,
+	"search":             true,
+	"read_tool_output":   true,
 	"search_tool_output": true,
-	"write_file":        true,
-	"edit_file":  true,
-	"shell":      true,
-	"web_search": true,
-	"web_fetch":  true,
-	"research":   true,
-	"mcp":        true,
+	"write_file":         true,
+	"edit_file":          true,
+	"shell":              true,
+	"web_search":         true,
+	"web_fetch":          true,
+	"research":           true,
+	"mcp":                true,
 }
 
 func ConfigDir() (string, error) {

@@ -155,140 +155,143 @@ type SafetySetting struct {
 }
 
 type ApprovalRule struct {
-	Tool         string `json:"tool"`
+	Tool          string `json:"tool"`
 	CommandPrefix string `json:"commandPrefix"`
 }
 
 const (
-	currentConfigVersion = 7
-	defaultMaxTurns       = 0
-	DefaultMaxWorkers     = 3
-	MaxTeamWorkers        = 4
-	defaultMaxToolCalls   = 0
-	defaultMaxRunSeconds  = 0
-	legacyDefaultMaxTurns = 12
+	currentConfigVersion               = 7
+	defaultMaxTurns                    = 0
+	DefaultMaxWorkers                  = 3
+	MaxTeamWorkers                     = 4
+	defaultMaxToolCalls                = 0
+	defaultMaxRunSeconds               = 0
+	legacyDefaultMaxTurns              = 12
 	legacyDefaultNVIDIAMaxOutputTokens = 2048
-	DefaultLocalModelBaseURL = "http://127.0.0.1:11434/v1"
-	DefaultNVIDIARPM = 38
-	DefaultNVIDIAMaxOutputTokens = 32768
-	DefaultNVIDIAMaxBackoffSeconds = 30
+	DefaultLocalModelBaseURL           = "http://127.0.0.1:11434/v1"
+	DefaultNVIDIARPM                   = 38
+	DefaultNVIDIAMaxOutputTokens       = 32768
+	DefaultNVIDIAMaxBackoffSeconds     = 30
 )
 
 type Config struct {
-	ConfigVersion          int    `json:"configVersion,omitempty"`
-	SessionCompression      string `json:"sessionCompression,omitempty"`
-	AgentRole              string `json:"agentRole,omitempty"`
-	ModelProvider          string `json:"modelProvider"`
-	ModelBaseURL           string `json:"modelBaseURL,omitempty"`
-	Model                  string `json:"model"`
-	ModelFilters           map[string]string        `json:"modelFilters,omitempty"`
-	ModelSearchModes       map[string]string        `json:"modelSearchModes,omitempty"`
-	MCPServers             []MCPServerConfig         `json:"mcpServers,omitempty"`
-	MCPEnabled             bool                       `json:"mcpEnabled,omitempty"`
-	Hotkeys                map[string]string `json:"hotkeys,omitempty"`
-	GroqRPM                int `json:"groqRPM"`
-	GroqRPD                int `json:"groqRPD"`
-	GroqITPM               int `json:"groqITPM"`
-	GroqOTPM               int `json:"groqOTPM"`
-	GroqTPM                int `json:"groqTPM"`
-	GroqTPD                int `json:"groqTPD"`
-	GroqMaxOutputTokens    int `json:"groqMaxOutputTokens"`
-	GroqRetryOn429         bool `json:"groqRetryOn429"`
-	GroqMaxBackoff         int `json:"groqMaxBackoff"`
-	NVIDIARPM              int               `json:"nvidiaRPM"`
-	NVIDIATPM              int               `json:"nvidiaTPM"`
-	NVIDIAMaxOutputTokens  int               `json:"nvidiaMaxOutputTokens"`
-	NVIDIARetryOn429       bool              `json:"nvidiaRetryOn429"`
-	NVIDIAMaxBackoff       int               `json:"nvidiaMaxBackoff"`
-	MaxTurns               int    `json:"maxTurns"`
-	MaxToolCalls           int    `json:"maxToolCalls"`
-	MaxRunSeconds          int    `json:"maxRunSeconds"`
-	MaxWorkers              int    `json:"maxWorkers"`
-	ContextWindowTokens        int    `json:"contextWindowTokens,omitempty"`
-	ContextOutputReserveTokens int    `json:"contextOutputReserveTokens,omitempty"`
-	ContextSafetyHeadroomTokens int    `json:"contextSafetyHeadroomTokens,omitempty"`
-	ApprovalMode           string `json:"approvalMode"`
-	ApprovalRules          []ApprovalRule `json:"approvalRules"`
-	Theme                  string `json:"theme"`
-	WebBackground          string `json:"webBackground,omitempty"`
-	WebForeground          string `json:"webForeground,omitempty"`
-	WebAccent              string `json:"webAccent,omitempty"`
-	WebFont                string `json:"webFont,omitempty"`
-	WebCodeFont            string `json:"webCodeFont,omitempty"`
-	ColorScheme            string `json:"colorScheme,omitempty"`
-	AltScreenMode          string `json:"altScreenMode,omitempty"`
-	StreamingMode           string `json:"streamingMode,omitempty"`
-	Notifications          bool   `json:"notifications,omitempty"`
-	ShowTips               bool   `json:"showTips,omitempty"`
-	Verbosity              string `json:"verbosity,omitempty"`
-	RunningLightSpeed      string `json:"runningLightSpeed,omitempty"`
-	ShowStatus             bool   `json:"showStatus,omitempty"`
-	Trajectory             bool   `json:"trajectory,omitempty"`
-	MouseMode              bool   `json:"mouseMode,omitempty"`
-	Editor                 string `json:"editor,omitempty"`
-	EditorMode             string `json:"editorMode,omitempty"`
-	EnableTerminalSandbox  bool   `json:"enableTerminalSandbox,omitempty"`
-	AllowNonWorkspaceAccess bool  `json:"allowNonWorkspaceAccess,omitempty"`
-	Effort                 string   `json:"effort"`
-	Temperature            *float64 `json:"temperature,omitempty"`
-	VerboseTools           bool     `json:"verboseTools"`
-	VerboseNVIDIA          bool     `json:"verboseNVIDIA"`
-	VerboseGemini          bool     `json:"verboseGemini"`
-	ShowThoughts           bool     `json:"showThoughts,omitempty"`
-	GoogleSearchGrounding  bool     `json:"googleSearchGrounding,omitempty"` // legacy migration only
+	ConfigVersion               int               `json:"configVersion,omitempty"`
+	SessionCompression          string            `json:"sessionCompression,omitempty"`
+	AgentRole                   string            `json:"agentRole,omitempty"`
+	ModelProvider               string            `json:"modelProvider"`
+	ModelBaseURL                string            `json:"modelBaseURL,omitempty"`
+	Model                       string            `json:"model"`
+	ModelFilters                map[string]string `json:"modelFilters,omitempty"`
+	ModelSearchModes            map[string]string `json:"modelSearchModes,omitempty"`
+	MCPServers                  []MCPServerConfig `json:"mcpServers,omitempty"`
+	MCPEnabled                  bool              `json:"mcpEnabled,omitempty"`
+	Hotkeys                     map[string]string `json:"hotkeys,omitempty"`
+	GroqRPM                     int               `json:"groqRPM"`
+	GroqRPD                     int               `json:"groqRPD"`
+	GroqITPM                    int               `json:"groqITPM"`
+	GroqOTPM                    int               `json:"groqOTPM"`
+	GroqTPM                     int               `json:"groqTPM"`
+	GroqTPD                     int               `json:"groqTPD"`
+	GroqMaxOutputTokens         int               `json:"groqMaxOutputTokens"`
+	GroqRetryOn429              bool              `json:"groqRetryOn429"`
+	GroqMaxBackoff              int               `json:"groqMaxBackoff"`
+	NVIDIARPM                   int               `json:"nvidiaRPM"`
+	NVIDIATPM                   int               `json:"nvidiaTPM"`
+	NVIDIAMaxOutputTokens       int               `json:"nvidiaMaxOutputTokens"`
+	NVIDIARetryOn429            bool              `json:"nvidiaRetryOn429"`
+	NVIDIAMaxBackoff            int               `json:"nvidiaMaxBackoff"`
+	MaxTurns                    int               `json:"maxTurns"`
+	MaxToolCalls                int               `json:"maxToolCalls"`
+	MaxRunSeconds               int               `json:"maxRunSeconds"`
+	MaxWorkers                  int               `json:"maxWorkers"`
+	ContextWindowTokens         int               `json:"contextWindowTokens,omitempty"`
+	ContextOutputReserveTokens  int               `json:"contextOutputReserveTokens,omitempty"`
+	ContextSafetyHeadroomTokens int               `json:"contextSafetyHeadroomTokens,omitempty"`
+	ApprovalMode                string            `json:"approvalMode"`
+	ApprovalRules               []ApprovalRule    `json:"approvalRules"`
+	Theme                       string            `json:"theme"`
+	WebBackground               string            `json:"webBackground,omitempty"`
+	WebForeground               string            `json:"webForeground,omitempty"`
+	WebAccent                   string            `json:"webAccent,omitempty"`
+	WebFont                     string            `json:"webFont,omitempty"`
+	WebCodeFont                 string            `json:"webCodeFont,omitempty"`
+	ColorScheme                 string            `json:"colorScheme,omitempty"`
+	AltScreenMode               string            `json:"altScreenMode,omitempty"`
+	StreamingMode               string            `json:"streamingMode,omitempty"`
+	Notifications               bool              `json:"notifications,omitempty"`
+	ShowTips                    bool              `json:"showTips,omitempty"`
+	Verbosity                   string            `json:"verbosity,omitempty"`
+	RunningLightSpeed           string            `json:"runningLightSpeed,omitempty"`
+	ShowStatus                  bool              `json:"showStatus,omitempty"`
+	Trajectory                  bool              `json:"trajectory,omitempty"`
+	MouseMode                   bool              `json:"mouseMode,omitempty"`
+	Editor                      string            `json:"editor,omitempty"`
+	EditorMode                  string            `json:"editorMode,omitempty"`
+	EnableTerminalSandbox       bool              `json:"enableTerminalSandbox,omitempty"`
+	AllowNonWorkspaceAccess     bool              `json:"allowNonWorkspaceAccess,omitempty"`
+	DisabledTools               []string          `json:"disabledTools,omitempty"`
+	DisabledToolGroups          []string          `json:"disabledToolGroups,omitempty"`
+	ShellBackend                string            `json:"shellBackend,omitempty"`
+	Effort                      string            `json:"effort"`
+	Temperature                 *float64          `json:"temperature,omitempty"`
+	VerboseTools                bool              `json:"verboseTools"`
+	VerboseNVIDIA               bool              `json:"verboseNVIDIA"`
+	VerboseGemini               bool              `json:"verboseGemini"`
+	ShowThoughts                bool              `json:"showThoughts,omitempty"`
+	GoogleSearchGrounding       bool              `json:"googleSearchGrounding,omitempty"` // legacy migration only
 
-	SystemPrompt           string `json:"systemPrompt"`
-	SystemPromptProfile    string `json:"systemPromptProfile,omitempty"`
-	SafetySettings         []SafetySetting `json:"safetySettings"`
+	SystemPrompt        string          `json:"systemPrompt"`
+	SystemPromptProfile string          `json:"systemPromptProfile,omitempty"`
+	SafetySettings      []SafetySetting `json:"safetySettings"`
 }
 
 func defaults() Config {
 	return Config{
-		ConfigVersion:     currentConfigVersion,
-	SessionCompression: "gzip",
-		AgentRole:         "default",
-		ModelProvider:     "gemini",
-		ModelBaseURL:      DefaultLocalModelBaseURL,
-		Model:             "gemini-3.8-flash-medium",
-		Hotkeys:           nil,
-		GroqRPM:           0,
-		GroqRPD:           0,
-		GroqITPM:          0,
-		GroqOTPM:          0,
-		GroqTPM:           0,
-		GroqTPD:           0,
-		GroqMaxOutputTokens: 2048,
-		GroqRetryOn429:    true,
-		GroqMaxBackoff:    30,
-		NVIDIARPM:         DefaultNVIDIARPM,
-		NVIDIATPM:         0,
+		ConfigVersion:         currentConfigVersion,
+		SessionCompression:    "gzip",
+		AgentRole:             "default",
+		ModelProvider:         "gemini",
+		ModelBaseURL:          DefaultLocalModelBaseURL,
+		Model:                 "gemini-3.8-flash-medium",
+		Hotkeys:               nil,
+		GroqRPM:               0,
+		GroqRPD:               0,
+		GroqITPM:              0,
+		GroqOTPM:              0,
+		GroqTPM:               0,
+		GroqTPD:               0,
+		GroqMaxOutputTokens:   2048,
+		GroqRetryOn429:        true,
+		GroqMaxBackoff:        30,
+		NVIDIARPM:             DefaultNVIDIARPM,
+		NVIDIATPM:             0,
 		NVIDIAMaxOutputTokens: DefaultNVIDIAMaxOutputTokens,
 		NVIDIARetryOn429:      true,
 		NVIDIAMaxBackoff:      DefaultNVIDIAMaxBackoffSeconds,
-		MaxTurns:          defaultMaxTurns,
-		MaxToolCalls:      defaultMaxToolCalls,
-		MaxRunSeconds:     defaultMaxRunSeconds,
-		MaxWorkers:         DefaultMaxWorkers,
-		ApprovalMode:      "ask",
-		ApprovalRules:     []ApprovalRule{},
-		Theme:             "dark",
-		ColorScheme:       "terminal",
-		AltScreenMode:     "never",
-		StreamingMode:     "line",
-		VerboseTools:      true,
-		VerboseNVIDIA:     false,
-		VerboseGemini:     false,
-		Notifications:     false,
-		ShowTips:          true,
-		Verbosity:         "high",
-		RunningLightSpeed: "medium",
-		ShowStatus:        true,
-		Trajectory:        false,
-		MouseMode:         false,
-		Editor:            "auto",
-		EditorMode:        "default",
-		Effort:            "medium",
-		SystemPrompt:      "",
+		MaxTurns:              defaultMaxTurns,
+		MaxToolCalls:          defaultMaxToolCalls,
+		MaxRunSeconds:         defaultMaxRunSeconds,
+		MaxWorkers:            DefaultMaxWorkers,
+		ApprovalMode:          "ask",
+		ApprovalRules:         []ApprovalRule{},
+		Theme:                 "dark",
+		ColorScheme:           "terminal",
+		AltScreenMode:         "never",
+		StreamingMode:         "line",
+		VerboseTools:          true,
+		VerboseNVIDIA:         false,
+		VerboseGemini:         false,
+		Notifications:         false,
+		ShowTips:              true,
+		Verbosity:             "high",
+		RunningLightSpeed:     "medium",
+		ShowStatus:            true,
+		Trajectory:            false,
+		MouseMode:             false,
+		Editor:                "auto",
+		EditorMode:            "default",
+		Effort:                "medium",
+		SystemPrompt:          "",
 		SafetySettings: []SafetySetting{
 			{Category: "HARM_CATEGORY_HARASSMENT", Threshold: "BLOCK_NONE"},
 			{Category: "HARM_CATEGORY_HATE_SPEECH", Threshold: "BLOCK_NONE"},
@@ -336,22 +339,22 @@ func Load() (Config, error) {
 			return cfg, err
 		}
 		var stored struct {
-			ConfigVersion int  `json:"configVersion"`
-			MaxTurns      *int `json:"maxTurns"`
-			MaxToolCalls  *int `json:"maxToolCalls"`
-			MaxRunSeconds *int `json:"maxRunSeconds"`
+			ConfigVersion         int   `json:"configVersion"`
+			MaxTurns              *int  `json:"maxTurns"`
+			MaxToolCalls          *int  `json:"maxToolCalls"`
+			MaxRunSeconds         *int  `json:"maxRunSeconds"`
 			NVIDIAMaxOutputTokens *int  `json:"nvidiaMaxOutputTokens"`
 			ShowThoughts          *bool `json:"showThoughts"`
-			VerboseNVIDIA        *bool `json:"verboseNVIDIA"`
-			VerboseGemini        *bool `json:"verboseGemini"`
-			VerboseTools         *bool `json:"verboseTools"`
+			VerboseNVIDIA         *bool `json:"verboseNVIDIA"`
+			VerboseGemini         *bool `json:"verboseGemini"`
+			VerboseTools          *bool `json:"verboseTools"`
 			GoogleSearchGrounding *bool `json:"googleSearchGrounding"`
 		}
 		if err := json.Unmarshal(b, &stored); err != nil {
-			return defaults(), nil
+			return cfg, fmt.Errorf("decode settings file %q: %w", p, err)
 		}
 		if err := json.Unmarshal(b, &cfg); err != nil {
-			return defaults(), nil
+			return cfg, fmt.Errorf("decode settings file %q: %w", p, err)
 		}
 		needsSave := false
 		// Migrate the former global thought-visibility switch only when neither
@@ -460,4 +463,69 @@ func Save(cfg Config) error {
 		return err
 	}
 	return os.WriteFile(p, append(b, '\n'), 0600)
+}
+
+// ToolGroup maps a tool name to its switchboard group. Group names are the
+// stable identifiers used by disabledToolGroups.
+func ToolGroup(name string) string {
+	name = strings.ToLower(strings.TrimSpace(name))
+	switch name {
+	case "list_files", "find_files", "read_file", "write_file", "edit_file", "apply_patch", "read_graphics", "read_video":
+		return "files"
+	case "search":
+		return "search"
+	case "shell":
+		return "shell"
+	case "web_search", "web_fetch", "research":
+		return "web"
+	case "mcp", "mcp_search_tools":
+		return "mcp"
+	case "read_tool_output", "search_tool_output":
+		return "artifacts"
+	default:
+		if strings.HasPrefix(name, "mcp__") {
+			return "mcp"
+		}
+		return "other"
+	}
+}
+
+// IsToolDisabled reports whether a tool (or its whole group) is switched off
+// in configuration. Tool enablement is strictly separate from approval modes.
+func (cfg Config) IsToolDisabled(name string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	for _, disabled := range cfg.DisabledTools {
+		if strings.EqualFold(strings.TrimSpace(disabled), name) {
+			return true
+		}
+	}
+	group := ToolGroup(name)
+	for _, disabledGroup := range cfg.DisabledToolGroups {
+		if strings.EqualFold(strings.TrimSpace(disabledGroup), group) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsSupportedShellBackend validates the shellBackend setting and the --shell
+// CLI override. "auto" detects the launching shell's ancestry.
+func IsSupportedShellBackend(value string) bool {
+	return oneOf(strings.ToLower(strings.TrimSpace(value)),
+		"auto", "cmd", "powershell", "pwsh", "bash")
+}
+
+// parseNameList parses a comma- or space-separated tool name list.
+func parseNameList(value string) []string {
+	fields := strings.FieldsFunc(value, func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\t' || r == '\n'
+	})
+	out := make([]string, 0, len(fields))
+	for _, field := range fields {
+		field = strings.TrimSpace(field)
+		if field != "" {
+			out = append(out, field)
+		}
+	}
+	return out
 }

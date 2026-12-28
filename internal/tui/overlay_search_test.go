@@ -4,10 +4,10 @@ import "testing"
 
 func TestOverlaySearchFiltersAndPreservesSelectionValues(t *testing.T) {
 	u := &UI{overlay: &overlay{
-		title: "Providers",
-		kind: "agents",
-		items: []string{"Google AI Studio", "Groq API", "NVIDIA API Catalog"},
-		values: []string{"ai-studio", "groq", "nvidia"},
+		title:      "Providers",
+		kind:       "agents",
+		items:      []string{"Google AI Studio", "Groq API", "NVIDIA API Catalog"},
+		values:     []string{"ai-studio", "groq", "nvidia"},
 		settingKey: "modelProvider",
 	}}
 	if !u.handleOverlaySearchKey("RUNE:/") {
@@ -40,9 +40,9 @@ func TestOverlaySearchFiltersAndPreservesSelectionValues(t *testing.T) {
 
 func TestOverlaySearchNoMatchesCannotSelectPlaceholder(t *testing.T) {
 	u := &UI{overlay: &overlay{
-		title: "Roles",
-		kind: "agents",
-		items: []string{"coder", "researcher"},
+		title:  "Roles",
+		kind:   "agents",
+		items:  []string{"coder", "researcher"},
 		values: []string{"coder", "researcher"},
 	}}
 	u.handleOverlaySearchKey("RUNE:/")
@@ -87,8 +87,6 @@ func TestOverlaySearchCanBeRefinedAndCancelled(t *testing.T) {
 
 func TestConfigurationMenusDoNotCaptureSlashOrViKeys(t *testing.T) {
 	for _, kind := range []string{
-		"settings",
-		"settings-category",
 		"config-choice",
 		"credential-providers",
 		"credential-actions",
@@ -107,6 +105,39 @@ func TestConfigurationMenusDoNotCaptureSlashOrViKeys(t *testing.T) {
 			if u.handleOverlaySearchKey(key) {
 				t.Errorf("%s: %s was captured instead of reaching menu navigation", kind, key)
 			}
+		}
+	}
+}
+
+// Settings browser overlays support the / filter (issue #1: searchable
+// settings). Vi movement keys must stay free until search is active.
+func TestSettingsMenusSupportSlashSearch(t *testing.T) {
+	for _, kind := range []string{"settings", "settings-category"} {
+		u := &UI{overlay: &overlay{
+			kind:  kind,
+			items: []string{"alpha", "beta"},
+		}}
+		for _, key := range []string{"RUNE:j", "RUNE:k"} {
+			if u.handleOverlaySearchKey(key) {
+				t.Errorf("%s: %s was captured before search started", kind, key)
+			}
+		}
+		if !u.handleOverlaySearchKey("RUNE:/") {
+			t.Fatalf("%s: slash should start search mode", kind)
+		}
+		if !u.overlay.searchActive {
+			t.Fatalf("%s: search mode inactive", kind)
+		}
+		u.handleOverlaySearchKey("RUNE:b")
+		u.handleOverlaySearchKey("RUNE:e")
+		if len(u.overlay.items) != 1 || u.overlay.items[0] != "beta" {
+			t.Errorf("%s: filtered items = %#v, want [beta]", kind, u.overlay.items)
+		}
+		if !u.handleOverlaySearchKey("ESC") || u.overlay.searchActive {
+			t.Errorf("%s: Escape should leave search mode", kind)
+		}
+		if len(u.overlay.items) != 2 {
+			t.Errorf("%s: cancelled search left %d items, want 2", kind, len(u.overlay.items))
 		}
 	}
 }

@@ -9,19 +9,23 @@ import (
 )
 
 type ModelOption struct {
-	ID               string
-	DisplayName      string
+	ID          string
+	DisplayName string
 	// ContextWindowTokens is a provider-advertised input/context limit.
 	// Zero means that the catalogue did not provide a reliable numeric value.
-	ContextWindowTokens int
+	ContextWindowTokens  int
 	CountTokensSupported bool
-	SupportedEfforts []string
-	DefaultEffort    string
-	FilterTerms      []string
-	NonChat          bool
+	SupportedEfforts     []string
+	DefaultEffort        string
+	FilterTerms          []string
+	NonChat              bool
 	// ReasoningKnown distinguishes models with a documented fixed/no-effort
 	// mode from providers that do not expose capability metadata.
 	ReasoningKnown bool
+	// Vision reports that the catalogue advertises image input for this
+	// model. Attachments degrade honestly when it is false while metadata
+	// exists.
+	Vision bool
 }
 
 func (m ModelOption) Label() string {
@@ -33,6 +37,9 @@ func (m ModelOption) Label() string {
 
 func (m ModelOption) Description() string {
 	label := m.Label()
+	if m.Vision {
+		label += " · vision"
+	}
 	if m.NonChat {
 		label += " · not a chat model"
 	}

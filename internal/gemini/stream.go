@@ -183,7 +183,7 @@ func retryableGeminiStreamError(err error) bool {
 	// net.Error on every Go target.
 	message := strings.ToLower(err.Error())
 	for _, marker := range []string{
-			"connection reset", "connection aborted", "broken pipe",
+		"connection reset", "connection aborted", "broken pipe",
 		"unexpected eof", "forcibly closed", "i/o timeout",
 		"client connection force closed", "http2 stream", "stream reset", "goaway",
 	} {
@@ -237,7 +237,7 @@ func (c *Client) generatePublicStream(ctx context.Context, req Request, onText f
 	h.Header.Set("Content-Type", "application/json")
 	h.Header.Set("Accept", "text/event-stream")
 	h.Header.Set("x-goog-api-key", c.Key)
-	return c.consumeSSE(h, onText, RequestIncludesThoughts(req), req.Diagnostics)
+	return c.consumeSSE(ctx, h, onText, RequestIncludesThoughts(req), req.Diagnostics)
 }
 
 func (c *Client) generateAntigravityStream(ctx context.Context, req Request, onText func(string), requestID string) (Content, error) {
@@ -271,7 +271,7 @@ func (c *Client) generateAntigravityStream(ctx context.Context, req Request, onT
 	h.Header.Set("Accept", "text/event-stream")
 	h.Header.Set("Authorization", "Bearer "+token)
 	setAntigravityHeaders(h)
-	return c.consumeSSE(h, onText, RequestIncludesThoughts(req), req.Diagnostics)
+	return c.consumeSSE(ctx, h, onText, RequestIncludesThoughts(req), req.Diagnostics)
 }
 
 // appendStreamPart treats repeated fragments carrying the same provider
@@ -331,7 +331,7 @@ func appendStreamPartAt(parts []Part, incoming Part, partIndex int, anonymousCal
 	return append(parts, incoming)
 }
 
-func (c *Client) consumeSSE(req *http.Request, onText func(string), includeThoughts bool, diagnostics *RequestDiagnostics) (Content, error) {
+func (c *Client) consumeSSE(ctx context.Context, req *http.Request, onText func(string), includeThoughts bool, diagnostics *RequestDiagnostics) (Content, error) {
 	// http.Client.Timeout also caps time spent reading an SSE response body.
 	// Let the request context, not a fixed total timeout, control stream lifetime.
 	streamClient := &http.Client{
@@ -424,8 +424,14 @@ func (c *Client) consumeSSE(req *http.Request, onText func(string), includeThoug
 			}
 			full.Parts = appendStreamPartAt(full.Parts, part, partIndex, anonymousCalls)
 			if part.Text != "" && onText != nil {
-				if part.Thought && !lastPartWasThought {
-					onText("[thought] ")
+				if part.Thought {
+					if EmitThought(ctx, part.Text) {
+						lastPartWasThought = true
+						continue
+					}
+					if !lastPartWasThought {
+						onText("[thought] ")
+					}
 				}
 				onText(part.Text)
 			}
