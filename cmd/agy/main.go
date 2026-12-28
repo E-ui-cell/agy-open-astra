@@ -19,9 +19,9 @@ import (
 	"github.com/AmrUser-48/agy-open/internal/agent"
 	"github.com/AmrUser-48/agy-open/internal/auth"
 	"github.com/AmrUser-48/agy-open/internal/config"
-	"github.com/AmrUser-48/agy-open/internal/server"
-	"github.com/AmrUser-48/agy-open/internal/scheduler"
 	"github.com/AmrUser-48/agy-open/internal/mcp"
+	"github.com/AmrUser-48/agy-open/internal/scheduler"
+	"github.com/AmrUser-48/agy-open/internal/server"
 	"github.com/AmrUser-48/agy-open/internal/tui"
 	tokenusage "github.com/AmrUser-48/agy-open/internal/usage"
 )
@@ -201,6 +201,7 @@ func main() {
 	flag.StringVar(&workspace, "workspace", ".", "workspace directory")
 	flag.StringVar(&workspace, "cwd", ".", "working directory")
 	outputFormat := flag.String("output-format", "text", "output format: text, json, or stream-json")
+	shellBackend := flag.String("shell", "", "shell backend: auto, cmd, powershell, pwsh, or bash (Windows-aware)")
 	inputFormat := flag.String("input-format", "text", "input format: text or stream-json")
 	jsonSchema := flag.String("json-schema", "", "JSON schema string or .json file")
 	var cont bool
@@ -317,6 +318,13 @@ func main() {
 	}
 	if *noSandbox {
 		cfg.EnableTerminalSandbox = false
+	}
+	if *shellBackend != "" {
+		if !config.IsSupportedShellBackend(*shellBackend) {
+			fmt.Fprintln(os.Stderr, "agy: --shell must be auto, cmd, powershell, pwsh, or bash")
+			os.Exit(2)
+		}
+		cfg.ShellBackend = strings.ToLower(strings.TrimSpace(*shellBackend))
 	}
 
 	root, err := filepath.Abs(workspace)
@@ -631,27 +639,26 @@ func emitHeadless(format, id, response string, err error, start time.Time, a *ag
 	}
 
 	initEvent := map[string]any{
-		"event":             "init",
-		"conversation_id":  id,
-		"model":             a.Model(),
-		"permission_mode":  a.ApprovalMode(),
+		"event":           "init",
+		"conversation_id": id,
+		"model":           a.Model(),
+		"permission_mode": a.ApprovalMode(),
 	}
 	ib, _ := json.Marshal(initEvent)
 	fmt.Println(string(ib))
 
 	step := map[string]any{
-		"event":            "step_update",
+		"event":           "step_update",
 		"conversation_id": id,
-		"step_index":       0,
-		"state":            "DONE",
-		"step_type":        "agent_response",
-		"text_delta":       strings.TrimSuffix(response, "\n"),
+		"step_index":      0,
+		"state":           "DONE",
+		"step_type":       "agent_response",
+		"text_delta":      strings.TrimSuffix(response, "\n"),
 	}
 	sb, _ := json.Marshal(step)
 	fmt.Println(string(sb))
 	fmt.Println(string(b))
 }
-
 
 var headlessSpinnerFrames = [...]string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
@@ -907,7 +914,6 @@ func printTimeoutError(err error, ctx context.Context, timeout time.Duration) er
 	}
 	return err
 }
-
 
 // runMCPCommand manages external stdio MCP clients or starts Agy as an MCP server.
 func runMCPCommand(args []string) error {

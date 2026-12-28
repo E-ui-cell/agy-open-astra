@@ -65,7 +65,7 @@ jobs:
           GOOS: windows
           GOARCH: amd64
         run: |
-          go build -mod=mod -modfile=go.windows7.mod -trimpath -ldflags="-s -w" -o dist/agy-windows7-amd64.exe ./cmd/agy
+          go build -modfile=go.windows7.mod -trimpath -ldflags="-s -w" -o dist/agy-windows7-amd64.exe ./cmd/agy
       - name: Build Windows 7 x86 (386)
         env:
           CGO_ENABLED: "0"
@@ -73,7 +73,7 @@ jobs:
           GOARCH: "386"
           GO386: softfloat
         run: |
-          go build -mod=mod -modfile=go.windows7.mod -trimpath -ldflags="-s -w" -o dist/agy-windows7-386.exe ./cmd/agy
+          go build -modfile=go.windows7.mod -trimpath -ldflags="-s -w" -o dist/agy-windows7-386.exe ./cmd/agy
       - uses: actions/upload-artifact@v4
         with:
           name: agy-windows7-amd64
@@ -82,3 +82,28 @@ jobs:
         with:
           name: agy-windows7-386
           path: dist/agy-windows7-386.exe
+
+  # Native Windows build/vet/test coverage using the Go 1.20 module graph.
+  # go.windows7.sum is committed alongside go.windows7.mod, so the module
+  # graph swap requires no network-dependent go.sum rewriting.
+  windows-native:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.20.14"
+      - name: Select Go 1.20-compatible module graph
+        run: |
+          Copy-Item go.windows7.mod go.mod -Force
+          Copy-Item go.windows7.sum go.sum -Force
+      - name: Vet all packages on Windows
+        run: go vet ./...
+      - name: Run native Windows platform tests
+        run: go test ./...
+      - name: Build native Windows binary
+        run: go build -trimpath -ldflags="-s -w" -o dist/agy-windows-native.exe ./cmd/agy
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agy-windows-native-amd64
+          path: dist/agy-windows-native.exe

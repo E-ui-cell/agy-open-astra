@@ -23,12 +23,12 @@ import (
 )
 
 const (
-	maxTeamPlanBytes = 64 << 10
-	maxTeamTasks = 12
+	maxTeamPlanBytes    = 64 << 10
+	maxTeamTasks        = 12
 	maxTeamWorkerOutput = 64 << 10
-	maxWorkerFiles   = 100000
-	maxWorkerBytes   = int64(4 << 30)
-	maxWorkerPatch   = 16 << 20
+	maxWorkerFiles      = 100000
+	maxWorkerBytes      = int64(4 << 30)
+	maxWorkerPatch      = 16 << 20
 )
 
 var (
@@ -37,6 +37,7 @@ var (
 	teamWriterGate    = make(chan struct{}, 1)
 	teamApprovalGate  = make(chan struct{}, 1)
 )
+
 type TeamTask struct {
 	ID        string   `json:"id"`
 	Role      string   `json:"role"`
@@ -215,7 +216,9 @@ func resolveTeamRoleWorkspaceRoot(workspaceRoot, subdir string) (string, error) 
 }
 
 func (a *Agent) RunTeamwork(parent context.Context, task string, out io.Writer) error {
-	if err := a.validateGoogleSearchGrounding(); err != nil { return err }
+	if err := a.validateGoogleSearchGrounding(); err != nil {
+		return err
+	}
 	task = strings.TrimSpace(task)
 	if task == "" {
 		return fmt.Errorf("teamwork task is empty")
@@ -638,8 +641,8 @@ func (a *Agent) generateTeamPlan(ctx context.Context, task string) (TeamPlan, er
 		"Available roles:\n" + available.String()
 	request := gemini.Request{
 		SystemInstruction: gemini.Content{Role: "system", Parts: []gemini.Part{{Text: system}}},
-		Contents: []gemini.Content{{Role: "user", Parts: []gemini.Part{{Text: task}}}},
-		Tools: a.requestTools(nil),
+		Contents:          []gemini.Content{{Role: "user", Parts: []gemini.Part{{Text: task}}}},
+		Tools:             a.requestTools(nil),
 		GenerationConfig: func() map[string]any {
 			generationConfig := a.generationConfig()
 			generationConfig["responseMimeType"] = "application/json"
@@ -1128,7 +1131,9 @@ func (a *Agent) runTeamWorker(parent context.Context, task TeamTask, index, tota
 }
 
 func (a *Agent) recordTeamWorker(ctx context.Context, event Event) {
-	if a.checkRunContext(ctx) != nil { return }
+	if a.checkRunContext(ctx) != nil {
+		return
+	}
 	event.WorkerTask = redactHistoryText(event.WorkerTask)
 	event.Output = limitHistoryText(redactHistoryText(event.Output), 8192)
 	a.notifyForContext(ctx, event)
@@ -1138,7 +1143,7 @@ func (a *Agent) recordTeamWorker(ctx context.Context, event Event) {
 		WorkerTask: event.WorkerTask, WorkerStatus: event.WorkerStatus,
 		WorkerSnapshot: event.WorkerSnapshot, WorkerRepoRoot: event.WorkerRepoRoot,
 		WorkerScope: event.WorkerScope, WorkerBaseline: event.WorkerBaseline,
-		Content: event.WorkerStatus + ": " + event.WorkerRole + " · " + event.WorkerTask,
+		Content:   event.WorkerStatus + ": " + event.WorkerRole + " · " + event.WorkerTask,
 		StartedAt: event.At, DurationMS: event.Duration.Milliseconds(),
 		OK: event.OK,
 	}
@@ -1226,7 +1231,9 @@ func (a *Agent) RecoverTeamworkWorker(id string) error {
 }
 
 func (a *Agent) RecoverTeamworkWorkerContext(parent context.Context, id string) error {
-	if err := a.checkRunContext(parent); err != nil { return err }
+	if err := a.checkRunContext(parent); err != nil {
+		return err
+	}
 	parts := strings.SplitN(strings.TrimSpace(id), "/", 2)
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 		return fmt.Errorf("usage: /teamwork-recover <session-id>/<worker-id>")
@@ -1333,7 +1340,7 @@ func (a *Agent) RecoverTeamworkWorkerContext(parent context.Context, id string) 
 	}
 
 	result := &teamWorkerResult{
-		task: TeamTask{ID: saved.WorkerID, Role: saved.WorkerRole, Task: saved.WorkerTask, Write: true},
+		task:   TeamTask{ID: saved.WorkerID, Role: saved.WorkerRole, Task: saved.WorkerTask, Write: true},
 		status: "completed", patch: patch, repoRoot: currentRepo,
 		scopeRel: saved.WorkerScope, baseline: saved.WorkerBaseline, snapshot: snapshot,
 	}
@@ -1348,7 +1355,7 @@ func (a *Agent) RecoverTeamworkWorkerContext(parent context.Context, id string) 
 		Kind: "worker_end", WorkerID: saved.WorkerID, WorkerRole: saved.WorkerRole,
 		WorkerTask: saved.WorkerTask, WorkerStatus: "recovered",
 		Output: "preserved worker patch validated and integrated by coordinator",
-		At: time.Now(), OK: true,
+		At:     time.Now(), OK: true,
 	})
 	return nil
 }
@@ -1517,8 +1524,8 @@ func createTeamWorkerSnapshot(ctx context.Context, workspaceRoot string) (snapsh
 	}
 	for _, args := range [][]string{
 		{"init", "-q"},
-		{"-c", "user.name=Agy Worker", "-c", "user.email=agy-worker@localhost", "-c", "core.hooksPath=/dev/null", "add", "-A"},
-		{"-c", "user.name=Agy Worker", "-c", "user.email=agy-worker@localhost", "-c", "core.hooksPath=/dev/null", "commit", "--quiet", "--allow-empty", "-m", "Agy worker snapshot baseline"},
+		{"-c", "user.name=Agy Worker", "-c", "user.email=agy-worker@localhost", "-c", "core.hooksPath=" + tools.PlatformNullDevice(), "add", "-A"},
+		{"-c", "user.name=Agy Worker", "-c", "user.email=agy-worker@localhost", "-c", "core.hooksPath=" + tools.PlatformNullDevice(), "commit", "--quiet", "--allow-empty", "-m", "Agy worker snapshot baseline"},
 		{"rev-parse", "HEAD"},
 	} {
 		output, gitErr := runGit(ctx, snapshot, args...)

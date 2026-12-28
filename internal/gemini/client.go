@@ -32,6 +32,32 @@ type Part struct {
 	ThoughtSignature string            `json:"thoughtSignature,omitempty"`
 	FunctionCall     *FunctionCall     `json:"functionCall,omitempty"`
 	FunctionResponse *FunctionResponse `json:"functionResponse,omitempty"`
+	InlineData       *Blob             `json:"inlineData,omitempty"`
+}
+
+// Blob carries inline multimodal payload bytes (base64-encoded) such as
+// images read from the workspace for visual inspection by the model.
+type Blob struct {
+	MimeType string `json:"mimeType,omitempty"`
+	Data     string `json:"data,omitempty"`
+}
+
+// DataURL returns the data: URL form used by OpenAI-compatible providers.
+func (b *Blob) DataURL() string {
+	if b == nil {
+		return ""
+	}
+	return "data:" + b.MimeType + ";base64," + b.Data
+}
+
+// HasInlineData reports whether any part carries inline binary payload.
+func HasInlineData(parts []Part) bool {
+	for _, part := range parts {
+		if part.InlineData != nil {
+			return true
+		}
+	}
+	return false
 }
 
 type Content struct {
@@ -47,7 +73,7 @@ type Content struct {
 	Grounding *GroundingMetadata `json:"-"`
 	// FinishReason and FinishMessage preserve completion metadata for warnings
 	// without adding provider internals to conversation history.
-	FinishReason string `json:"-"`
+	FinishReason  string `json:"-"`
 	FinishMessage string `json:"-"`
 }
 
@@ -64,9 +90,9 @@ type FunctionResponse struct {
 }
 
 type FunctionDeclaration struct {
-	Name        string            `json:"name"`
-	Description string            `json:"description"`
-	Parameters  map[string]any    `json:"parameters"`
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Parameters  map[string]any `json:"parameters"`
 }
 
 type SafetySetting struct {
@@ -75,13 +101,13 @@ type SafetySetting struct {
 }
 
 type RequestDiagnostics struct {
-	ProviderPayloadBytes    int
-	ProviderPayloadKind     string
-	ProviderPayloadMeasured bool
-	TransportAttempts int
-	TransportAttemptsMeasured bool
-	WebSocketSessions int
-	WebSocketSessionsMeasured bool
+	ProviderPayloadBytes          int
+	ProviderPayloadKind           string
+	ProviderPayloadMeasured       bool
+	TransportAttempts             int
+	TransportAttemptsMeasured     bool
+	WebSocketSessions             int
+	WebSocketSessionsMeasured     bool
 	LiveFunctionResponseJSONBytes int
 }
 
@@ -115,13 +141,13 @@ type Request struct {
 	// Model is set for the nested GenerateContentRequest used by countTokens.
 	Model string `json:"model,omitempty"`
 	// Diagnostics is an internal, non-serialized channel for transport measurements.
-	Diagnostics *RequestDiagnostics `json:"-"`
-	SystemInstruction Content          `json:"systemInstruction"`
-	Contents          []Content        `json:"contents"`
-	Tools             []map[string]any `json:"tools,omitempty"`
-	ToolConfig        *ToolConfig      `json:"toolConfig,omitempty"`
-	SafetySettings    []SafetySetting  `json:"safetySettings,omitempty"`
-	GenerationConfig  map[string]any   `json:"generationConfig,omitempty"`
+	Diagnostics       *RequestDiagnostics `json:"-"`
+	SystemInstruction Content             `json:"systemInstruction"`
+	Contents          []Content           `json:"contents"`
+	Tools             []map[string]any    `json:"tools,omitempty"`
+	ToolConfig        *ToolConfig         `json:"toolConfig,omitempty"`
+	SafetySettings    []SafetySetting     `json:"safetySettings,omitempty"`
+	GenerationConfig  map[string]any      `json:"generationConfig,omitempty"`
 }
 
 // ToolConfig controls server-side tool invocation behavior for Gemini
@@ -132,36 +158,36 @@ type ToolConfig struct {
 }
 
 type ResponseCandidate struct {
-	Content Content `json:"content"`
+	Content           Content            `json:"content"`
 	GroundingMetadata *GroundingMetadata `json:"groundingMetadata,omitempty"`
-	FinishReason string `json:"finishReason,omitempty"`
-	FinishMessage string `json:"finishMessage,omitempty"`
+	FinishReason      string             `json:"finishReason,omitempty"`
+	FinishMessage     string             `json:"finishMessage,omitempty"`
 }
 
 type Response struct {
 	Candidates []ResponseCandidate `json:"candidates"`
-	Error map[string]any `json:"error,omitempty"`
-	Usage map[string]any `json:"usageMetadata,omitempty"`
+	Error      map[string]any      `json:"error,omitempty"`
+	Usage      map[string]any      `json:"usageMetadata,omitempty"`
 }
 
 type caResponse struct {
-	Response *Response        `json:"response,omitempty"`
-	Error    map[string]any  `json:"error,omitempty"`
-	TraceID  string           `json:"traceId,omitempty"`
-	Metadata map[string]any  `json:"metadata,omitempty"`
+	Response *Response      `json:"response,omitempty"`
+	Error    map[string]any `json:"error,omitempty"`
+	TraceID  string         `json:"traceId,omitempty"`
+	Metadata map[string]any `json:"metadata,omitempty"`
 }
 
 type HTTPError struct {
-	StatusCode       int
-	Status           string
-	Body             string
-	RetryAfter       time.Duration
-	QuotaExhausted   bool
-	QuotaReason      string
-	QuotaModel       string
-	QuotaMessage     string
-	QuotaResetAt     time.Time
-	QuotaResetDelay  time.Duration
+	StatusCode      int
+	Status          string
+	Body            string
+	RetryAfter      time.Duration
+	QuotaExhausted  bool
+	QuotaReason     string
+	QuotaModel      string
+	QuotaMessage    string
+	QuotaResetAt    time.Time
+	QuotaResetDelay time.Duration
 }
 
 func (e *HTTPError) Error() string {
@@ -229,7 +255,7 @@ type antigravityEnvelope struct {
 
 type caLoadResponse struct {
 	CloudAICompanionProject string `json:"cloudaicompanionProject,omitempty"`
-	CurrentTier *struct {
+	CurrentTier             *struct {
 		ID   string `json:"id,omitempty"`
 		Name string `json:"name,omitempty"`
 	} `json:"currentTier,omitempty"`
@@ -245,12 +271,12 @@ type TokenSource interface {
 }
 
 type Client struct {
-	Model       string
-	Key         string
-	Tokens      TokenSource
-	Base        string
-	HTTP        *http.Client
-	apiKeyOnly  bool
+	Model      string
+	Key        string
+	Tokens     TokenSource
+	Base       string
+	HTTP       *http.Client
+	apiKeyOnly bool
 
 	mu        sync.Mutex
 	caLoaded  bool
@@ -346,7 +372,6 @@ func (c *Client) Generate(ctx context.Context, req Request) (Content, error) {
 	return Content{}, lastErr
 }
 
-
 func (c *Client) generatePublic(ctx context.Context, req Request) (Content, error) {
 	// Gemini's Schema proto does not accept MCP's transport-only x-mcp-header
 	// annotations. Remove provider-incompatible extensions from a copy of the
@@ -371,7 +396,6 @@ func (c *Client) generatePublic(ctx context.Context, req Request) (Content, erro
 	reqHTTP.Header.Set("x-goog-api-key", c.Key)
 	return c.decodePublicResponse(reqHTTP, req.Diagnostics)
 }
-
 
 // EstimateInputTokens calls the Gemini Developer API countTokens endpoint with
 // the same sanitized GenerateContent request body used by generatePublic.

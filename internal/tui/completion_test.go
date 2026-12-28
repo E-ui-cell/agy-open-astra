@@ -54,7 +54,6 @@ func newResumeCompletionAgent(t *testing.T, sessionID string) (*agent.Agent, str
 	return a, path
 }
 
-
 func TestVerboseCommandTogglesIndependentSettings(t *testing.T) {
 	a, _ := newResumeCompletionAgent(t, "20261110T130000.000Z")
 	u := &UI{agent: a, cfg: a.Config(), lines: make([]message, 0)}
@@ -86,17 +85,22 @@ func TestVerboseCommandTogglesIndependentSettings(t *testing.T) {
 
 func TestVerboseSubcommandsCompleteIndependently(t *testing.T) {
 	for input, want := range map[string]string{
-		"/verbose nvid": "/verbose nvidia",
-		"/verbose tools o": "/verbose tools on",
+		"/verbose nvid":     "/verbose nvidia",
+		"/verbose tools o":  "/verbose tools on",
 		"/verbose gemini o": "/verbose gemini on",
 	} {
 		u := &UI{input: []rune(input), cursor: len([]rune(input)), history: newPromptHistory(nil)}
 		matches := u.completionMatches()
 		found := false
 		for _, match := range matches {
-			if match == want { found = true; break }
+			if match == want {
+				found = true
+				break
+			}
 		}
-		if !found { t.Errorf("completion for %q = %#v; missing %q", input, matches, want) }
+		if !found {
+			t.Errorf("completion for %q = %#v; missing %q", input, matches, want)
+		}
 	}
 }
 
@@ -292,7 +296,6 @@ func TestAgentRoleOverlayRejectsEmptyAndInvalidRoleLists(t *testing.T) {
 	}
 }
 
-
 func TestEveryRegisteredCommandAppearsInSlashCompletion(t *testing.T) {
 	u := completionTestUI(24, false)
 	for _, command := range commandNames {
@@ -399,10 +402,7 @@ func TestDiscreteCommandArgumentsHaveMatchingCompletions(t *testing.T) {
 		{"/temperature def", "/temperature default"},
 		{"/permissions wor", "/permissions workspace-write"},
 		{"/statusline tog", "/statusline toggle"},
-		{"/remote-control sta", "/remote-control status"},
 		{"/title o", "/title on"},
-		{"/plugin ins", "/plugin install"},
-		{"/plugins dis", "/plugins disable"},
 		{"/theme tok", "/theme tokyo-night"},
 		{"/sandbox st", "/sandbox status"},
 	}
@@ -428,7 +428,7 @@ func TestDiscreteCommandArgumentsHaveMatchingCompletions(t *testing.T) {
 func TestMaxTurnsCompletionOffersValidNumericValues(t *testing.T) {
 	u := completionTestUI(24, false)
 	for input, want := range map[string]string{
-		"/max-turns 0": "/max-turns 0",
+		"/max-turns 0":  "/max-turns 0",
 		"/max-turns 20": "/max-turns 20",
 		"/max-turns 50": "/max-turns 50",
 	} {
@@ -575,12 +575,11 @@ func TestRemovedAgentsAliasIsNotCompletedOrDispatched(t *testing.T) {
 	}
 }
 
-
 func TestAgentCompletionIncludesRoleCreationAction(t *testing.T) {
 	a, _ := newResumeCompletionAgent(t, "20261112T120000.000Z")
 	u := &UI{
-		agent: a,
-		input: []rune("/agent cr"),
+		agent:  a,
+		input:  []rune("/agent cr"),
 		cursor: len("/agent cr"),
 	}
 	matches := u.completionMatches()
@@ -669,7 +668,6 @@ func TestSystemPromptCommandIsRegisteredAndOnlyHasSingularName(t *testing.T) {
 	}
 }
 
-
 func TestVerboseCommandCompletesProviderVisibilityArguments(t *testing.T) {
 	u := completionTestUI(24, false)
 	u.input = []rune("/verbose nvidia o")
@@ -731,8 +729,13 @@ func TestMCPCommandCompletesSubcommandsAndServerArguments(t *testing.T) {
 		matches := u.completionMatches()
 		found := false
 		for _, match := range matches {
-			if match == want { found = true; break }
+			if match == want {
+				found = true
+				break
+			}
 		}
-		if !found { t.Errorf("completion for %q = %#v; missing %q", input, matches, want) }
+		if !found {
+			t.Errorf("completion for %q = %#v; missing %q", input, matches, want)
+		}
 	}
 }

@@ -54,7 +54,9 @@ func TestEnvironmentRefreshTokenCachesAccessTokenWithoutWritingSecret(t *testing
 	t.Cleanup(func() { http.DefaultTransport = oldTransport })
 
 	requests := 0
-	http.DefaultTransport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+	// The OAuth path uses the proxy-aware shared client; mock its transport.
+	previousTransport := oauthHTTPClient.Transport
+	oauthHTTPClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		requests++
 		if req.URL.String() != tokenURI {
 			t.Fatalf("request URL = %q, want %q", req.URL, tokenURI)
@@ -99,4 +101,5 @@ func TestEnvironmentRefreshTokenCachesAccessTokenWithoutWritingSecret(t *testing
 	if _, err := os.Stat(manager.path()); !os.IsNotExist(err) {
 		t.Fatalf("environment token was persisted to disk: %v", err)
 	}
+	oauthHTTPClient.Transport = previousTransport
 }

@@ -79,7 +79,7 @@ func (u *UI) moveWordForward() {
 func (u *UI) killRange(start, end int) {
 	start = clamp(start, 0, len(u.input))
 	end = clamp(end, start, len(u.input))
-	if start == end || u.working {
+	if start == end {
 		return
 	}
 	if u.configEdit == nil {
@@ -125,7 +125,7 @@ func (u *UI) killWordForward() {
 }
 
 func (u *UI) yank() {
-	if u.working || u.killBuffer == "" {
+	if u.killBuffer == "" {
 		return
 	}
 	if u.configEdit == nil {
@@ -140,9 +140,6 @@ func (u *UI) yank() {
 }
 
 func (u *UI) insertNewline() {
-	if u.working {
-		return
-	}
 	if u.configEdit == nil {
 		u.history.edit()
 	}
@@ -154,7 +151,7 @@ func (u *UI) insertNewline() {
 }
 
 func (u *UI) transposeCharacters() {
-	if u.working || len(u.input) < 2 {
+	if len(u.input) < 2 {
 		return
 	}
 	cursor := clamp(u.cursor, 0, len(u.input))

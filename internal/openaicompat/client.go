@@ -10,44 +10,45 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/AmrUser-48/agy-open/internal/auth"
 	"github.com/AmrUser-48/agy-open/internal/gemini"
 	tokenusage "github.com/AmrUser-48/agy-open/internal/usage"
 )
 
 const (
-	DefaultBaseURL        = "http://127.0.0.1:11434/v1"
-	DefaultOpenRouterURL  = "https://openrouter.ai/api/v1"
-	DefaultGroqURL        = "https://api.groq.com/openai/v1"
-	DefaultNVIDIAURL      = "https://integrate.api.nvidia.com/v1"
-	maxErrorBytes         = 1 << 20
-	maxBodyBytes          = 32 << 20
+	DefaultBaseURL       = "http://127.0.0.1:11434/v1"
+	DefaultOpenRouterURL = "https://openrouter.ai/api/v1"
+	DefaultGroqURL       = "https://api.groq.com/openai/v1"
+	DefaultNVIDIAURL     = "https://integrate.api.nvidia.com/v1"
+	maxErrorBytes        = 1 << 20
+	maxBodyBytes         = 32 << 20
 )
 
 type Client struct {
-	Model           string
-	BaseURL         string
-	APIKey          string
-	HTTP            *http.Client
-	Headers         map[string]string
-	RequireAPIKey   bool
-	ModelPrefix     string
-	APIKeyError     string
-	Provider        string
+	Model         string
+	BaseURL       string
+	APIKey        string
+	HTTP          *http.Client
+	Headers       map[string]string
+	RequireAPIKey bool
+	ModelPrefix   string
+	APIKeyError   string
+	Provider      string
 
 	modelOptionsMu sync.RWMutex
 	modelOptions   map[string]gemini.ModelOption
 
-	rateLimiter     *NVIDIARateLimiter
+	rateLimiter      *NVIDIARateLimiter
 	groqQuotaLimiter *GroqQuotaLimiter
-	maxOutputTokens int
-	retryOn429      bool
-	maxBackoff      time.Duration
+	maxOutputTokens  int
+	retryOn429       bool
+	maxBackoff       time.Duration
 }
 
 func New(model, baseURL string) (*Client, error) {
@@ -67,11 +68,14 @@ func NewWithAPIKey(model, baseURL, apiKey string) (*Client, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConns = 16
 	transport.MaxIdleConnsPerHost = 8
+	// Honor the Windows system proxy (and AGY_* proxy overrides) instead of
+	// bypassing it on corporate networks.
+	transport.Proxy = auth.ProxyForRequest
 	return &Client{
-		Model: strings.TrimSpace(model),
+		Model:   strings.TrimSpace(model),
 		BaseURL: normalized,
-		APIKey: strings.TrimSpace(apiKey),
-		HTTP: &http.Client{Transport: transport},
+		APIKey:  strings.TrimSpace(apiKey),
+		HTTP:    &http.Client{Transport: transport},
 	}, nil
 }
 
@@ -89,7 +93,7 @@ func NewOpenRouter(model, apiKey string) (*Client, error) {
 	client.Provider = "openrouter"
 	client.Headers = map[string]string{
 		"HTTP-Referer": "https://github.com/AmrUser-48/agy-open",
-		"X-Title": "agy-open",
+		"X-Title":      "agy-open",
 	}
 	return client, nil
 }
@@ -382,8 +386,7 @@ func (c *Client) GenerateStream(ctx context.Context, request gemini.Request, onT
 				delay = nvidiaRetryDelay(attempt, retryAfter, time.Now(), c.maxBackoff)
 				delay = c.rateLimiter.RecordRateLimit(delay)
 			}
-			providerName := strings.ToUpper(c.Provider)
-			if providerName == "" { providerName = "LOCAL MODEL" }
+			providerName := c.providerLabel()
 			if !c.retryOn429 {
 				return gemini.Content{}, fmt.Errorf("%s API returned 429 and automatic retry is disabled (Retry-After=%q): %s", providerName, retryAfter, strings.TrimSpace(string(body)))
 			}
@@ -418,6 +421,28 @@ func (c *Client) GenerateStream(ctx context.Context, request gemini.Request, onT
 				}
 				continue
 			}
+			if transientHTTPStatus(resp.StatusCode) {
+				resp.Body.Close()
+				if groqReservation != nil {
+					zero := int64(0)
+					groqReservation.Reconcile(&zero, &zero)
+				}
+				if attempt < transientMaxRetries {
+					delay := transientRetryDelay(attempt, resp.Header.Get("Retry-After"), time.Now())
+					select {
+					case <-ctx.Done():
+						return gemini.Content{}, ctx.Err()
+					case <-time.After(delay):
+					}
+					continue
+				}
+				return gemini.Content{}, fmt.Errorf("%s API stayed unavailable after %d retries (%s): %s%s",
+					c.providerLabel(), transientMaxRetries, resp.Status,
+					strings.TrimSpace(string(body)), providerTransientHint(c.Provider, body))
+			}
+			if friendly := providerStatusError(c.Provider, c.requestModel(), resp.StatusCode, body); friendly != "" {
+				return gemini.Content{}, errors.New(friendly)
+			}
 			if groqReservation != nil {
 				zero := int64(0)
 				groqReservation.Reconcile(&zero, &zero)
@@ -427,7 +452,7 @@ func (c *Client) GenerateStream(ctx context.Context, request gemini.Request, onT
 				return gemini.Content{}, fmt.Errorf("Groq API returned 413 Request Entity Too Large: serialized request body is %d bytes; estimated input is about %d tokens (4 bytes/token heuristic) and reserved output is %d tokens. Reduce active context/history or tool schemas, or lower the Groq max output token setting. Local quota caps: %s. Provider quota headers: %s",
 					len(raw), inputEstimate, c.maxOutputTokens, c.groqQuotaLimiter.Limits().String(), c.groqQuotaLimiter.HeaderSnapshot().String())
 			}
-			return gemini.Content{}, fmt.Errorf("local model API returned %s: %s", resp.Status, strings.TrimSpace(string(body)))
+			return gemini.Content{}, fmt.Errorf("%s API returned %s: %s", c.providerLabel(), resp.Status, strings.TrimSpace(string(body)))
 		}
 		if c.rateLimiter != nil {
 			c.rateLimiter.RecordSuccess()
@@ -456,6 +481,9 @@ func (c *Client) GenerateStream(ctx context.Context, request gemini.Request, onT
 			if onText != nil {
 				for _, part := range result.Parts {
 					if part.Text != "" {
+						if part.Thought && gemini.EmitThought(ctx, part.Text) {
+							continue
+						}
 						if part.Thought {
 							onText("[thought] ")
 						}
@@ -465,7 +493,7 @@ func (c *Client) GenerateStream(ctx context.Context, request gemini.Request, onT
 			}
 			return result, nil
 		}
-		result, err := c.readStream(resp.Body, onText, gemini.RequestIncludesThoughts(request))
+		result, err := c.readStream(ctx, resp.Body, onText, gemini.RequestIncludesThoughts(request))
 		if err != nil {
 			return gemini.Content{}, err
 		}
@@ -484,7 +512,113 @@ func unsupportedStreamUsage(status int, body []byte) bool {
 	return strings.Contains(message, "stream_options") || strings.Contains(message, "include_usage")
 }
 
-func (c *Client) readStream(body io.Reader, onText func(string), includeThoughts bool) (gemini.Content, error) {
+// providerLabel names the provider in user-facing errors without leaking the
+// internal empty-provider default into the message.
+func (c *Client) providerLabel() string {
+	if c.Provider != "" {
+		return strings.ToUpper(c.Provider)
+	}
+	return "LOCAL MODEL"
+}
+
+// transientHTTPStatus reports whether a response status is a short-lived
+// server-side failure worth retrying. NVIDIA's hosted catalog intermittently
+// answers 500/502/503/504 - for example "content safety screening is
+// temporarily unavailable" right after an image attachment - while the model
+// itself stays healthy, and retrying the same request succeeds.
+func transientHTTPStatus(status int) bool {
+	switch status {
+	case http.StatusInternalServerError, http.StatusBadGateway,
+		http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+	return false
+}
+
+// transientMaxRetries bounds automatic retries of transient 5xx responses so a
+// persistently broken endpoint cannot stall an agent run for minutes.
+const transientMaxRetries = 2
+
+// transientRetryDelay keeps transient-failure backoff short and bounded; a
+// Retry-After hint from the provider, when present, is honored as a minimum.
+func transientRetryDelay(attempt int, retryAfter string, now time.Time) time.Duration {
+	delay := nvidiaRetryDelay(attempt, retryAfter, now, 8*time.Second)
+	if delay < 250*time.Millisecond {
+		delay = 250 * time.Millisecond
+	}
+	return delay
+}
+
+// providerStatusError maps provider-side failures with a known cause to an
+// actionable message. The NVIDIA catalog serves some model endpoints through
+// hosted functions that can be degraded or retired server-side; surfacing the
+// raw JSON hides the practical next step (choose another model).
+func providerStatusError(provider, model string, status int, body []byte) string {
+	if provider != "nvidia" {
+		return ""
+	}
+	switch status {
+	case http.StatusBadRequest:
+		if strings.Contains(strings.ToLower(string(body)), "degraded function cannot be invoked") {
+			return fmt.Sprintf("NVIDIA model %q is degraded on NVIDIA's servers right now (their hosted endpoint refused to serve it: %s). This is an NVIDIA-side outage, not your setup: switch to another model with /model and try again later.",
+				model, truncateProviderBody(body))
+		}
+	case http.StatusGone:
+		return fmt.Sprintf("NVIDIA model %q was removed from the NVIDIA API catalog (HTTP 410). Pick a different model with /model.", model)
+	}
+	return ""
+}
+
+// providerTransientHint appends a provider-specific explanation once transient
+// retries are exhausted.
+func providerTransientHint(provider string, body []byte) string {
+	if provider == "nvidia" && strings.Contains(strings.ToLower(string(body)), "content safety screening") {
+		return " (NVIDIA's image content-safety screening was unavailable; retry in a moment or resend without the most recent image)"
+	}
+	return ""
+}
+
+// providerAcceptsModalityImages reports whether an architecture
+// input-modalities list includes images.
+func providerAcceptsModalityImages(modalities []string) bool {
+	for _, modality := range modalities {
+		if strings.EqualFold(strings.TrimSpace(modality), "image") {
+			return true
+		}
+	}
+	return false
+}
+
+// ModelAcceptsImages reports whether the cached catalogue entry for the
+// model advertises image input. known is false when no metadata is available
+// for the model, so callers can distinguish "no" from "unknown".
+func (c *Client) ModelAcceptsImages(model string) (supported, known bool) {
+	if c.Provider != "nvidia" && c.Provider != "groq" && c.Provider != "openrouter" {
+		return false, false
+	}
+	option, ok := c.cachedModelOption(model)
+	if !ok {
+		return false, false
+	}
+	return option.Vision, true
+}
+
+// LookupModelOption returns the cached catalogue metadata for a model after
+// a successful /models listing. The bool reports whether metadata exists.
+func (c *Client) LookupModelOption(model string) (gemini.ModelOption, bool) {
+	return c.cachedModelOption(model)
+}
+
+func truncateProviderBody(body []byte) string {
+	text := strings.TrimSpace(string(body))
+	const limit = 220
+	if len(text) > limit {
+		return text[:limit] + "..."
+	}
+	return text
+}
+
+func (c *Client) readStream(ctx context.Context, body io.Reader, onText func(string), includeThoughts bool) (gemini.Content, error) {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
 
@@ -501,8 +635,14 @@ func (c *Client) readStream(body io.Reader, onText func(string), includeThoughts
 			text.WriteString(value)
 		}
 		if onText != nil {
-			if isThought && !lastDeltaWasThought {
-				onText("[thought] ")
+			if isThought {
+				if gemini.EmitThought(ctx, value) {
+					lastDeltaWasThought = true
+					return
+				}
+				if !lastDeltaWasThought {
+					onText("[thought] ")
+				}
 			}
 			onText(value)
 		}
@@ -528,16 +668,16 @@ func (c *Client) readStream(body io.Reader, onText func(string), includeThoughts
 		}
 
 		var chunk struct {
-			Error json.RawMessage `json:"error"`
-			Model string `json:"model"`
-			Usage map[string]any `json:"usage"`
+			Error   json.RawMessage `json:"error"`
+			Model   string          `json:"model"`
+			Usage   map[string]any  `json:"usage"`
 			Choices []struct {
 				Index int `json:"index"`
 				Delta struct {
 					Content          string `json:"content"`
 					Reasoning        string `json:"reasoning"`
 					ReasoningContent string `json:"reasoning_content"`
-					ToolCalls []struct {
+					ToolCalls        []struct {
 						Index    int    `json:"index"`
 						ID       string `json:"id"`
 						Type     string `json:"type"`
@@ -704,13 +844,13 @@ func (c *Client) ListModelOptions(ctx context.Context) ([]gemini.ModelOption, er
 			Name                string   `json:"name"`
 			Object              string   `json:"object"`
 			SupportedParameters []string `json:"supported_parameters"`
-			Architecture struct {
+			Architecture        struct {
 				InputModalities  []string `json:"input_modalities"`
 				OutputModalities []string `json:"output_modalities"`
 			} `json:"architecture"`
 			ContextLength int `json:"context_length"`
 			ContextWindow int `json:"context_window"`
-			Pricing struct {
+			Pricing       struct {
 				Prompt     string `json:"prompt"`
 				Completion string `json:"completion"`
 			} `json:"pricing"`
@@ -750,6 +890,9 @@ func (c *Client) ListModelOptions(ctx context.Context) ([]gemini.ModelOption, er
 		switch c.Provider {
 		case "openrouter":
 			option = openRouterModelOption(option, item.SupportedParameters, item.Reasoning)
+			if providerAcceptsModalityImages(item.Architecture.InputModalities) {
+				option.Vision = true
+			}
 			option.FilterTerms = appendUniqueTerms(option.FilterTerms, openRouterFilterTerms(
 				item.Architecture.InputModalities,
 				item.Architecture.OutputModalities,
@@ -798,10 +941,16 @@ func buildProviderRequest(provider, model string, request gemini.Request, reason
 		var textParts []string
 		var calls []chatToolCall
 		var responses []chatMessage
+		var imageParts []map[string]any
 		for _, part := range content.Parts {
 			switch {
 			case part.Text != "":
 				textParts = append(textParts, part.Text)
+			case part.InlineData != nil:
+				imageParts = append(imageParts, map[string]any{
+					"type":      "image_url",
+					"image_url": map[string]any{"url": part.InlineData.DataURL()},
+				})
 			case part.FunctionCall != nil:
 				args, err := json.Marshal(part.FunctionCall.Args)
 				if err != nil {
@@ -835,8 +984,20 @@ func buildProviderRequest(provider, model string, request gemini.Request, reason
 				message.Content = strings.Join(textParts, "\n")
 			}
 			messages = append(messages, message)
-		} else if len(textParts) > 0 {
-			messages = append(messages, chatMessage{Role: role, Content: strings.Join(textParts, "\n")})
+		} else if len(textParts) > 0 || len(imageParts) > 0 {
+			text := strings.Join(textParts, "\n")
+			if len(imageParts) == 0 {
+				messages = append(messages, chatMessage{Role: role, Content: text})
+			} else {
+				// Multimodal message: OpenAI-compatible content-parts array
+				// carrying text plus image_url data URLs.
+				parts := make([]map[string]any, 0, len(imageParts)+1)
+				if strings.TrimSpace(text) != "" {
+					parts = append(parts, map[string]any{"type": "text", "text": text})
+				}
+				parts = append(parts, imageParts...)
+				messages = append(messages, chatMessage{Role: role, Content: parts})
+			}
 		}
 		messages = append(messages, responses...)
 	}
@@ -850,7 +1011,9 @@ func buildProviderRequest(provider, model string, request gemini.Request, reason
 		"stream":   true,
 	}
 	if request.GenerationConfig != nil {
-		if temperature, ok := request.GenerationConfig["temperature"]; ok { payload["temperature"] = temperature }
+		if temperature, ok := request.GenerationConfig["temperature"]; ok {
+			payload["temperature"] = temperature
+		}
 		if mime, _ := request.GenerationConfig["responseMimeType"].(string); strings.EqualFold(strings.TrimSpace(mime), "application/json") {
 			payload["response_format"] = map[string]any{"type": "json_object"}
 		}
@@ -977,6 +1140,12 @@ func openRouterModelOption(option gemini.ModelOption, parameters []string, reaso
 
 func groqModelOption(option gemini.ModelOption) gemini.ModelOption {
 	id := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(option.ID), "groq:"))
+	// Groq's catalogue has no modality metadata; the Llama 4 chat models are
+	// the documented vision-capable entries.
+	if strings.HasPrefix(id, "meta/llama-4-scout") || strings.HasPrefix(id, "meta/llama-4-maverick") {
+		option.Vision = true
+		option.FilterTerms = appendUniqueTerms(option.FilterTerms, "input:image")
+	}
 	switch id {
 	case "whisper-large-v3", "whisper-large-v3-turbo":
 		option.NonChat = true
@@ -1084,6 +1253,12 @@ func openRouterFilterTerms(input, output []string, contextLength int, promptPric
 func nvidiaModelOption(option gemini.ModelOption) gemini.ModelOption {
 	id := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(option.ID), "nvidia:"))
 	known := true
+	// NVIDIA's /models list has no modality metadata; vision variants are
+	// identifiable by the -vl suffix and explicit vision markers in IDs.
+	if nvidiaModelAcceptsImages(id) {
+		option.Vision = true
+		option.FilterTerms = appendUniqueTerms(option.FilterTerms, "input:image")
+	}
 	switch id {
 	case "nvidia/nemotron-3.5-super-vl-120b-a12b":
 		option.SupportedEfforts = []string{"none", "low", "high"}
@@ -1091,7 +1266,10 @@ func nvidiaModelOption(option gemini.ModelOption) gemini.ModelOption {
 	case "nvidia/nemotron-3.5-bolt-e4b",
 		"nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
 		"google/gemma-4-31b-it":
-		option.SupportedEfforts = []string{"none", "high"}
+		// These models expose a thinking switch rather than a graded effort
+		// enum. Every non-none level is accepted and translates to on, so
+		// /effort low..max never errors and still controls thinking.
+		option.SupportedEfforts = []string{"none", "low", "medium", "high", "xhigh", "max"}
 		option.DefaultEffort = "high"
 	case "nvidia/nemotron-3-super-120b-a12b":
 		option.SupportedEfforts = []string{"none", "low", "high"}
@@ -1111,17 +1289,34 @@ func nvidiaModelOption(option gemini.ModelOption) gemini.ModelOption {
 	case "mistralai/mistral-large-4-1t-a52b":
 		option.SupportedEfforts = []string{"high"}
 		option.DefaultEffort = "high"
-	case "openai/gpt-oss-20b":
+	case "openai/gpt-oss-20b", "openai/gpt-oss-120b":
 		option.SupportedEfforts = []string{"low", "medium", "high"}
 		option.DefaultEffort = "medium"
 	case "stepfun-ai/step-5-preview", "meta/llama-3.2-90b-vision-instruct":
 		option.SupportedEfforts = nil
 		option.DefaultEffort = ""
 	default:
-		known = false
+		// Qwen3/Qwen4 chat models on the NVIDIA API Catalog expose a thinking
+		// switch (chat_template_kwargs.enable_thinking), not a graded effort
+		// enum: every non-none effort level enables thinking, none disables it.
+		if strings.HasPrefix(id, "qwen/qwen3") || strings.HasPrefix(id, "qwen/qwen4") {
+			option.SupportedEfforts = []string{"none", "low", "medium", "high", "xhigh", "max"}
+			option.DefaultEffort = "high"
+		} else {
+			known = false
+		}
 	}
 	option.ReasoningKnown = known
 	return option
+}
+
+// nvidiaModelAcceptsImages reports whether a NVIDIA catalog ID advertises
+// image input: -vl variants (nemotron super-vl), the qwen-vl family, and
+// explicit vision instruct models.
+func nvidiaModelAcceptsImages(id string) bool {
+	return strings.Contains(id, "-vl") ||
+		strings.Contains(id, "vision-instruct") ||
+		strings.Contains(id, "qwen-vl")
 }
 
 func applyNVIDIAReasoning(payload map[string]any, model, level string) {
@@ -1136,7 +1331,26 @@ func applyNVIDIAReasoning(payload map[string]any, model, level string) {
 		return
 	}
 	kwargs := map[string]any{}
-	switch strings.ToLower(strings.TrimPrefix(strings.TrimSpace(model), "nvidia:")) {
+	id := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(model), "nvidia:"))
+	switch {
+	case strings.HasPrefix(id, "qwen/qwen3") || strings.HasPrefix(id, "qwen/qwen4"):
+		// Qwen thinking is an on/off switch; graded effort levels translate
+		// to enabled thinking, none turns it off.
+		kwargs["enable_thinking"] = level != "none"
+	case strings.HasPrefix(id, "openai/gpt-oss-"):
+		if level != "" {
+			payload["reasoning_effort"] = level
+		}
+	default:
+		applyNVIDIAReasoningByID(payload, kwargs, id, level)
+	}
+	if len(kwargs) > 0 {
+		payload["chat_template_kwargs"] = kwargs
+	}
+}
+
+func applyNVIDIAReasoningByID(payload map[string]any, kwargs map[string]any, id, level string) {
+	switch id {
 	case "nvidia/nemotron-3.5-super-vl-120b-a12b",
 		"nvidia/nemotron-3-super-120b-a12b",
 		"nvidia/nemotron-3-ultra-550b-a55b":
@@ -1163,9 +1377,6 @@ func applyNVIDIAReasoning(payload map[string]any, model, level string) {
 		if level != "" {
 			kwargs["reasoning_effort"] = level
 		}
-	}
-	if len(kwargs) > 0 {
-		payload["chat_template_kwargs"] = kwargs
 	}
 }
 
@@ -1245,15 +1456,15 @@ func chatTool(name, description string, parameters map[string]any) map[string]an
 
 func decodeCompletion(raw []byte, includeThoughts bool) (gemini.Content, error) {
 	var response struct {
-		Error json.RawMessage `json:"error"`
-		Model string `json:"model"`
-		Usage map[string]any `json:"usage"`
+		Error   json.RawMessage `json:"error"`
+		Model   string          `json:"model"`
+		Usage   map[string]any  `json:"usage"`
 		Choices []struct {
 			Message struct {
 				Content          string `json:"content"`
 				Reasoning        string `json:"reasoning"`
 				ReasoningContent string `json:"reasoning_content"`
-				ToolCalls []struct {
+				ToolCalls        []struct {
 					ID       string `json:"id"`
 					Type     string `json:"type"`
 					Function struct {

@@ -37,6 +37,25 @@ Shift+Tab               cycle permission mode
 
 Use `/config → Keyboard shortcuts` to remap or unbind supported actions; `/keybindings` displays the active assignments. Enter and Ctrl+M are the same terminal input event and cannot be assigned independently. Full-screen menus support arrow keys and `j/k`, `g/G`, Page Up/Down, `/` for fuzzy search, and Escape to return one level.
 
+## Steering a running task
+
+While a task is running you can keep typing. Pressing **Enter** during a run
+does not submit a second request; it **queues the message for the running
+task** (Cline-style steering). The message is delivered before the model's
+next step and appears as `> message` with a delivery note. If the run finishes
+first, queued messages are sent as normal prompts, oldest first. Ctrl+C still
+cancels the run at any time.
+
+## Shell backend
+
+On Windows the shell tool and interactive handoff use the backend selected
+with `/shell` (or the `shellBackend` setting, or `agy --shell`): `auto`
+(default) detects the shell that launched AGY — `cmd` when started from CMD or
+Explorer, `powershell` from Windows PowerShell, `pwsh` from PowerShell 7,
+`bash` from Git Bash — with `cmd` as the fallback. PowerShell commands run
+with `-NoProfile -NonInteractive` and a UTF-8 setup that also works on the
+PowerShell 2.0 shipped with Windows 7.
+
 Live assistant output, prompt text, slash commands, tool activity, and status messages use ANSI colors. Tool activity shows readable action names, targets, elapsed time, and concise result summaries; enable the detailed trajectory setting for tool output. Set `FORCE_COLOR=1` to force colors when `NO_COLOR` or `TERM=dumb` is set.
 
 ## Antigravity slash commands
@@ -45,21 +64,16 @@ The command menu follows Google's current Antigravity CLI command naming and ali
 
 | Command | Purpose |
 | --- | --- |
-| `/add-dir <path>` | Add a directory to the workspace |
 | `/agent [role]` | Open the role picker or switch to a role |
 | `/agent create <description>` | Generate, review, and save a new role profile |
-| `/artifact` | Artifact review |
 | `/boost <task>` | Deep-reasoning task |
-| `/btw <query>` | Side question |
 | `/clear` / `/new` | Clear conversation |
 | `/config` / `/settings` | Settings |
 | `/context` | Context information |
 | `/copy` | Copy the last response |
-| `/credits` | Account credits |
 | `/diff` | Working-tree diff |
 | `/effort <level>` | Set low/medium/high reasoning effort |
 | `/exit` / `/quit` | Exit |
-| `/fork` | Fork the conversation |
 | `/help` | Help |
 | `/hooks` | Hook files |
 | `/keybindings` | Keyboard shortcuts |
@@ -70,12 +84,11 @@ The command menu follows Google's current Antigravity CLI command naming and ali
 | `/open <path>` | Open a file in the external editor |
 | `/permissions` | Permission manager |
 | `/planning` | High-effort planning mode |
-| `/plugin` / `/plugins` | Plugin manager |
-| `/remote-control` | Remote-control status |
-| `/rename <name>` | Rename the conversation |
 | `/resume` / `/switch` / `/conversation` | Resume a conversation |
 | `/rewind` / `/undo` | Rewind one turn |
+| `/sandbox` | Terminal sandbox status |
 | `/schedule` / `/tasks` | Open the interactive scheduled-task workspace |
+| `/shell [backend]` | Show or set the shell backend (auto, cmd, powershell, pwsh, bash) |
 | `/skills` | Browse and enable Agent Skills in the TUI |
 | `/statusline` | Status-line settings |
 | `/tasks` | Alias for the scheduled-task workspace |
@@ -84,10 +97,9 @@ The command menu follows Google's current Antigravity CLI command naming and ali
 | `/teamwork-recover` | Review and recover interrupted worker changes in the TUI |
 | `/teamwork-recover <session-id>/<worker-id>` | Validate and integrate a preserved worker patch |
 | `/title [on/off]` | Terminal title |
-| `/usage` / `/quota` | Usage/quota information |
-| `/voice` / `/record` | Voice entry point |
+| `/usage` | Usage and token counters |
 
-Browser research and the full plugin/MCP managers are not implemented locally yet. Scheduled tasks are supported by the in-process scheduler.
+Browser research, voice input, remote control, plugins, and conversation renaming are not implemented in agy-open; their placeholder commands were removed. Scheduled tasks are supported by the in-process scheduler.
 
 ### Scheduled tasks
 
