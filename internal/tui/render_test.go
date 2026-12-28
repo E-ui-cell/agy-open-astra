@@ -136,6 +136,7 @@ func TestTokyoNightUsesConfiguredPalette(t *testing.T) {
 func TestAuthLabelShowsEnvironmentRefreshToken(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("AGY_OAUTH_REFRESH_TOKEN", "runner-token")
 	t.Setenv("GEMINI_API_KEY", "")
 	t.Setenv("GOOGLE_API_KEY", "")

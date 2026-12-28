@@ -26,6 +26,7 @@ func newResumeCompletionAgent(t *testing.T, sessionID string) (*agent.Agent, str
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 
 	historyDir := filepath.Join(home, ".agy", "history")

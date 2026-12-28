@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func isolateSettingsHome(t *testing.T) {
+func isolateSettingsHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -15,6 +15,7 @@ func isolateSettingsHome(t *testing.T) {
 	// settings paths too so migration tests never touch a developer's profile.
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
+	return home
 }
 
 
@@ -325,13 +326,18 @@ func TestEmptySystemPromptOverridesDefault(t *testing.T) {
 }
 
 func TestPreviousSettingsPathIsReadAsFallback(t *testing.T) {
-	isolateSettingsHome(t)
+	home := isolateSettingsHome(t)
+	previousPath := previousSettingsPath()
+	rel, err := filepath.Rel(filepath.Clean(home), filepath.Clean(previousPath))
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		t.Fatalf("legacy settings path %q escapes temporary test home %q", previousPath, home)
+	}
 
-	if err := os.MkdirAll(filepath.Dir(previousSettingsPath()), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(previousPath), 0700); err != nil {
 		t.Fatalf("create previous settings directory: %v", err)
 	}
 	const customPrompt = "Migrated user instructions"
-	if err := os.WriteFile(previousSettingsPath(), []byte(`{"systemPrompt":"Migrated user instructions"}`), 0600); err != nil {
+	if err := os.WriteFile(previousPath, []byte(`{"systemPrompt":"Migrated user instructions"}`), 0600); err != nil {
 		t.Fatalf("write previous settings: %v", err)
 	}
 

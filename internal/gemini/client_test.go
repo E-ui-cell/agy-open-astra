@@ -146,6 +146,7 @@ func TestConsumerProjectDoesNotOnboard(t *testing.T) {
 	t.Setenv("GOOGLE_API_KEY", "")
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	credentialDir := filepath.Join(home, ".gemini", "antigravity-cli")
 	if err := os.MkdirAll(credentialDir, 0700); err != nil {

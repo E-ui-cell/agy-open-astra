@@ -17,6 +17,7 @@ import (
 func TestOpenAILogoutPreservesDynamicClientRegistration(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 
 	manager := &OpenAIManager{}
@@ -54,6 +55,7 @@ func TestOpenAILogoutPreservesDynamicClientRegistration(t *testing.T) {
 func TestOpenAILoadOrNewAllowsFirstSignIn(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	manager := &OpenAIManager{}
 	credentials, err := manager.loadOrNew()
@@ -95,6 +97,7 @@ func TestNormalizeLegacyHostID(t *testing.T) {
 func TestOpenAILoginWithAPIKeyStoresProtectedCredential(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	t.Setenv("OPENAI_API_KEY", "")
 
@@ -135,6 +138,7 @@ func TestOpenAILoginWithAPIKeyRejectsEmptyInput(t *testing.T) {
 func TestOpenAILogoutRemovesAPIKeyOnlyCredential(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 
 	manager := &OpenAIManager{}
@@ -155,6 +159,7 @@ func TestOpenAILogoutRemovesAPIKeyOnlyCredential(t *testing.T) {
 func TestOpenAIIdentityOnlyLoginDoesNotAuthorizeInference(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 
 	manager := &OpenAIManager{}
@@ -241,6 +246,7 @@ func TestHasChatGPTPlanScopesRequiresBothPermissions(t *testing.T) {
 func TestOpenAIPlanGrantReturnsAccessToken(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 
 	manager := &OpenAIManager{}

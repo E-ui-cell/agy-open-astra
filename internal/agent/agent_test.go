@@ -109,6 +109,7 @@ func TestNormalizeConfigApprovalRules(t *testing.T) {
 func TestAddApprovalRulePersistsAndActivatesRule(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", home+"/xdg")
 	a := &Agent{
 		cfg:   config.Config{ApprovalRules: []config.ApprovalRule{}},
@@ -254,6 +255,7 @@ func TestRunLimitErrorDoesNotRelabelOtherErrors(t *testing.T) {
 func TestSetMaxTurnsAllowsZero(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	a := &Agent{cfg: config.Config{MaxTurns: 100, ApprovalMode: "ask"}}
 	if err := a.SetMaxTurns(0); err != nil {
@@ -317,6 +319,7 @@ func TestLimitHistoryTextKeepsUTF8Valid(t *testing.T) {
 func TestApprovalDecisionsArePersistedWithRedactedTargets(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	history, err := session.New("none")
 	if err != nil {
@@ -349,6 +352,7 @@ func TestApprovalDecisionsArePersistedWithRedactedTargets(t *testing.T) {
 func TestResumeEntryKeepsToolHistoryButExcludesItFromModelContext(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	history, err := session.New("none")
 	if err != nil {
@@ -390,6 +394,7 @@ func TestResumeEntryKeepsToolHistoryButExcludesItFromModelContext(t *testing.T) 
 func TestResumeLastLoadsMostRecentPreviousSession(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	historyDir := filepath.Join(home, ".agy", "history")
 	if err := os.MkdirAll(historyDir, 0700); err != nil {
 		t.Fatal(err)
@@ -471,6 +476,7 @@ func TestInvalidPermissionModeIsRejectedByAgent(t *testing.T) {
 func TestDirectShellActivityPersistsCommandAndCorrelatesEvents(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	history, err := session.New("none")
 	if err != nil {
@@ -617,6 +623,7 @@ func TestNormalizePermissionModeRejectsUnknownValues(t *testing.T) {
 func TestUpdateConfigRejectsInvalidPermissionModeWithoutChangingRuntime(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	root := t.TempDir()
 	cfg := config.Config{
@@ -655,6 +662,7 @@ func TestUpdateConfigRejectsInvalidPermissionModeWithoutChangingRuntime(t *testi
 func TestUpdateConfigCanSwitchProviderWithDefaultEffort(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 
 	cfg, err := config.Load()
@@ -778,6 +786,7 @@ func TestNativeGoogleProvidersUseSeparateClientsAndDefaultModels(t *testing.T) {
 func TestSavingOpenRouterKeyRefreshesActiveModelClient(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	t.Setenv("AGY_OPENROUTER_API_KEY", "")
 
@@ -814,6 +823,7 @@ func TestSavingOpenRouterKeyRefreshesActiveModelClient(t *testing.T) {
 func TestLogoutRefreshesActiveOpenRouterClient(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	t.Setenv("AGY_OPENROUTER_API_KEY", "")
 
@@ -842,6 +852,7 @@ func TestLogoutRefreshesActiveOpenRouterClient(t *testing.T) {
 func TestSavingOpenRouterKeyAllowsImmediateModelDiscovery(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	t.Setenv("AGY_OPENROUTER_API_KEY", "")
 
@@ -891,6 +902,7 @@ func TestSavingOpenRouterKeyAllowsImmediateModelDiscovery(t *testing.T) {
 func TestRemovingOpenRouterKeyRefreshesActiveModelClient(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	t.Setenv("AGY_OPENROUTER_API_KEY", "")
 
@@ -919,6 +931,7 @@ func TestRemovingOpenRouterKeyRefreshesActiveModelClient(t *testing.T) {
 func TestSavingSharedGoogleKeyRefreshesActiveGoogleClient(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	for _, name := range []string{
 		"AGY_GEMINI_API_KEY", "AGY_AI_STUDIO_API_KEY", "AGY_GEMINI_LIVE_API_KEY",
@@ -991,6 +1004,7 @@ func TestNVIDIAProviderUsesDedicatedNamespacedClient(t *testing.T) {
 func TestAIStudioModelOutputStepsRestoreOnResume(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 
 	stored, err := session.New("none")
@@ -1038,6 +1052,7 @@ func TestAIStudioModelOutputStepsRestoreOnResume(t *testing.T) {
 func TestAIStudioNativeStepsAndFunctionResultsRestoreOnResume(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 
 	stored, err := session.New("none")
