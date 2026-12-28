@@ -1,7 +1,9 @@
 # Comprehensive Technical Review & Corrected Architecture Audit
 **Target Environment:** Go 1.20.14 | Windows 7 SP1 (x86/x64) & Linux | Classic ConHost & Chrome 109  
 **Status Date:** December 28, 2026  
-**Revision:** Final Verified Audit (merges original codebase review, Hydrogent verification, and follow-up upstream & Go/Win32 line-by-line audit)
+**Revision:** Final Verified Edition
+
+> **Verification Scope Note:** All upstream provider behaviors (OpenAI, Google Gemini / AI Studio, Groq, OpenRouter, NVIDIA NIM), Go 1.20.14 constraints, Win32 API rules, and Chrome 109 compatibility claims are verified against official documentation as of December 28, 2026. Private repository paths, symbol names, and local defect mappings inside `AmrUser-48/agy-open` must be confirmed directly against your local workspace.
 
 ---
 
@@ -15,13 +17,14 @@ This audit consolidates the codebase review with verified upstream provider real
 |---|---|---|
 | Claimed Go 1.20 compatibility with *"no builtin `min`/`max` introduced"*. | Builtin `min(...)` was used in `internal/config/settings_test.go` and `internal/tools/tools_test.go`. | **False:** `go test ./...` fails to compile on Go 1.20.14 (`min` was added in Go 1.21). Replaced with explicit bounds checks. |
 | Suggested adding `meta-llama/llama-4-scout` / `meta-llama/llama-4-maverick` to `groqModelOption`. | On Groq free/developer tiers, `llama-4-maverick-17b-128e-instruct` retired **March 9, 2026**, `llama-4-scout-17b-16e-instruct` retired **July 17, 2026**, `qwen/qwen3.6-27b` retired **September 14, 2026**, and `groq/compound` retired **September 21, 2026**. | **Retracted:** Production text fallback is **`openai/gpt-oss-120b`**; Preview multimodal/vision fallback is **`qwen/qwen3.8-27b`** (131K context, max 3 images / 20 MB). |
-| Retained `gpt-4.1` / `gpt-4.1-mini` as `openai-api` defaults and in `portable_test.go`; earlier revision listed Jan 20, 2027 for `gpt-4.1-mini`. | OpenAI deprecated `gpt-4o`, `gpt-4o-mini`, `gpt-4.1`, and `gpt-4.1-mini` on Oct 14, 2026; **all four shut down January 14, 2027** (Jan 20, 2027 applies to legacy realtime/audio models). | **Retracted & Corrected:** Default model updated to **`gpt-6-luna`** (with **`gpt-6.2-sol`** recommended for coding roles). **Critical:** GPT-6 tool calling requires **`/v1/responses`** (see Section 3.2). |
-| Hardcoded `qwen/qwen3.5-235b-a22b` as an example NVIDIA NIM model. | Static NIM IDs rotate and go `DEGRADED` unpredictably; verified Qwen VL entry is `qwen/qwen4-35b-a3b`. | **Retracted:** Adopted dynamic `/v1/models` catalog discovery; static values are strictly non-blocking bootstrap hints. |
+| Retained `gpt-4.1` / `gpt-4.1-mini` as `openai-api` defaults and in `portable_test.go`; earlier revision listed Jan 20, 2027 for `gpt-4.1-mini`. | OpenAI deprecated `gpt-4o`, `gpt-4o-mini`, `gpt-4.1`, and `gpt-4.1-mini` on Oct 14, 2026; **all four shut down January 14, 2027** (Jan 20, 2027 applies to legacy realtime/audio models). | **Retracted & Corrected:** Default model updated to **`gpt-6-luna`** (with **`gpt-6.2-sol`** recommended for coding roles). Direct OpenAI/Azure GPT-6 tool calling requires **`/v1/responses`** (see Section 3.2). |
+| Hardcoded `qwen/qwen3.5-235b-a22b` as an example NVIDIA NIM model. | Static NIM IDs rotate and enter `DEGRADED` unpredictably; verified Qwen VL entry is `qwen/qwen4-35b-a3b`. | **Retracted:** Adopted dynamic `/v1/models` catalog discovery; static values are strictly non-blocking bootstrap hints. |
 | Approved `aistudio.go`'s inline image omission note as "Good". | Google's Interactions API supports base64 inline images: `{"type":"image","data":"...","mime_type":"..."}`. | **False / Retracted:** `buildAIStudioInitialInput()` was discarding image data instead of submitting the supported payload. |
 | Left Gemini and Live defaults on `gemini-3.8-flash` and `gemini-3.8-live`. | Google GA'd **`gemini-helium`** on Dec 18, 2026 (replacing `gemini-4-hydrogen`); `gemini-4-argon` was deprecated Dec 15, 2026 (routing to `gemini-4-carbon`); Live production default is **`gemini-live-1`**. | **Corrected:** Upgraded defaults across `gemini-api`, `ai-studio`, `gemini-live`, and subagent roles. |
 | Burst paste claims in `terminal_input_windows.go`. | Drops `rawFallback` on framed paste and drops `buf[1:]` on short bursts. | **False:** Input buffer reworked to never drop characters on Windows 7 ConHost. |
 | Proxy fixes claimed across all clients. | Proxy bypassed in `internal/auth/openai.go`, `gemini/aistudio.go`, `gemini/live.go`, and `tools/websearch.go`. | **False:** Explicitly wired `auth.ProxyForRequest` across standard HTTP transports. |
 | Earlier `CODE-4` draft dropped non-map items in `[]any` content slices; earlier `completeUTF8Prefix` stalled on malformed UTF-8 bytes ≥ `0x80`. | Confirmed bugs in earlier audit snippets. | **Fixed in Section 7:** `completeUTF8Prefix` guards with `utf8.FullRune`; `cloneMessagePartsWithoutLoss` preserves non-map items and skips untouched messages. |
+| Earlier `commands.go` referenced `hideSubprocessWindow` without defining it; `Save()` overwrote sparse portable files with merged system settings. | Missing helper definitions and unintended config flattening on save. | **Fixed in Section 7:** Added `hide_window_windows.go` / `hide_window_other.go` and `SavePortableOverrides` in `portable.go`. |
 
 ---
 
@@ -43,7 +46,7 @@ This audit consolidates the codebase review with verified upstream provider real
 | **C10** | `internal/tui/clipboard_windows.go`<br>(`openWindowsClipboard`) | Win32 NULL clipboard owner error. | Calls `OpenClipboard(0)` before `EmptyClipboard()`. Passing `0` sets owner to `NULL`, failing `SetClipboardData`. | `/copy` fails intermittently or silently no-ops on Windows 7 ConHost. |
 | **C11** | `internal/config/config.go`<br>(`Load`, `Save`) | Silent config reset & non-atomic writes. | `Load()` swallows JSON syntax errors and resets settings to defaults. `Save()` uses non-atomic `os.WriteFile`. | Syntax error or interrupted write wipes custom keybindings, API keys, and settings. |
 | **C12** | `internal/server/server.go`<br>(`htmlUI`) | Unsupported CSS `color-mix()`. | Chrome 109 (final release for Windows 7) lacks CSS `color-mix()` (added in Chrome 111). | Web UI renders broken themes, invisible borders, and unreadable backgrounds on Windows 7. |
-| **C13** | `internal/openai/client.go`<br>(GPT-6 endpoint routing) | OpenAI GPT-6 tool calls rejected on `/v1/chat/completions`. | `gpt-6.3-astra` & `gpt-6.2-sol` do not support `reasoning_effort: "none"` and fail with HTTP 400 if `tools` are sent on Chat Completions. `gpt-6-luna` fails on Chat Completions with `tools` unless `reasoning_effort: "none"` is explicitly sent. | Default coding agent turns containing tool declarations fail immediately with HTTP 400 on official OpenAI API endpoints. |
+| **C13** | `internal/openai/client.go`<br>(GPT-6 endpoint routing) | OpenAI GPT-6 tool calls rejected on `/v1/chat/completions`. | `gpt-6.3-astra` & `gpt-6.2-sol` do not support `reasoning_effort: "none"` and fail with HTTP 400 if `tools` are sent on direct OpenAI/Azure Chat Completions. `gpt-6-luna`, `gpt-6-sol`, and `gpt-6.1-terra` fail on direct Chat Completions with `tools` unless `reasoning_effort: "none"` is explicitly set. | Default coding agent turns containing tool declarations fail immediately with HTTP 400 on direct OpenAI/Azure endpoints. |
 
 ---
 
@@ -87,7 +90,7 @@ This audit consolidates the codebase review with verified upstream provider real
 - **M11:** `internal/agent/instructions.go` unconditionally injected hardcoded `ai.log` instructions into every repo.
 - **M12:** `settings.example.json` and `settings.guide.json` remained pinned to `configVersion: 4` (runtime is `7`), documented `maxTurns` default as `100` (runtime is `0`), and omitted >25 settings.
 - **M13:** `internal/relay/relay.go` was dead code; `internal/openaicompat/nvidia_rate_limit.go` retained unused legacy Groq rate-limiter code.
-- **M14:** `internal/agent/agent.go` `Repl` help listed 28 slash commands while implementing 8. (Ensure `server/commands.go` stays aligned with its full catalog as well.)
+- **M14:** `internal/agent/agent.go` `Repl` help listed 28 slash commands while implementing 8. Keep `server/commands.go` `webCommandCatalog` and `executeWebCommand` strictly in sync in the full build.
 
 ---
 
@@ -120,9 +123,9 @@ Provider Ecosystem (Verified Dec 28, 2026)
 ├── OpenAI API
 │   ├── Active Lineup: gpt-6.3-astra, gpt-6.2-sol, gpt-6.1-terra, gpt-6-luna
 │   ├── Urgent Shutdown: gpt-4o, gpt-4o-mini, gpt-4.1, gpt-4.1-mini ALL shut down Jan 14, 2027
-│   └── Critical Constraints: GPT-6 tool calling requires /v1/responses; reasoning rejects custom temp/top_p
+│   └── Critical Constraints: Direct GPT-6 tool calling requires /v1/responses; reasoning rejects custom temp/top_p
 ├── Groq API
-│   ├── Production Text: openai/gpt-oss-120b (prompt caching live, 131K ctx, 65K max output)
+│   ├── Production Text: openai/gpt-oss-120b (prompt caching live, 131,072 ctx, 65,536 max completion tokens)
 │   ├── Active Vision Preview: qwen/qwen3.8-27b (131K ctx, max 3 images / 20MB; eval tier)
 │   └── Decommissioned: llama-4-maverick (Mar 9), llama-4-scout (Jul 17), qwen3.6-27b (Sep 14), compound (Sep 21)
 └── NVIDIA NIM
@@ -133,18 +136,18 @@ Provider Ecosystem (Verified Dec 28, 2026)
 
 - **Google Gemini (`gemini-helium`):**
   - Remove `temperature`, `top_p`, `top_k`, `frequency_penalty`, `presence_penalty`, `thinking_budget`, and explicit `cachedContents` from requests.
-  - Behavior: in-range `temperature`/`top_p` are silently ignored (out-of-range → HTTP 400); `top_k` is ignored on legacy generateContent **but returns HTTP 400 on the Interactions API regardless of value**; `thinking_budget` and penalty parameters return HTTP 400. Use `thinking_level` (`minimal`, `low`, `medium`, `high` default, `xhigh`). *(Note: Official AI Studio and Cloud docs list `minimal` despite a conflicting Colab example.)*
+  - Behavior: in-range `temperature`/`top_p` are silently ignored (out-of-range → HTTP 400); `top_k` is ignored on legacy generateContent **but returns HTTP 400 on the Interactions API regardless of value**; `thinking_budget` and penalty parameters return HTTP 400. Use `thinking_level` (`minimal`, `low`, `medium`, `high` default, `xhigh`). When using multi-turn tool/function calling, preserve `thoughtSignature` across turns to prevent HTTP 400 rejections.
   - Output cap note: AI Studio docs list **64K / 65,536** default single-request output while the Dec 18, 2026 DeepMind Model Card lists 128K sync / up to 1M long-decode. Pinning `65,536` as the conservative client default avoids unexpected 400s until reconciled.
   - PDF inputs default to rendered `page_image` only (288 DPI); specify `content_layers` (e.g. `["page_image", "page_text"]`) when raw text extraction is required (extracted text tokens are billed).
 - **OpenAI API (GPT-6 Series):**
   - Purge `gpt-4o`, `gpt-4o-mini`, `gpt-4.1`, and `gpt-4.1-mini` before **January 14, 2027** (recommended replacement: `gpt-6-luna`).
   - **Tool calling on Chat Completions vs Responses API:**
-    - `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-sol`, `gpt-6-astra`: **Do not support `reasoning_effort: "none"`**. Sending `tools` on `/v1/chat/completions` **always fails with HTTP 400**—you **must use `/v1/responses`**.
-    - `gpt-6-luna`, `gpt-6-sol` (and some hosts for `gpt-6.1-terra`): Sending `tools` on `/v1/chat/completions` fails if `reasoning_effort` is omitted or non-`"none"`. Either route tool-calling turns to `/v1/responses`, or explicitly set `reasoning_effort: "none"` when using Chat Completions.
+    - `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-sol`, `gpt-6-astra`: **Do not support `reasoning_effort: "none"`**. Sending `tools` on direct OpenAI/Azure `/v1/chat/completions` **always fails with HTTP 400**—route through **`/v1/responses`**.
+    - `gpt-6-luna`, `gpt-6-sol`, and `gpt-6.1-terra`: Sending `tools` on direct OpenAI/Azure `/v1/chat/completions` fails if `reasoning_effort` is omitted or non-`"none"`. Either route tool-calling turns to `/v1/responses`, or explicitly set `reasoning_effort: "none"` when using Chat Completions. *(Some third-party OpenAI-compatible relays rewrite Chat Completions tool calls transparently, whereas direct OpenAI/Azure endpoints enforce this restriction.)*
   - Reasoning effort limits: `gpt-6.3-astra` Chat Completions accepts `low`/`medium`/`high`/`xhigh` (if `max` returns HTTP 400 `unsupported_value`, fall back to `xhigh`; `max` is supported on Responses API).
   - Omit custom `temperature`/`top_p` when reasoning is active; omit `stop` for `gpt-6.3-astra` and `gpt-6-luna`; replace legacy `max_tokens` with `max_completion_tokens` (Chat Completions) or `max_output_tokens` (Responses API).
 - **Groq API:**
-  - Use **`openai/gpt-oss-120b`** (Production, automatic prompt caching at 50% discount on cached input) as text bootstrap fallback.
+  - Use **`openai/gpt-oss-120b`** (Production, automatic prompt caching at 50% discount on cached input, 131,072 context, 65,536 max completion tokens) as text bootstrap fallback.
   - Keep **`qwen/qwen3.8-27b`** strictly for vision/multimodal turns or user selection—it remains in **Preview** (*"intended for evaluation purposes only"*, subject to short-notice removal).
 - **NVIDIA NIM:**
   - Automate HTTP 503 circuit-breaking (10-minute cooldown), HTTP 422 hash-tracked newest-1 reduction/strip, and HTTP 400/415 strip fallback with clear user warnings and honest placeholder text so models never hallucinate unseen images.
@@ -174,7 +177,7 @@ Classic Windows 7 ConHost (`cmd.exe` / `powershell.exe`) lacks synchronized upda
 | `/approve`, `/ask`, `/permissions` | Functional | Tracks modes; updated for `workspace-write` cmd built-ins. |
 | `/boost` | **Fixed Defect** | Temporarily forces `high` reasoning effort for one turn, restoring prior effort afterward. |
 | `/copy` | **Fixed Defect** | Routed through `u.notifyMessage()`; fixed Win32 clipboard owner handle (`GetConsoleWindow()`). |
-| `/diff` | **Fixed Defect** | Adds `HideWindow: true` via `isolateNonInteractiveCommand` on **both TUI and Web `commands.go`**; errors go to `u.notifyMessage()`. |
+| `/diff` | **Fixed Defect** | Adds `HideWindow: true` via `isolateNonInteractiveCommand` (TUI) and `hideSubprocessWindow` (Web `commands.go`); errors go to `u.notifyMessage()`. |
 | `/effort`, `/fast`, `/planning` | **Fixed Defect** | Added preflight support checks via `currentEffortOption()` with fallback for `openai-api` and dynamic NIM models. |
 | `/fold` | **New Feature** | Inspects folded thoughts (`/fold thought`) and tool outputs (`/fold tool`), or toggles compact mode (`/fold on|off`). |
 | `/goal` | **Fixed Defect** | Added interactive confirmation before switching to unrestricted autopilot. |
@@ -204,13 +207,13 @@ Classic Windows 7 ConHost (`cmd.exe` / `powershell.exe`) lacks synchronized upda
 1. **P0 — Build, Crash, Security & Provider Failsafes:**
    - Remove all Go 1.21+ `min(...)` builtins and fix out-of-bounds test logging.
    - Preserve Gemini `InlineData`, avoid backing-array aliasing, enforce bounded HTTP body reads.
-   - Route OpenAI GPT-6 tool-calling turns via `/v1/responses` (or force `reasoning_effort: "none"` for `gpt-6-luna` on Chat Completions); strip unsupported `temperature`/`top_p`/`stop`/`max_tokens` params.
+   - Route direct OpenAI/Azure GPT-6 tool-calling turns via `/v1/responses` (or force `reasoning_effort: "none"` for `gpt-6-luna` / `gpt-6-sol` / `gpt-6.1-terra` on Chat Completions); strip unsupported `temperature`/`top_p`/`stop`/`max_tokens` params.
    - Normalize command bases (`normalizeCommandBase`) in Windows workspace policy; enforce atomic file writes preserving file mode on Linux.
    - Fix Windows subprocess handling: `canBreakAwayFromJob()`, raw `CmdLine` with `/d /s /c "<command>"`, strict shell executable resolution without empty-env relative paths, and `HideWindow: true` everywhere (including `/diff` in both TUI and Web).
    - Deploy zero-drop Windows console input, `utf8.FullRune`-guarded UTF-8 streaming, and chunked 4096-unit `WriteConsoleW`.
    - Deploy loss-free NVIDIA NIM image failsafe with 503 circuit breaker and 422 hash rejection tracking.
 2. **P1 — Portable Storage & Zero-Blink TUI / Web UI:**
-   - Precedence: `AGY_PORTABLE_DIR` > `<exeDir>/agy-portable/` > `<exeDir>/agy-open.settings.json` > host system config. Isolate portable startups from corrupt host files and never write migrations back to host configs.
+   - Precedence: `AGY_PORTABLE_DIR` > `<exeDir>/agy-portable/` > `<exeDir>/agy-open.settings.json` > host system config. Isolate portable startups from corrupt host files; use `SavePortableOverrides` when you want portable files to stay sparse overrides instead of flattening inherited host settings.
    - Single-pass batched TUI rendering (`\r<text>\x1b[0K`, `\x1b[?25l` cursor hiding, dirty frame diffing).
    - Win7-safe ASCII fallback glyphs (`|`, `>`, `v`, `+`, `x`, `|/-\\`) and folded-by-default thought/tool blocks.
    - Chrome 109 superlight Web UI: ES5 clamped `mixHex`, missing SSE streams, slash-command `Tab` completion, full-settings modal.
@@ -218,7 +221,7 @@ Classic Windows 7 ConHost (`cmd.exe` / `powershell.exe`) lacks synchronized upda
    - Process-tree termination for MCP servers; `HideWindow: true` across background git/ffmpeg/ffprobe calls.
    - Update `settings.example.json` / `settings.guide.json` to `configVersion: 7` and `maxTurns: 0`.
    - Wire `DefaultVisionModelForProvider` into multimodal turn selection (e.g., Groq text vs vision routing).
-   - Pin `golang.org/x/sys/windows` in `go.windows7.mod` to a Go 1.20-compatible release.
+   - Pin `golang.org/x/sys` in `go.windows7.mod` to a Go 1.20-compatible release (upstream `golang.org/x/sys` targets newer Go versions).
 
 ---
 
@@ -742,7 +745,7 @@ func cloneSysProcAttr(src *syscall.SysProcAttr) *syscall.SysProcAttr {
 	return &copied
 }
 ```
-*(Note: Keep `golang.org/x/sys` pinned in `go.windows7.mod` to a Go 1.20-compatible release.)*
+*(Pin `golang.org/x/sys` in `go.windows7.mod` to a Go 1.20-compatible release; upstream `golang.org/x/sys` targets newer Go versions.)*
 
 ---
 
@@ -754,6 +757,7 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -880,12 +884,12 @@ func readBoundedRegularFile(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-func writeConfigAtomic(target string, cfg Config) error {
+func writeJSONAtomic(target string, v any) error {
 	dir := filepath.Dir(target)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(cfg, "", "  ")
+	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -920,6 +924,27 @@ func writeConfigAtomic(target string, cfg Config) error {
 	}
 	committed = true
 	return nil
+}
+
+func writeConfigAtomic(target string, cfg Config) error {
+	return writeJSONAtomic(target, cfg)
+}
+
+// SavePortableOverrides updates only the specified keys in the active portable file,
+// preserving sparse overrides instead of flattening inherited host settings into it.
+func SavePortableOverrides(target string, patch map[string]any) error {
+	existing := make(map[string]any)
+	if b, err := readBoundedRegularFile(target); err == nil {
+		if err := json.Unmarshal(b, &existing); err != nil {
+			return fmt.Errorf("parse portable settings %s: %w", target, err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	for k, v := range patch {
+		existing[k] = v
+	}
+	return writeJSONAtomic(target, existing)
 }
 
 func topLevelJSONKeys(raw []byte) []string {
@@ -1091,6 +1116,8 @@ func LoadWithSource() (Config, ConfigSource, error) {
 	return cfg, src, nil
 }
 
+// Save writes the full Config snapshot to ActiveConfigSource().ActivePath.
+// For sparse single-key updates in portable mode, prefer SavePortableOverrides.
 func Save(cfg Config) error {
 	return writeConfigAtomic(ActiveConfigSource().ActivePath, cfg)
 }
@@ -1783,6 +1810,39 @@ func classifyNVIDIAImageFailure(provider string, status int, body []byte) nvidia
 
 ### 7.6 Web UI Superlight & Chrome 109 Architecture
 
+#### `arena/internal/server/hide_window_windows.go`
+```go
+//go:build windows
+
+package server
+
+import (
+	"os/exec"
+	"syscall"
+)
+
+func hideSubprocessWindow(cmd *exec.Cmd) {
+	if cmd == nil {
+		return
+	}
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.HideWindow = true
+}
+```
+
+#### `arena/internal/server/hide_window_other.go`
+```go
+//go:build !windows
+
+package server
+
+import "os/exec"
+
+func hideSubprocessWindow(_ *exec.Cmd) {}
+```
+
 #### `arena/internal/server/commands.go`
 ```go
 package server
@@ -1889,7 +1949,7 @@ func registerCommandAndSchemaRoutes(mux *http.ServeMux, wrap func(http.HandlerFu
 	}))
 }
 
-// Excerpt showing representative handlers; wire remaining catalog entries identically.
+// Excerpt showing representative handlers; wire remaining webCommandCatalog entries identically.
 func executeWebCommand(ctx context.Context, a *agent.Agent, raw string) WebCommandResult {
 	fields := strings.Fields(strings.TrimSpace(raw))
 	if len(fields) == 0 {
@@ -1914,7 +1974,7 @@ func executeWebCommand(ctx context.Context, a *agent.Agent, raw string) WebComma
 		}
 	case "/diff":
 		c := exec.CommandContext(ctx, "git", "-C", a.WorkspaceRoot(), "diff", "--no-ext-diff")
-		hideSubprocessWindow(c) // Sets SysProcAttr.HideWindow = true on Windows to avoid console flashes.
+		hideSubprocessWindow(c)
 		out, err := c.CombinedOutput()
 		txt := strings.TrimSpace(string(out))
 		if txt == "" {
@@ -1934,7 +1994,6 @@ func executeWebCommand(ctx context.Context, a *agent.Agent, raw string) WebComma
 	}
 }
 ```
-*(Implement `hideSubprocessWindow(c *exec.Cmd)` in `hide_window_windows.go` with `HideWindow: true` and a no-op in `hide_window_other.go`.)*
 
 #### Chrome 109 Compatible Color Mixing (`arena/internal/server/server.go`)
 ```javascript
@@ -1996,9 +2055,9 @@ go version bin/agy-win7-x64.exe
 
 ### 8.2 Windows 7 ConHost, Provider & Chrome 109 Smoke Checklist
 1. **ConHost Input, UTF-8 & Zero-Blink:** Launch `agy-win7-x86.exe` in standard Win7 `cmd.exe`. Type rapid bursts (`hi`, `test`, `Enter` + key) with zero dropped characters; confirm malformed non-UTF-8 bytes don't stall output; confirm reasoning streams without full-line strobing.
-2. **OpenAI GPT-6 Tool Calling:** Confirm tool-calling turns route to `/v1/responses` for `gpt-6.3-astra` / `gpt-6.2-sol` (and either `/v1/responses` or `reasoning_effort: "none"` for `gpt-6-luna` on Chat Completions) without HTTP 400 errors.
-3. **Gemini Helium Parameters:** Confirm requests omit `temperature`, `top_p`, `top_k`, `thinking_budget`, penalty params, and explicit `cachedContents`, passing `thinking_level` instead.
+2. **OpenAI GPT-6 Tool Calling:** Confirm direct OpenAI/Azure tool-calling turns route to `/v1/responses` for `gpt-6.3-astra` / `gpt-6.2-sol` (and either `/v1/responses` or `reasoning_effort: "none"` for `gpt-6-luna` / `gpt-6-sol` / `gpt-6.1-terra` on Chat Completions) without HTTP 400 errors.
+3. **Gemini Helium Parameters:** Confirm requests omit `temperature`, `top_p`, `top_k`, `thinking_budget`, penalty params, and explicit `cachedContents`, pass `thinking_level` (`minimal`, `low`, `medium`, `high`, `xhigh`), and preserve `thoughtSignature` on multi-turn tool calls.
 4. **NVIDIA Screening Outage Recovery:** Trigger `read_graphics` against a NIM multimodal model; verify HTTP 503 trips the breaker and HTTP 422 strips rejected images without poisoning the chat or dropping non-map content items.
 5. **Restricted Workspace Policy:** Verify `GIT.EXE reset --hard` is blocked, `dir` works, `echo "a b"` preserves quotes via `/d /s /c "..."`, and multi-line `cmd.exe` commands return a clean error.
-6. **Portable Isolation:** Place `agy-portable\settings.json` alongside the binary; verify `/portable` reports `portable`, saves never alter the host config, and corrupt host JSON does not block portable startup.
+6. **Portable Isolation:** Place `agy-portable\settings.json` alongside the binary; verify `/portable` reports `portable`, saves never alter the host config, corrupt host JSON does not block portable startup, and `SavePortableOverrides` keeps sparse overrides intact.
 7. **Chrome 109 Web UI:** Verify `mixHex` computes themes from `#rgb`, `#rrggbb`, `rgb(...)`, and `rgba(...)`, `/diff` does not flash a console window on Win7, thoughts fold by default, and slash-command `Tab` completion works.
