@@ -11,6 +11,9 @@ func isolateSettingsHome(t *testing.T) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	// On Windows os.UserHomeDir reads USERPROFILE, not HOME; isolate legacy
+	// settings paths too so migration tests never touch a developer's profile.
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 }
 

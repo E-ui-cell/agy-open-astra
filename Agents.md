@@ -1,6 +1,6 @@
 # Local verification checklist for this branch
 
-Run these checks locally before considering the review checklist complete. Record the Go version, exact command, and result in `28-12-2026-review.md`. **Do not trigger GitHub Actions or other CI workflows.** Use a Go 1.20 toolchain for compatibility checks; do not claim a check passed unless it actually ran.
+Run these checks locally before considering the review checklist complete. Record the Go version, exact command, and result in `28-12-2026-review.md`. **Do not trigger GitHub Actions or other CI workflows.** Use a Go 1.20 toolchain for compatibility checks; do not claim a check passed unless it actually ran. OAuth/config tests have now been corrected to isolate both `HOME` and Windows `USERPROFILE`; verify those safeguards are present in your checkout before running tests on a real account.
 
 ## 1. Format and inspect
 

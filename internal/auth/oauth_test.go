@@ -13,16 +13,33 @@ import (
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
+func isolateOAuthHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	// os.UserHomeDir uses USERPROFILE on Windows, not HOME.
+	t.Setenv("USERPROFILE", home)
+	return home
+}
+
+func assertOAuthPathInTempHome(t *testing.T, home, path string) {
+	t.Helper()
+	rel, err := filepath.Rel(filepath.Clean(home), filepath.Clean(path))
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		t.Fatalf("OAuth token path %q escapes temporary test home %q", path, home)
+	}
+}
+
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
 }
 
 func TestLoadUsesEnvironmentRefreshTokenBeforeCachedCredentials(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+	home := isolateOAuthHome(t)
 	t.Setenv("AGY_OAUTH_REFRESH_TOKEN", " runner-refresh-token ")
 
 	manager := &Manager{}
+	assertOAuthPathInTempHome(t, home, manager.path())
 	if err := os.MkdirAll(filepath.Dir(manager.path()), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -47,8 +64,7 @@ func TestLoadUsesEnvironmentRefreshTokenBeforeCachedCredentials(t *testing.T) {
 }
 
 func TestEnvironmentRefreshTokenCachesAccessTokenWithoutWritingSecret(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+	home := isolateOAuthHome(t)
 	t.Setenv("AGY_OAUTH_REFRESH_TOKEN", "runner-secret-token")
 	oldTransport := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = oldTransport })
@@ -81,6 +97,7 @@ func TestEnvironmentRefreshTokenCachesAccessTokenWithoutWritingSecret(t *testing
 	})
 
 	manager := &Manager{}
+	assertOAuthPathInTempHome(t, home, manager.path())
 	first, err := manager.AccessToken(context.Background())
 	if err != nil {
 		t.Fatalf("first AccessToken: %v", err)
