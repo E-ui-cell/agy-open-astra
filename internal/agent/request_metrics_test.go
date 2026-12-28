@@ -248,8 +248,9 @@ func TestBuiltinToolDescriptionsAreCompactAndPreserveOperationalGuidance(t *test
 	}
 	metrics := measureModelRequest(gemini.Request{Tools: declarations()}, 1, "")
 	// Budget recalibrated from 3000 (9 tools) to 3200 when read_graphics
-	// became the 10th built-in tool; keep schema growth deliberate.
-	if metrics.BuiltinToolSchemaBytes >= 3200 {
-		t.Fatalf("built-in schema size = %d bytes, want < 3200", metrics.BuiltinToolSchemaBytes)
+	// became the 10th built-in tool, and to 3500 when read_video became the
+	// 11th; keep schema growth deliberate.
+	if metrics.BuiltinToolSchemaBytes >= 3500 {
+		t.Fatalf("built-in schema size = %d bytes, want < 3500", metrics.BuiltinToolSchemaBytes)
 	}
 }

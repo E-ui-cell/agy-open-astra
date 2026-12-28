@@ -2,22 +2,23 @@ package server
 
 import (
 	"bytes"
-	"errors"
-	"html/template"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"html/template"
 	"net/http"
 	"net/url"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/AmrUser-48/agy-open/internal/agent"
 	"github.com/AmrUser-48/agy-open/internal/gemini"
-	"github.com/AmrUser-48/agy-open/internal/session"
 	"github.com/AmrUser-48/agy-open/internal/scheduler"
+	"github.com/AmrUser-48/agy-open/internal/session"
 	"github.com/AmrUser-48/agy-open/internal/theme"
 	"github.com/AmrUser-48/agy-open/internal/tools"
 )
@@ -471,6 +472,7 @@ const htmlUI = `<!DOCTYPE html>
             <div class="setting-group">
                 <label>Model</label>
                 <select autocomplete="off" id="model-select"></select>
+                <div class="command-rule-status" id="model-capability-note"></div>
             </div>
             <div class="setting-group" id="local-model-url-group" hidden>
                 <label>Local model API URL</label>
@@ -566,10 +568,12 @@ const htmlUI = `<!DOCTYPE html>
             <div class="setting-group">
                 <label>Effort</label>
                 <select autocomplete="off" id="effort-select">
+                    <option value="default">default</option>
                     <option value="low">low</option>
                     <option value="medium">medium</option>
                     <option value="high">high</option>
                 </select>
+                <div class="command-rule-status" id="effort-supported-note"></div>
             </div>
             <div class="setting-group">
                 <label>Approval</label>
@@ -614,6 +618,60 @@ const htmlUI = `<!DOCTYPE html>
                 <label style="margin-bottom:0;">Show Status</label>
                 <input type="checkbox" id="show-status-checkbox" style="width: auto;">
             </div>
+            <div class="setting-group" id="thought-summaries-group" hidden>
+                <div class="setting-group" style="flex-direction: row; align-items: center; justify-content: space-between;">
+                    <label for="thought-summaries-checkbox" style="margin-bottom:0;">Thought summaries</label>
+                    <input type="checkbox" id="thought-summaries-checkbox" style="width: auto;">
+                </div>
+                <div class="appearance-note">Show the model's reasoning summaries as a dimmed block while it works (provider dependent).</div>
+            </div>
+            <div class="setting-group" style="flex-direction: row; align-items: center; justify-content: space-between;">
+                <label for="verbose-tools-checkbox" style="margin-bottom:0;">Verbose tool output</label>
+                <input type="checkbox" id="verbose-tools-checkbox" style="width: auto;">
+            </div>
+            <div class="setting-group" style="flex-direction: row; align-items: center; justify-content: space-between;">
+                <label for="web-notifications-checkbox" style="margin-bottom:0;">Notifications (bell)</label>
+                <input type="checkbox" id="web-notifications-checkbox" style="width: auto;">
+            </div>
+            <div class="setting-group" id="shell-backend-group" hidden>
+                <label>Shell backend</label>
+                <select autocomplete="off" id="shell-backend-select">
+                    <option value="auto">auto (follow parent shell)</option>
+                    <option value="cmd">cmd.exe</option>
+                    <option value="powershell">Windows PowerShell</option>
+                    <option value="pwsh">PowerShell 7</option>
+                    <option value="bash">bash (Git Bash)</option>
+                </select>
+                <div class="command-rule-status">Backend used for shell commands and the interactive ! handoff. Auto follows the shell agy was started from (cmd, PowerShell, or Git Bash).</div>
+            </div>
+            <details class="settings-dropdown" id="tool-switch-settings">
+                <summary>Tool switches</summary>
+                <div class="appearance-note">Disabled groups are hidden from the model and cannot run. Approval modes stay separate.</div>
+                <div class="setting-group" style="flex-direction: row; align-items: center; justify-content: space-between;">
+                    <label style="margin-bottom:0;">Files (read / write / edit / graphics / video)</label>
+                    <input type="checkbox" class="tool-group-toggle" data-tool-group="files" style="width: auto;" checked>
+                </div>
+                <div class="setting-group" style="flex-direction: row; align-items: center; justify-content: space-between;">
+                    <label style="margin-bottom:0;">Workspace search</label>
+                    <input type="checkbox" class="tool-group-toggle" data-tool-group="search" style="width: auto;" checked>
+                </div>
+                <div class="setting-group" style="flex-direction: row; align-items: center; justify-content: space-between;">
+                    <label style="margin-bottom:0;">Shell commands</label>
+                    <input type="checkbox" class="tool-group-toggle" data-tool-group="shell" style="width: auto;" checked>
+                </div>
+                <div class="setting-group" style="flex-direction: row; align-items: center; justify-content: space-between;">
+                    <label style="margin-bottom:0;">Web (search / fetch / research)</label>
+                    <input type="checkbox" class="tool-group-toggle" data-tool-group="web" style="width: auto;" checked>
+                </div>
+                <div class="setting-group" style="flex-direction: row; align-items: center; justify-content: space-between;">
+                    <label style="margin-bottom:0;">MCP servers</label>
+                    <input type="checkbox" class="tool-group-toggle" data-tool-group="mcp" style="width: auto;" checked>
+                </div>
+                <div class="setting-group" style="flex-direction: row; align-items: center; justify-content: space-between;">
+                    <label style="margin-bottom:0;">Output artifacts</label>
+                    <input type="checkbox" class="tool-group-toggle" data-tool-group="artifacts" style="width: auto;" checked>
+                </div>
+            </details>
             <details class="settings-dropdown" id="command-rules-settings">
                 <summary>Command allow rules</summary>
                 <div class="setting-group">
@@ -663,6 +721,15 @@ const htmlUI = `<!DOCTYPE html>
         const agentRoleSelect = document.getElementById('agent-role-select');
         const modelSelect = document.getElementById('model-select');
         const effortSelect = document.getElementById('effort-select');
+        const effortSupportedNote = document.getElementById('effort-supported-note');
+        const modelCapabilityNote = document.getElementById('model-capability-note');
+        const thoughtSummariesGroup = document.getElementById('thought-summaries-group');
+        const thoughtSummariesCheckbox = document.getElementById('thought-summaries-checkbox');
+        const verboseToolsCheckbox = document.getElementById('verbose-tools-checkbox');
+        const webNotificationsCheckbox = document.getElementById('web-notifications-checkbox');
+        const shellBackendGroup = document.getElementById('shell-backend-group');
+        const shellBackendSelect = document.getElementById('shell-backend-select');
+        const toolGroupToggles = Array.from(document.querySelectorAll('.tool-group-toggle'));
         const approvalSelect = document.getElementById('approval-select');
         const terminalSandboxCheckbox = document.getElementById('terminal-sandbox-checkbox');
         const compressionSelect = document.getElementById('compression-select');
@@ -1021,7 +1088,50 @@ const htmlUI = `<!DOCTYPE html>
                     if (m === cfg.model) opt.selected = true;
                     modelSelect.appendChild(opt);
                 }
-                effortSelect.value = cfg.effort;
+                if (cfg.modelVision) {
+                    modelCapabilityNote.textContent = 'Vision model: images from read_graphics / read_video are attached to the conversation.';
+                } else if (cfg.modelReasoningKnown) {
+                    modelCapabilityNote.textContent = 'Text-only model: attached images may be ignored or rejected.';
+                } else {
+                    modelCapabilityNote.textContent = '';
+                }
+                const efforts = Array.from(new Set(
+                    (Array.isArray(cfg.effortSupported) && cfg.effortSupported.length ? cfg.effortSupported : ['default', 'none', 'low', 'medium', 'high'])
+                ));
+                if (!efforts.includes('default')) efforts.unshift('default');
+                effortSelect.innerHTML = '';
+                for (const level of efforts) {
+                    const opt = document.createElement('option');
+                    opt.value = level;
+                    opt.textContent = level;
+                    effortSelect.appendChild(opt);
+                }
+                const preferredEffort = cfg.effort && efforts.includes(cfg.effort)
+                    ? cfg.effort
+                    : (cfg.effortDefault && efforts.includes(cfg.effortDefault) ? cfg.effortDefault : 'default');
+                effortSelect.value = preferredEffort;
+                if (Array.isArray(cfg.effortSupported) && cfg.effortSupported.length) {
+                    effortSupportedNote.textContent = 'Supported by this model: ' + cfg.effortSupported.join(', ') + (cfg.effortDefault ? ' · default ' + cfg.effortDefault : '');
+                } else if (cfg.modelReasoningKnown) {
+                    effortSupportedNote.textContent = 'This model exposes no effort levels; use default.';
+                } else {
+                    effortSupportedNote.textContent = '';
+                }
+                const thoughtProvider = cfg.modelProvider === 'nvidia'
+                    ? 'nvidia'
+                    : (['gemini', 'gemini-api', 'ai-studio', 'gemini-live'].includes(cfg.modelProvider) ? 'gemini' : '');
+                thoughtSummariesGroup.hidden = !thoughtProvider;
+                thoughtSummariesCheckbox.dataset.provider = thoughtProvider;
+                if (thoughtProvider === 'nvidia') thoughtSummariesCheckbox.checked = Boolean(cfg.verboseNvidiaThoughts);
+                if (thoughtProvider === 'gemini') thoughtSummariesCheckbox.checked = Boolean(cfg.verboseGeminiThoughts);
+                verboseToolsCheckbox.checked = Boolean(cfg.verboseTools);
+                webNotificationsCheckbox.checked = Boolean(cfg.notifications);
+                shellBackendGroup.hidden = cfg.platform !== 'windows';
+                if (cfg.shellBackend) shellBackendSelect.value = cfg.shellBackend;
+                const disabledGroups = new Set(cfg.disabledToolGroups || []);
+                for (const toggle of toolGroupToggles) {
+                    toggle.checked = !disabledGroups.has(toggle.dataset.toolGroup);
+                }
                 const localTheme = cfg.theme || 'dark';
                 themeSelect.value = localTheme;
                 document.body.setAttribute('data-theme', localTheme);
@@ -1114,6 +1224,7 @@ const htmlUI = `<!DOCTYPE html>
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ model: modelSelect.value })
             });
+            await loadSettings();
         };
         effortSelect.onchange = async () => {
             await fetch('/api/settings', {
@@ -1122,6 +1233,54 @@ const htmlUI = `<!DOCTYPE html>
                 body: JSON.stringify({ effort: effortSelect.value })
             });
         };
+        thoughtSummariesCheckbox.onchange = async () => {
+            const payload = thoughtSummariesCheckbox.dataset.provider === 'nvidia'
+                ? { verboseNvidiaThoughts: thoughtSummariesCheckbox.checked }
+                : { verboseGeminiThoughts: thoughtSummariesCheckbox.checked };
+            await fetch('/api/settings', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+        };
+        verboseToolsCheckbox.onchange = async () => {
+            await fetch('/api/settings', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ verboseTools: verboseToolsCheckbox.checked })
+            });
+        };
+        webNotificationsCheckbox.onchange = async () => {
+            await fetch('/api/settings', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ notifications: webNotificationsCheckbox.checked })
+            });
+        };
+        shellBackendSelect.onchange = async () => {
+            const res = await fetch('/api/settings', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ shellBackend: shellBackendSelect.value })
+            });
+            if (!res.ok) {
+                const data = await res.json().catch(() => ({}));
+                window.alert(data.error || 'Could not change the shell backend');
+                await loadSettings();
+            }
+        };
+        for (const toggle of toolGroupToggles) {
+            toggle.onchange = async () => {
+                const disabled = toolGroupToggles
+                    .filter(t => !t.checked)
+                    .map(t => t.dataset.toolGroup);
+                await fetch('/api/settings', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ disabledToolGroups: disabled })
+                });
+            };
+        }
         terminalSandboxCheckbox.onchange = async () => {
             const response = await fetch('/api/settings', {
                 method: 'POST',
@@ -2132,7 +2291,7 @@ small { color: #777; }
 <p><small>JavaScript-free interface. Markdown is displayed as plain text.</small></p>
 </main>
 </body>
-</html>`;
+</html>`
 
 var plainHTML = template.Must(template.New("agy-plain").Parse(plainUI))
 
@@ -2177,33 +2336,39 @@ button { border: 0; border-radius: 8px; padding: 10px 18px; cursor: pointer; fon
 {{end}}
 </main>
 </body>
-</html>`;
+</html>`
 
-var plainApprovalHTML = template.Must(template.New("agy-plain-approval").Parse(plainApprovalUI));
+var plainApprovalHTML = template.Must(template.New("agy-plain-approval").Parse(plainApprovalUI))
 
 type ChatRequest struct {
-	MaxTurns             *int   `json:"maxTurns,omitempty"`
-	Verbosity            string `json:"verbosity,omitempty"`
-	Trajectory           *bool  `json:"trajectory,omitempty"`
-	ShowStatus           *bool  `json:"showStatus,omitempty"`
-	Prompt               string `json:"prompt"`
-	Model                string `json:"model,omitempty"`
-	Effort               string `json:"effort,omitempty"`
-	ApprovalMode         string `json:"approvalMode,omitempty"`
-	Compression          string `json:"compression,omitempty"`
-	Theme                string `json:"theme,omitempty"`
-	WebBackground        string `json:"webBackground,omitempty"`
-	WebForeground        string `json:"webForeground,omitempty"`
-	WebAccent            string `json:"webAccent,omitempty"`
-	WebFont              string `json:"webFont,omitempty"`
-	WebCodeFont          string `json:"webCodeFont,omitempty"`
-	ResetWebAppearance   bool   `json:"resetWebAppearance,omitempty"`
-	ModelProvider        string `json:"modelProvider,omitempty"`
-	ModelBaseURL         string `json:"modelBaseURL,omitempty"`
-	AddApprovalPrefix    string `json:"addApprovalPrefix,omitempty"`
-	RemoveApprovalPrefix string `json:"removeApprovalPrefix,omitempty"`
-	AgentRole            string `json:"agentRole,omitempty"`
-	EnableTerminalSandbox *bool `json:"enableTerminalSandbox,omitempty"`
+	MaxTurns              *int     `json:"maxTurns,omitempty"`
+	Verbosity             string   `json:"verbosity,omitempty"`
+	Trajectory            *bool    `json:"trajectory,omitempty"`
+	ShowStatus            *bool    `json:"showStatus,omitempty"`
+	Prompt                string   `json:"prompt"`
+	Model                 string   `json:"model,omitempty"`
+	Effort                string   `json:"effort,omitempty"`
+	ApprovalMode          string   `json:"approvalMode,omitempty"`
+	Compression           string   `json:"compression,omitempty"`
+	Theme                 string   `json:"theme,omitempty"`
+	WebBackground         string   `json:"webBackground,omitempty"`
+	WebForeground         string   `json:"webForeground,omitempty"`
+	WebAccent             string   `json:"webAccent,omitempty"`
+	WebFont               string   `json:"webFont,omitempty"`
+	WebCodeFont           string   `json:"webCodeFont,omitempty"`
+	ResetWebAppearance    bool     `json:"resetWebAppearance,omitempty"`
+	ModelProvider         string   `json:"modelProvider,omitempty"`
+	ModelBaseURL          string   `json:"modelBaseURL,omitempty"`
+	AddApprovalPrefix     string   `json:"addApprovalPrefix,omitempty"`
+	RemoveApprovalPrefix  string   `json:"removeApprovalPrefix,omitempty"`
+	AgentRole             string   `json:"agentRole,omitempty"`
+	EnableTerminalSandbox *bool    `json:"enableTerminalSandbox,omitempty"`
+	VerboseTools          *bool    `json:"verboseTools,omitempty"`
+	VerboseNVIDIAThoughts *bool    `json:"verboseNvidiaThoughts,omitempty"`
+	VerboseGeminiThoughts *bool    `json:"verboseGeminiThoughts,omitempty"`
+	Notifications         *bool    `json:"notifications,omitempty"`
+	DisabledToolGroups    []string `json:"disabledToolGroups,omitempty"`
+	ShellBackend          string   `json:"shellBackend,omitempty"`
 }
 
 type StreamEvent struct {
@@ -2307,17 +2472,23 @@ func (c *streamCommandCache) resolve(phase, workerID, callID, tool, command, tar
 }
 
 func validWebHexColor(value string) bool {
-	if len(value) != 7 || value[0] != '#' { return false }
+	if len(value) != 7 || value[0] != '#' {
+		return false
+	}
 	for _, ch := range value[1:] {
-		if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')) { return false }
+		if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')) {
+			return false
+		}
 	}
 	return true
 }
 
 func validWebFont(value string) bool {
 	switch value {
-	case "system", "sans", "mono", "terminus": return true
-	default: return false
+	case "system", "sans", "mono", "terminus":
+		return true
+	default:
+		return false
 	}
 }
 
@@ -2374,9 +2545,9 @@ func waitForApproval(ctx context.Context, reply <-chan tools.ApprovalDecision, t
 
 func Start(addr string, a *agent.Agent, schedulers ...*scheduler.Scheduler) error {
 	var (
-		mu                     sync.Mutex
-		activeApprovalContext  context.Context
-		pendingApproval        *struct {
+		mu                    sync.Mutex
+		activeApprovalContext context.Context
+		pendingApproval       *struct {
 			Action string
 			Target string
 			Reply  chan tools.ApprovalDecision
@@ -2647,17 +2818,17 @@ func Start(addr string, a *agent.Agent, schedulers ...*scheduler.Scheduler) erro
 		if r.Method == http.MethodPost {
 			var req ChatRequest
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-                writeAPIError(w, fmt.Errorf("invalid settings payload: %w", err))
-                return
-            } else {
-                if req.AgentRole != "" {
-                    if err := a.SetRole(req.AgentRole); err != nil {
-                        w.Header().Set("Content-Type", "application/json")
-                        w.WriteHeader(http.StatusBadRequest)
-                        _ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
-                        return
-                    }
-                }
+				writeAPIError(w, fmt.Errorf("invalid settings payload: %w", err))
+				return
+			} else {
+				if req.AgentRole != "" {
+					if err := a.SetRole(req.AgentRole); err != nil {
+						w.Header().Set("Content-Type", "application/json")
+						w.WriteHeader(http.StatusBadRequest)
+						_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+						return
+					}
+				}
 				if req.ModelProvider != "" || req.ModelBaseURL != "" {
 					cfg := a.Config()
 					if req.ModelProvider != "" {
@@ -2674,68 +2845,167 @@ func Start(addr string, a *agent.Agent, schedulers ...*scheduler.Scheduler) erro
 					}
 				}
 				if req.Model != "" {
-                    if err := a.SetModel(req.Model); err != nil { writeAPIError(w, err); return }
-                }
+					if err := a.SetModel(req.Model); err != nil {
+						writeAPIError(w, err)
+						return
+					}
+				}
 				if req.Effort != "" {
-                    if err := a.SetEffort(req.Effort); err != nil { writeAPIError(w, err); return }
-                }
+					if err := a.SetEffort(req.Effort); err != nil {
+						writeAPIError(w, err)
+						return
+					}
+				}
 				if req.ApprovalMode != "" {
-                    if err := a.SetApproval(req.ApprovalMode); err != nil { writeAPIError(w, err); return }
-                }
+					if err := a.SetApproval(req.ApprovalMode); err != nil {
+						writeAPIError(w, err)
+						return
+					}
+				}
 				if req.Compression != "" {
-                    if err := a.SetSessionCompression(req.Compression); err != nil { writeAPIError(w, err); return }
-                }
+					if err := a.SetSessionCompression(req.Compression); err != nil {
+						writeAPIError(w, err)
+						return
+					}
+				}
 				if req.Theme != "" {
-                    if !theme.IsValid(req.Theme) { writeAPIError(w, fmt.Errorf("unsupported theme %q", req.Theme)); return }
-                    cfg := a.Config()
-                    cfg.Theme = req.Theme
-                    cfg.WebBackground, cfg.WebForeground, cfg.WebAccent = "", "", ""
-                    if err := a.UpdateConfig(cfg); err != nil { writeAPIError(w, err); return }
-                }
-                if req.ResetWebAppearance {
-                    cfg := a.Config()
-                    cfg.WebBackground, cfg.WebForeground, cfg.WebAccent, cfg.WebFont, cfg.WebCodeFont = "", "", "", "", ""
-                    if err := a.UpdateConfig(cfg); err != nil { writeAPIError(w, err); return }
-                }
-                if req.WebBackground != "" || req.WebForeground != "" || req.WebAccent != "" || req.WebFont != "" || req.WebCodeFont != "" {
-                    cfg := a.Config()
-                    if req.WebBackground != "" {
-                        if !validWebHexColor(req.WebBackground) { writeAPIError(w, fmt.Errorf("background must be a six-digit hex color")); return }
-                        cfg.WebBackground = req.WebBackground
-                    }
-                    if req.WebForeground != "" {
-                        if !validWebHexColor(req.WebForeground) { writeAPIError(w, fmt.Errorf("foreground must be a six-digit hex color")); return }
-                        cfg.WebForeground = req.WebForeground
-                    }
-                    if req.WebAccent != "" {
-                        if !validWebHexColor(req.WebAccent) { writeAPIError(w, fmt.Errorf("accent must be a six-digit hex color")); return }
-                        cfg.WebAccent = req.WebAccent
-                    }
-                    if req.WebFont != "" {
-                        if !validWebFont(req.WebFont) { writeAPIError(w, fmt.Errorf("web font must be system, sans, mono, or terminus")); return }
-                        cfg.WebFont = req.WebFont
-                    }
-                    if req.WebCodeFont != "" {
-                        if !validWebFont(req.WebCodeFont) { writeAPIError(w, fmt.Errorf("web code font must be system, sans, mono, or terminus")); return }
-                        cfg.WebCodeFont = req.WebCodeFont
-                    }
-                    if err := a.UpdateConfig(cfg); err != nil { writeAPIError(w, err); return }
-                }
+					if !theme.IsValid(req.Theme) {
+						writeAPIError(w, fmt.Errorf("unsupported theme %q", req.Theme))
+						return
+					}
+					cfg := a.Config()
+					cfg.Theme = req.Theme
+					cfg.WebBackground, cfg.WebForeground, cfg.WebAccent = "", "", ""
+					if err := a.UpdateConfig(cfg); err != nil {
+						writeAPIError(w, err)
+						return
+					}
+				}
+				if req.ResetWebAppearance {
+					cfg := a.Config()
+					cfg.WebBackground, cfg.WebForeground, cfg.WebAccent, cfg.WebFont, cfg.WebCodeFont = "", "", "", "", ""
+					if err := a.UpdateConfig(cfg); err != nil {
+						writeAPIError(w, err)
+						return
+					}
+				}
+				if req.WebBackground != "" || req.WebForeground != "" || req.WebAccent != "" || req.WebFont != "" || req.WebCodeFont != "" {
+					cfg := a.Config()
+					if req.WebBackground != "" {
+						if !validWebHexColor(req.WebBackground) {
+							writeAPIError(w, fmt.Errorf("background must be a six-digit hex color"))
+							return
+						}
+						cfg.WebBackground = req.WebBackground
+					}
+					if req.WebForeground != "" {
+						if !validWebHexColor(req.WebForeground) {
+							writeAPIError(w, fmt.Errorf("foreground must be a six-digit hex color"))
+							return
+						}
+						cfg.WebForeground = req.WebForeground
+					}
+					if req.WebAccent != "" {
+						if !validWebHexColor(req.WebAccent) {
+							writeAPIError(w, fmt.Errorf("accent must be a six-digit hex color"))
+							return
+						}
+						cfg.WebAccent = req.WebAccent
+					}
+					if req.WebFont != "" {
+						if !validWebFont(req.WebFont) {
+							writeAPIError(w, fmt.Errorf("web font must be system, sans, mono, or terminus"))
+							return
+						}
+						cfg.WebFont = req.WebFont
+					}
+					if req.WebCodeFont != "" {
+						if !validWebFont(req.WebCodeFont) {
+							writeAPIError(w, fmt.Errorf("web code font must be system, sans, mono, or terminus"))
+							return
+						}
+						cfg.WebCodeFont = req.WebCodeFont
+					}
+					if err := a.UpdateConfig(cfg); err != nil {
+						writeAPIError(w, err)
+						return
+					}
+				}
 				if req.MaxTurns != nil {
-                    if err := a.SetMaxTurns(*req.MaxTurns); err != nil { writeAPIError(w, err); return }
-                }
+					if err := a.SetMaxTurns(*req.MaxTurns); err != nil {
+						writeAPIError(w, err)
+						return
+					}
+				}
 				if req.Verbosity != "" {
-                    if err := a.SetVerbosity(req.Verbosity); err != nil { writeAPIError(w, err); return }
-                }
+					if err := a.SetVerbosity(req.Verbosity); err != nil {
+						writeAPIError(w, err)
+						return
+					}
+				}
 				if req.Trajectory != nil {
-                    if err := a.SetTrajectory(*req.Trajectory); err != nil { writeAPIError(w, err); return }
-                }
+					if err := a.SetTrajectory(*req.Trajectory); err != nil {
+						writeAPIError(w, err)
+						return
+					}
+				}
 				if req.ShowStatus != nil {
-                    if err := a.SetShowStatus(*req.ShowStatus); err != nil { writeAPIError(w, err); return }
-                }
-                if req.EnableTerminalSandbox != nil {
-                    if err := a.SetTerminalSandbox(*req.EnableTerminalSandbox); err != nil { writeAPIError(w, err); return }
-                }
+					if err := a.SetShowStatus(*req.ShowStatus); err != nil {
+						writeAPIError(w, err)
+						return
+					}
+				}
+				if req.EnableTerminalSandbox != nil {
+					if err := a.SetTerminalSandbox(*req.EnableTerminalSandbox); err != nil {
+						writeAPIError(w, err)
+						return
+					}
+				}
+				if req.VerboseTools != nil {
+					if err := a.SetVerboseTools(*req.VerboseTools); err != nil {
+						writeAPIError(w, err)
+						return
+					}
+				}
+				if req.VerboseNVIDIAThoughts != nil {
+					if err := a.SetVerboseThoughts("nvidia", *req.VerboseNVIDIAThoughts); err != nil {
+						writeAPIError(w, err)
+						return
+					}
+				}
+				if req.VerboseGeminiThoughts != nil {
+					if err := a.SetVerboseThoughts("gemini", *req.VerboseGeminiThoughts); err != nil {
+						writeAPIError(w, err)
+						return
+					}
+				}
+				if req.ShellBackend != "" {
+					if err := a.SetShellBackend(req.ShellBackend); err != nil {
+						writeAPIError(w, err)
+						return
+					}
+				}
+				if req.Notifications != nil || req.DisabledToolGroups != nil {
+					cfg := a.Config()
+					if req.Notifications != nil {
+						cfg.Notifications = *req.Notifications
+					}
+					if req.DisabledToolGroups != nil {
+						valid := map[string]bool{"files": true, "search": true, "shell": true, "web": true, "mcp": true, "artifacts": true}
+						filtered := make([]string, 0, len(req.DisabledToolGroups))
+						for _, group := range req.DisabledToolGroups {
+							group = strings.ToLower(strings.TrimSpace(group))
+							if valid[group] {
+								filtered = append(filtered, group)
+							}
+						}
+						cfg.DisabledToolGroups = filtered
+					}
+					if err := a.UpdateConfig(cfg); err != nil {
+						writeAPIError(w, err)
+						return
+					}
+				}
 				if req.AddApprovalPrefix != "" {
 					if err := a.AddApprovalRule("shell", req.AddApprovalPrefix); err != nil {
 						w.Header().Set("Content-Type", "application/json")
@@ -2760,13 +3030,13 @@ func Start(addr string, a *agent.Agent, schedulers ...*scheduler.Scheduler) erro
 
 		w.Header().Set("Content-Type", "application/json")
 		cfg := a.Config()
-        roleOptions := make([]map[string]string, 0)
-        for _, role := range a.Roles() {
-            roleOptions = append(roleOptions, map[string]string{
-                "name": role.Name,
-                "description": role.Description,
-            })
-        }
+		roleOptions := make([]map[string]string, 0)
+		for _, role := range a.Roles() {
+			roleOptions = append(roleOptions, map[string]string{
+				"name":        role.Name,
+				"description": role.Description,
+			})
+		}
 		modelCtx, cancelModels := context.WithTimeout(context.Background(), 8*time.Second)
 		models, _ := a.ListModels(modelCtx)
 		cancelModels()
@@ -2791,32 +3061,55 @@ func Start(addr string, a *agent.Agent, schedulers ...*scheduler.Scheduler) erro
 		if len(msgs) == 0 {
 			msgs, _ = session.LoadRecent(a.SessionPath(), 200)
 		}
+		effortSupported := []string{}
+		effortDefault := ""
+		modelKnown := false
+		modelVision := false
+		if option, known := a.CurrentModelOption(); known {
+			modelKnown = true
+			modelVision = option.Vision
+			for _, level := range option.SupportedEfforts {
+				effortSupported = append(effortSupported, strings.ToLower(strings.TrimSpace(level)))
+			}
+			effortDefault = strings.ToLower(strings.TrimSpace(option.DefaultEffort))
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"modelProvider": cfg.ModelProvider,
-            "modelBaseURL": cfg.ModelBaseURL,
-            "agentRole": a.RoleName(),
-            "agentRoles": roleOptions,
-			"model":        cfg.Model,
-			"models":       models,
-			"effort":       a.Effort(),
-			"approvalMode": a.ApprovalMode(),
-			"maxTurns":     cfg.MaxTurns,
-			"verbosity":    cfg.Verbosity,
-			"trajectory":   cfg.Trajectory,
-			"showStatus":   cfg.ShowStatus,
-			"compression":  cfg.SessionCompression,
-			"workspace":    a.WorkspaceRoot(),
-			"sessionId":    a.SessionID(),
-			"theme":        cfg.Theme,
-            "enableTerminalSandbox": cfg.EnableTerminalSandbox,
-			"webBackground": cfg.WebBackground,
-			"webForeground": cfg.WebForeground,
-			"webAccent": cfg.WebAccent,
-			"webFont": cfg.WebFont,
-			"webCodeFont": cfg.WebCodeFont,
-			"themes":       theme.ListNames(),
-			"approvalRules": cfg.ApprovalRules,
-			"messages":     msgs,
+			"modelProvider":         cfg.ModelProvider,
+			"modelBaseURL":          cfg.ModelBaseURL,
+			"agentRole":             a.RoleName(),
+			"agentRoles":            roleOptions,
+			"model":                 cfg.Model,
+			"models":                models,
+			"effort":                a.Effort(),
+			"effortSupported":       effortSupported,
+			"effortDefault":         effortDefault,
+			"modelReasoningKnown":   modelKnown,
+			"modelVision":           modelVision,
+			"approvalMode":          a.ApprovalMode(),
+			"maxTurns":              cfg.MaxTurns,
+			"verbosity":             cfg.Verbosity,
+			"trajectory":            cfg.Trajectory,
+			"showStatus":            cfg.ShowStatus,
+			"compression":           cfg.SessionCompression,
+			"workspace":             a.WorkspaceRoot(),
+			"sessionId":             a.SessionID(),
+			"theme":                 cfg.Theme,
+			"platform":              runtime.GOOS,
+			"shellBackend":          cfg.ShellBackend,
+			"verboseTools":          cfg.VerboseTools,
+			"verboseNvidiaThoughts": cfg.VerboseNVIDIA,
+			"verboseGeminiThoughts": cfg.VerboseGemini,
+			"notifications":         cfg.Notifications,
+			"disabledToolGroups":    cfg.DisabledToolGroups,
+			"enableTerminalSandbox": cfg.EnableTerminalSandbox,
+			"webBackground":         cfg.WebBackground,
+			"webForeground":         cfg.WebForeground,
+			"webAccent":             cfg.WebAccent,
+			"webFont":               cfg.WebFont,
+			"webCodeFont":           cfg.WebCodeFont,
+			"themes":                theme.ListNames(),
+			"approvalRules":         cfg.ApprovalRules,
+			"messages":              msgs,
 		})
 	}))
 
@@ -2864,25 +3157,25 @@ func Start(addr string, a *agent.Agent, schedulers ...*scheduler.Scheduler) erro
 				decision = tools.ApprovalDeny
 			} else {
 				switch req.Decision {
-			case "once":
-				decision = tools.ApprovalOnce
-			case "session":
-				if pending.Action != "shell" || tools.RequiresShellMutationApproval(pending.Target) {
-					approvalError = "Mutations require one-time approval; reusable approval is limited to read-only shell commands"
-				} else {
-					decision = tools.ApprovalForSession
-				}
-			case "persistent":
-				prefix := tools.CommandPrefix(pending.Target)
-				if pending.Action != "shell" || prefix == "" || tools.RequiresShellMutationApproval(pending.Target) {
-					approvalError = "Persistent prefixes are limited to read-only shell commands"
-				} else if err := a.AddApprovalRule(pending.Action, prefix); err != nil {
-					approvalError = err.Error()
-				} else {
-					decision = tools.ApprovalPersistent
-				}
-			case "deny":
-				decision = tools.ApprovalDeny
+				case "once":
+					decision = tools.ApprovalOnce
+				case "session":
+					if pending.Action != "shell" || tools.RequiresShellMutationApproval(pending.Target) {
+						approvalError = "Mutations require one-time approval; reusable approval is limited to read-only shell commands"
+					} else {
+						decision = tools.ApprovalForSession
+					}
+				case "persistent":
+					prefix := tools.CommandPrefix(pending.Target)
+					if pending.Action != "shell" || prefix == "" || tools.RequiresShellMutationApproval(pending.Target) {
+						approvalError = "Persistent prefixes are limited to read-only shell commands"
+					} else if err := a.AddApprovalRule(pending.Action, prefix); err != nil {
+						approvalError = err.Error()
+					} else {
+						decision = tools.ApprovalPersistent
+					}
+				case "deny":
+					decision = tools.ApprovalDeny
 				default:
 					if req.Approved != nil {
 						decision = webApprovalDecision(*req.Approved)
@@ -2954,58 +3247,58 @@ func Start(addr string, a *agent.Agent, schedulers ...*scheduler.Scheduler) erro
 			switch ev.Kind {
 			case "tool_start", "tool_end":
 				sendEvent(StreamEvent{
-					ToolPhase: ev.Kind,
-					CallID: ev.CallID,
-					Tool: ev.Tool,
-					Target: ev.Target,
-					Command: commandCache.resolve(ev.Kind, ev.WorkerID, ev.CallID, ev.Tool, ev.Command, ev.Target),
-					Output: ev.Output,
-					OK: ev.OK,
+					ToolPhase:  ev.Kind,
+					CallID:     ev.CallID,
+					Tool:       ev.Tool,
+					Target:     ev.Target,
+					Command:    commandCache.resolve(ev.Kind, ev.WorkerID, ev.CallID, ev.Tool, ev.Command, ev.Target),
+					Output:     ev.Output,
+					OK:         ev.OK,
 					DurationMS: ev.Duration.Milliseconds(),
-					WorkerID: ev.WorkerID,
+					WorkerID:   ev.WorkerID,
 					WorkerRole: ev.WorkerRole,
 				})
 			case "worker_start", "worker_end":
 				sendEvent(StreamEvent{
-					WorkerPhase: ev.Kind,
-					WorkerID: ev.WorkerID,
-					WorkerRole: ev.WorkerRole,
-					WorkerTask: ev.WorkerTask,
+					WorkerPhase:  ev.Kind,
+					WorkerID:     ev.WorkerID,
+					WorkerRole:   ev.WorkerRole,
+					WorkerTask:   ev.WorkerTask,
 					WorkerStatus: ev.WorkerStatus,
-					Output: ev.Output,
-					OK: ev.OK,
-					DurationMS: ev.Duration.Milliseconds(),
+					Output:       ev.Output,
+					OK:           ev.OK,
+					DurationMS:   ev.Duration.Milliseconds(),
 				})
 			case "team_phase":
 				sendEvent(StreamEvent{
-					WorkerPhase: "team_phase",
-					WorkerTask: ev.WorkerTask,
+					WorkerPhase:  "team_phase",
+					WorkerTask:   ev.WorkerTask,
 					WorkerStatus: ev.WorkerStatus,
 				})
 			}
 		})
 
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Minute)
-        defer cancel()
-        clearApprovalContext := setApprovalContext(ctx)
-        defer clearApprovalContext()
-        runDone := make(chan struct{})
-        go func() {
-            defer close(runDone)
-            defer close(eventChan)
-            var buf bytes.Buffer
-            err := a.RunPrompt(ctx, req.Prompt, &buf)
-            if err != nil && r.Context().Err() == nil {
-                sendEvent(modelStreamError(err))
-            }
-        }()
-        for {
-            select {
-            case <-r.Context().Done():
-                cancel()
-                // Keep chatMu locked until the context-aware run has fully stopped.
-                <-runDone
-                return
+		defer cancel()
+		clearApprovalContext := setApprovalContext(ctx)
+		defer clearApprovalContext()
+		runDone := make(chan struct{})
+		go func() {
+			defer close(runDone)
+			defer close(eventChan)
+			var buf bytes.Buffer
+			err := a.RunPrompt(ctx, req.Prompt, &buf)
+			if err != nil && r.Context().Err() == nil {
+				sendEvent(modelStreamError(err))
+			}
+		}()
+		for {
+			select {
+			case <-r.Context().Done():
+				cancel()
+				// Keep chatMu locked until the context-aware run has fully stopped.
+				<-runDone
+				return
 			case ev, ok := <-eventChan:
 				if !ok {
 					return

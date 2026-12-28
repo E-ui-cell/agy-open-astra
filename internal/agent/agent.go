@@ -1245,6 +1245,28 @@ func (a *Agent) thoughtSummariesEnabled() bool {
 	}
 }
 
+// imageInputAwareModel is implemented by providers whose model catalogues
+// carry image-input capability metadata.
+type imageInputAwareModel interface {
+	// ModelAcceptsImages reports whether the named model advertises image
+	// input. known is false when the catalogue has no metadata for it.
+	ModelAcceptsImages(model string) (supported, known bool)
+}
+
+// modelImageSupport reports whether the active model advertises image input.
+// known is false for providers without capability metadata; callers must not
+// warn in that case because the answer would only be a guess.
+func (a *Agent) modelImageSupport() (supported, known bool) {
+	if a == nil || a.model == nil {
+		return false, false
+	}
+	aware, ok := a.model.(imageInputAwareModel)
+	if !ok {
+		return false, false
+	}
+	return aware.ModelAcceptsImages(a.Model())
+}
+
 func (a *Agent) generationConfig() map[string]any {
 	generation := reasoningGenerationConfig(a.effort, a.thoughtSummariesEnabled())
 	if a.cfg.Temperature != nil && !modelIgnoresTemperature(a.cfg.ModelProvider, a.cfg.Model) {
@@ -2016,6 +2038,10 @@ func declarations() []map[string]any {
 		fn("read_graphics", "Read an image file (PNG/JPEG/GIF/WebP/BMP) for visual inspection.", map[string]any{
 			"path": map[string]any{"type": "string"},
 		}, []string{"path"}),
+		fn("read_video", "Read a video file (MP4/MOV/MKV/WebM/AVI) by attaching evenly spaced downscaled frames. Requires ffmpeg+ffprobe on PATH.", map[string]any{
+			"path":   map[string]any{"type": "string"},
+			"frames": map[string]any{"type": "integer", "description": "Frames to attach, 1-6; default 3"},
+		}, []string{"path"}),
 		fn("search", "Search workspace text with a regular expression.", map[string]any{
 			"pattern": map[string]any{"type": "string"},
 			"path":    map[string]any{"type": "string"},
@@ -2343,6 +2369,7 @@ func (a *Agent) RunContext(ctx context.Context, prompt string, out io.Writer) er
 			}
 		}
 		var pendingImageParts []gemini.Part
+		imageSupportWarned := false
 		executeTool := func(toolCtx context.Context, call gemini.FunctionCall) (gemini.FunctionResponse, error) {
 			if err := a.checkActiveRun(toolCtx, runGeneration); err != nil {
 				return gemini.FunctionResponse{}, err
@@ -2386,6 +2413,16 @@ func (a *Agent) RunContext(ctx context.Context, prompt string, out io.Writer) er
 			if len(result.ImageData) > 0 && result.ImageMime != "" {
 				pendingImageParts = append(pendingImageParts, inlineImagePart(result.ImageMime, result.ImageData))
 			}
+			for _, frame := range result.Frames {
+				pendingImageParts = append(pendingImageParts, inlineImagePart(frame.Mime, frame.Data))
+			}
+			if len(pendingImageParts) > 0 && !imageSupportWarned {
+				imageSupportWarned = true
+				if supported, known := a.modelImageSupport(); known && !supported {
+					message := fmt.Sprintf("the selected model %q does not advertise image input; attached images may be ignored or rejected by the provider. Consider a vision model (for example a *-vl* variant) with /model.", a.Model())
+					a.notifyForContext(toolCtx, Event{Kind: "stream_warning", Output: message, At: time.Now()})
+				}
+			}
 			if err := a.checkActiveRun(toolCtx, runGeneration); err != nil {
 				return gemini.FunctionResponse{}, err
 			}
@@ -2421,6 +2458,7 @@ func (a *Agent) RunContext(ctx context.Context, prompt string, out io.Writer) er
 		}
 		var content gemini.Content
 		var err error
+		streamedThoughts := false
 		a.recordModelAdapterCall(false)
 		if liveModel, ok := a.model.(interface {
 			GenerateWithTools(context.Context, gemini.Request, gemini.LiveToolExecutor, func(string)) (gemini.Content, error)
@@ -2458,6 +2496,7 @@ func (a *Agent) RunContext(ctx context.Context, prompt string, out io.Writer) er
 			streamCtx := ctx
 			if a.thoughtSummariesEnabled() && a.eventSink != nil {
 				streamCtx = gemini.WithThoughtSink(ctx, func(text string) {
+					streamedThoughts = true
 					a.notifyForContext(ctx, Event{Kind: "thought", Output: text, At: time.Now()})
 				})
 			}
@@ -2498,7 +2537,13 @@ func (a *Agent) RunContext(ctx context.Context, prompt string, out io.Writer) er
 				}
 				if a.eventSink != nil {
 					// Typed thought events keep summaries out of the answer
-					// text so the TUI can render them as separate blocks.
+					// text so the TUI can render them as separate blocks. When
+					// the stream already delivered every thought delta through
+					// the sink, re-emitting the accumulated text would only
+					// duplicate the rendered block, so skip it.
+					if streamedThoughts {
+						continue
+					}
 					a.notifyForContext(ctx, Event{
 						Kind:   "thought",
 						CallID: fmt.Sprintf("thought-%d-%d", runGeneration, turn),
@@ -2610,7 +2655,7 @@ func runLimitError(err error, runCtx, parent context.Context, maxRunSeconds int)
 
 func readOnlyTool(name string) bool {
 	switch name {
-	case "list_files", "read_file", "read_graphics", "search", "web_search", "web_fetch", "research", "read_tool_output", "search_tool_output":
+	case "list_files", "read_file", "read_graphics", "read_video", "search", "web_search", "web_fetch", "research", "read_tool_output", "search_tool_output":
 		return true
 	default:
 		return false
@@ -2693,6 +2738,9 @@ func (a *Agent) callToolWithMCPActivation(ctx context.Context, name string, args
 		return a.tools.WriteFileContext(ctx, s("path"), s("content"))
 	case "read_graphics":
 		return a.tools.ReadGraphicsContext(ctx, s("path"))
+	case "read_video":
+		frameCount, _ := args["frames"].(float64)
+		return a.tools.ReadVideoContext(ctx, s("path"), int(frameCount))
 	case "edit_file":
 		replaceAll, _ := args["replace_all"].(bool)
 		return a.tools.EditFileContext(ctx, s("path"), s("old_text"), s("new_text"), s("expected_sha256"), replaceAll)
@@ -2922,6 +2970,35 @@ func (a *Agent) ContextWindowTokens(ctx context.Context) (int, string) {
 		return tokens, "model catalogue"
 	}
 	return 0, "unknown"
+}
+
+// modelOptionCatalog is implemented by provider clients that keep catalogue
+// metadata from the last /models listing.
+type modelOptionCatalog interface {
+	LookupModelOption(model string) (gemini.ModelOption, bool)
+}
+
+// CurrentModelOption returns capability metadata for the active model:
+// supported reasoning efforts, defaults, and image input. Known is false when
+// neither the provider catalogue nor the built-in mappings describe the model,
+// so callers can distinguish "no limits listed" from "unknown".
+func (a *Agent) CurrentModelOption() (option gemini.ModelOption, known bool) {
+	if a == nil || a.model == nil {
+		return gemini.ModelOption{}, false
+	}
+	if catalog, ok := a.model.(modelOptionCatalog); ok {
+		if option, known := catalog.LookupModelOption(a.Model()); known {
+			return option, true
+		}
+	}
+	// Static provider mappings cover curated models even before the live
+	// catalogue has been listed (for example directly after model selection).
+	provider := strings.ToLower(strings.TrimSpace(a.cfg.ModelProvider))
+	if provider == "groq" || provider == "nvidia" {
+		option := openaicompat.ModelReasoningOption(provider, a.Model())
+		return option, option.ReasoningKnown
+	}
+	return gemini.ModelOption{}, false
 }
 
 func (a *Agent) cacheModelContextWindow(options []gemini.ModelOption) {

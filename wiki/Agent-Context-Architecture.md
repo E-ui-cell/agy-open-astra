@@ -415,3 +415,28 @@ providers and OpenAI-compatible endpoints (including Groq, NVIDIA and
 OpenRouter) and the OpenAI Responses API; AI Studio shows a note instead.
 Older images are dropped from later requests (the three most recent stay
 attached) so long sessions do not grow every payload.
+
+## Video inspection
+
+The `read_video` tool reads a workspace video (MP4, MOV, MKV, WebM, AVI, WMV,
+FLV, TS, MPEG, 3GP — detected by container magic bytes with an extension
+fallback) by extracting evenly spaced, downscaled JPEG frames with
+`ffmpeg`/`ffprobe` from `PATH` and attaching them like `read_graphics` output.
+The video bytes never enter the conversation; only the frames do.
+
+- Frames default to 3 and can be requested with `frames` (1–6); the width is
+  capped at 1280 pixels so payloads stay small.
+- When the container reports no duration (live/raw streams), fixed early
+  offsets are used instead of refusing the read.
+- Without ffmpeg/ffprobe on `PATH` the tool explains the requirement. On
+  Windows 7, use an ffmpeg 4.4.x-era static build (for example a gyan.dev
+  archive) and keep `ffmpeg.exe`/`ffprobe.exe` on `PATH`.
+
+## Vision-capability metadata
+
+Model catalogues now carry an image-input flag: NVIDIA `-vl`/`vision`
+variants, Groq's Llama 4 models, and OpenRouter's `input_modalities` are
+recognised, and vision models are tagged in the model picker (`· vision`) and
+the web UI. When the active model is known to be text-only and a tool attaches
+an image, Agy emits a visible warning that the provider may ignore or reject
+the image, and suggests a vision variant via `/model`.

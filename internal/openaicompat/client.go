@@ -386,10 +386,7 @@ func (c *Client) GenerateStream(ctx context.Context, request gemini.Request, onT
 				delay = nvidiaRetryDelay(attempt, retryAfter, time.Now(), c.maxBackoff)
 				delay = c.rateLimiter.RecordRateLimit(delay)
 			}
-			providerName := strings.ToUpper(c.Provider)
-			if providerName == "" {
-				providerName = "LOCAL MODEL"
-			}
+			providerName := c.providerLabel()
 			if !c.retryOn429 {
 				return gemini.Content{}, fmt.Errorf("%s API returned 429 and automatic retry is disabled (Retry-After=%q): %s", providerName, retryAfter, strings.TrimSpace(string(body)))
 			}
@@ -424,6 +421,28 @@ func (c *Client) GenerateStream(ctx context.Context, request gemini.Request, onT
 				}
 				continue
 			}
+			if transientHTTPStatus(resp.StatusCode) {
+				resp.Body.Close()
+				if groqReservation != nil {
+					zero := int64(0)
+					groqReservation.Reconcile(&zero, &zero)
+				}
+				if attempt < transientMaxRetries {
+					delay := transientRetryDelay(attempt, resp.Header.Get("Retry-After"), time.Now())
+					select {
+					case <-ctx.Done():
+						return gemini.Content{}, ctx.Err()
+					case <-time.After(delay):
+					}
+					continue
+				}
+				return gemini.Content{}, fmt.Errorf("%s API stayed unavailable after %d retries (%s): %s%s",
+					c.providerLabel(), transientMaxRetries, resp.Status,
+					strings.TrimSpace(string(body)), providerTransientHint(c.Provider, body))
+			}
+			if friendly := providerStatusError(c.Provider, c.requestModel(), resp.StatusCode, body); friendly != "" {
+				return gemini.Content{}, errors.New(friendly)
+			}
 			if groqReservation != nil {
 				zero := int64(0)
 				groqReservation.Reconcile(&zero, &zero)
@@ -433,7 +452,7 @@ func (c *Client) GenerateStream(ctx context.Context, request gemini.Request, onT
 				return gemini.Content{}, fmt.Errorf("Groq API returned 413 Request Entity Too Large: serialized request body is %d bytes; estimated input is about %d tokens (4 bytes/token heuristic) and reserved output is %d tokens. Reduce active context/history or tool schemas, or lower the Groq max output token setting. Local quota caps: %s. Provider quota headers: %s",
 					len(raw), inputEstimate, c.maxOutputTokens, c.groqQuotaLimiter.Limits().String(), c.groqQuotaLimiter.HeaderSnapshot().String())
 			}
-			return gemini.Content{}, fmt.Errorf("local model API returned %s: %s", resp.Status, strings.TrimSpace(string(body)))
+			return gemini.Content{}, fmt.Errorf("%s API returned %s: %s", c.providerLabel(), resp.Status, strings.TrimSpace(string(body)))
 		}
 		if c.rateLimiter != nil {
 			c.rateLimiter.RecordSuccess()
@@ -491,6 +510,112 @@ func unsupportedStreamUsage(status int, body []byte) bool {
 	}
 	message := strings.ToLower(string(body))
 	return strings.Contains(message, "stream_options") || strings.Contains(message, "include_usage")
+}
+
+// providerLabel names the provider in user-facing errors without leaking the
+// internal empty-provider default into the message.
+func (c *Client) providerLabel() string {
+	if c.Provider != "" {
+		return strings.ToUpper(c.Provider)
+	}
+	return "LOCAL MODEL"
+}
+
+// transientHTTPStatus reports whether a response status is a short-lived
+// server-side failure worth retrying. NVIDIA's hosted catalog intermittently
+// answers 500/502/503/504 - for example "content safety screening is
+// temporarily unavailable" right after an image attachment - while the model
+// itself stays healthy, and retrying the same request succeeds.
+func transientHTTPStatus(status int) bool {
+	switch status {
+	case http.StatusInternalServerError, http.StatusBadGateway,
+		http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+	return false
+}
+
+// transientMaxRetries bounds automatic retries of transient 5xx responses so a
+// persistently broken endpoint cannot stall an agent run for minutes.
+const transientMaxRetries = 2
+
+// transientRetryDelay keeps transient-failure backoff short and bounded; a
+// Retry-After hint from the provider, when present, is honored as a minimum.
+func transientRetryDelay(attempt int, retryAfter string, now time.Time) time.Duration {
+	delay := nvidiaRetryDelay(attempt, retryAfter, now, 8*time.Second)
+	if delay < 250*time.Millisecond {
+		delay = 250 * time.Millisecond
+	}
+	return delay
+}
+
+// providerStatusError maps provider-side failures with a known cause to an
+// actionable message. The NVIDIA catalog serves some model endpoints through
+// hosted functions that can be degraded or retired server-side; surfacing the
+// raw JSON hides the practical next step (choose another model).
+func providerStatusError(provider, model string, status int, body []byte) string {
+	if provider != "nvidia" {
+		return ""
+	}
+	switch status {
+	case http.StatusBadRequest:
+		if strings.Contains(strings.ToLower(string(body)), "degraded function cannot be invoked") {
+			return fmt.Sprintf("NVIDIA model %q is degraded on NVIDIA's servers right now (their hosted endpoint refused to serve it: %s). This is an NVIDIA-side outage, not your setup: switch to another model with /model and try again later.",
+				model, truncateProviderBody(body))
+		}
+	case http.StatusGone:
+		return fmt.Sprintf("NVIDIA model %q was removed from the NVIDIA API catalog (HTTP 410). Pick a different model with /model.", model)
+	}
+	return ""
+}
+
+// providerTransientHint appends a provider-specific explanation once transient
+// retries are exhausted.
+func providerTransientHint(provider string, body []byte) string {
+	if provider == "nvidia" && strings.Contains(strings.ToLower(string(body)), "content safety screening") {
+		return " (NVIDIA's image content-safety screening was unavailable; retry in a moment or resend without the most recent image)"
+	}
+	return ""
+}
+
+// providerAcceptsModalityImages reports whether an architecture
+// input-modalities list includes images.
+func providerAcceptsModalityImages(modalities []string) bool {
+	for _, modality := range modalities {
+		if strings.EqualFold(strings.TrimSpace(modality), "image") {
+			return true
+		}
+	}
+	return false
+}
+
+// ModelAcceptsImages reports whether the cached catalogue entry for the
+// model advertises image input. known is false when no metadata is available
+// for the model, so callers can distinguish "no" from "unknown".
+func (c *Client) ModelAcceptsImages(model string) (supported, known bool) {
+	if c.Provider != "nvidia" && c.Provider != "groq" && c.Provider != "openrouter" {
+		return false, false
+	}
+	option, ok := c.cachedModelOption(model)
+	if !ok {
+		return false, false
+	}
+	return option.Vision, true
+}
+
+// LookupModelOption returns the cached catalogue metadata for a model after
+// a successful /models listing. The bool reports whether metadata exists.
+func (c *Client) LookupModelOption(model string) (gemini.ModelOption, bool) {
+	return c.cachedModelOption(model)
+}
+
+func truncateProviderBody(body []byte) string {
+	text := strings.TrimSpace(string(body))
+	const limit = 220
+	if len(text) > limit {
+		return text[:limit] + "..."
+	}
+	return text
 }
 
 func (c *Client) readStream(ctx context.Context, body io.Reader, onText func(string), includeThoughts bool) (gemini.Content, error) {
@@ -765,6 +890,9 @@ func (c *Client) ListModelOptions(ctx context.Context) ([]gemini.ModelOption, er
 		switch c.Provider {
 		case "openrouter":
 			option = openRouterModelOption(option, item.SupportedParameters, item.Reasoning)
+			if providerAcceptsModalityImages(item.Architecture.InputModalities) {
+				option.Vision = true
+			}
 			option.FilterTerms = appendUniqueTerms(option.FilterTerms, openRouterFilterTerms(
 				item.Architecture.InputModalities,
 				item.Architecture.OutputModalities,
@@ -1012,6 +1140,12 @@ func openRouterModelOption(option gemini.ModelOption, parameters []string, reaso
 
 func groqModelOption(option gemini.ModelOption) gemini.ModelOption {
 	id := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(option.ID), "groq:"))
+	// Groq's catalogue has no modality metadata; the Llama 4 chat models are
+	// the documented vision-capable entries.
+	if strings.HasPrefix(id, "meta/llama-4-scout") || strings.HasPrefix(id, "meta/llama-4-maverick") {
+		option.Vision = true
+		option.FilterTerms = appendUniqueTerms(option.FilterTerms, "input:image")
+	}
 	switch id {
 	case "whisper-large-v3", "whisper-large-v3-turbo":
 		option.NonChat = true
@@ -1119,6 +1253,12 @@ func openRouterFilterTerms(input, output []string, contextLength int, promptPric
 func nvidiaModelOption(option gemini.ModelOption) gemini.ModelOption {
 	id := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(option.ID), "nvidia:"))
 	known := true
+	// NVIDIA's /models list has no modality metadata; vision variants are
+	// identifiable by the -vl suffix and explicit vision markers in IDs.
+	if nvidiaModelAcceptsImages(id) {
+		option.Vision = true
+		option.FilterTerms = appendUniqueTerms(option.FilterTerms, "input:image")
+	}
 	switch id {
 	case "nvidia/nemotron-3.5-super-vl-120b-a12b":
 		option.SupportedEfforts = []string{"none", "low", "high"}
@@ -1168,6 +1308,15 @@ func nvidiaModelOption(option gemini.ModelOption) gemini.ModelOption {
 	}
 	option.ReasoningKnown = known
 	return option
+}
+
+// nvidiaModelAcceptsImages reports whether a NVIDIA catalog ID advertises
+// image input: -vl variants (nemotron super-vl), the qwen-vl family, and
+// explicit vision instruct models.
+func nvidiaModelAcceptsImages(id string) bool {
+	return strings.Contains(id, "-vl") ||
+		strings.Contains(id, "vision-instruct") ||
+		strings.Contains(id, "qwen-vl")
 }
 
 func applyNVIDIAReasoning(payload map[string]any, model, level string) {

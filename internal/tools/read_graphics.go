@@ -53,8 +53,12 @@ func (w *Workspace) ReadGraphicsContext(ctx context.Context, path string) Result
 	if width > 0 && height > 0 {
 		dims = fmt.Sprintf(", %dx%d", width, height)
 	}
+	output := fmt.Sprintf("loaded %s (%s%s, %d bytes); the image is attached to this turn for visual inspection", rel(w.workspaceRoot(), p), strings.ToUpper(format), dims, len(data))
+	if len(data) > 1<<20 || width > 2048 || height > 2048 {
+		output += "; large image, consider a smaller screenshot to bound request payload size"
+	}
 	return Result{
-		Output:    fmt.Sprintf("loaded %s (%s%s, %d bytes); the image is attached to this turn for visual inspection", rel(w.workspaceRoot(), p), strings.ToUpper(format), dims, len(data)),
+		Output:    output,
 		OK:        true,
 		ImageData: data,
 		ImageMime: mime,

@@ -198,3 +198,51 @@ to Windows 7-era APIs (clipboard, toolhelp snapshot, job objects, console input)
 
 Approximate change size: 59 files touched, 20 new files, ~3.2k added / ~1.9k
 removed lines (includes gofmt normalization of edited files).
+
+---
+
+## E. Second pass — 2026-12-21 (after real-world testing of the patched build)
+
+Field test on Windows 7 surfaced: NVIDIA requests failing with
+`400 {"detail":"Function id '…': DEGRADED function cannot be invoked"}` on
+nemotron hosts, a `503 content safety screening is temporarily unavailable`
+right after attaching an image, word-by-word `[thought]` spam plus the same
+thought printed a second time after the answer, and a double
+"Loading current model catalog…" on repeated picker opens. All verified
+against the TUI transcript and fixed:
+
+| # | Fix | Files |
+|---|-----|-------|
+| E1 | **Transient 5xx retry** (500/502/503/504): two automatic retries with short bounded backoff (`Retry-After` honored as a minimum), then a provider-labeled error; covers the NVIDIA content-safety 503 and every OpenAI-compatible provider | `internal/openaicompat/client.go` |
+| E2 | **NVIDIA DEGRADED / 410 mapping**: `400 DEGRADED function cannot be invoked` (confirmed NVIDIA-side outage on their forums, reproducible with curl) becomes an actionable message — "degraded on NVIDIA's servers… switch to another model with /model"; `410` names the retired model; no useless retry | `internal/openaicompat/client.go` |
+| E3 | **Provider-labeled errors**: generic failures now read "NVIDIA API returned 400 …" instead of "local model API returned …" | `internal/openaicompat/client.go` |
+| E4 | **Thought rendering rework**: TUI buffers streamed thought deltas and renders ONE dimmed, wrapped block when the answer starts / a tool runs / the turn ends (both line and visual modes); partial thoughts are dropped on interrupt like the answer stream | `internal/tui/tui.go` |
+| E5 | **Thought duplication fix**: the agent no longer re-emits the accumulated full thought as a second event after the stream already delivered every delta through the sink (fixes the doubled `[thought] …` block after answers) | `internal/agent/agent.go` |
+| E6 | **`read_video` tool**: container sniffing (MP4/MOV/MKV/WebM/AVI/WMV/FLV/TS/MPEG/3GP), `ffprobe` duration, evenly spaced frame extraction via `ffmpeg` (`scale=min(1280,iw):-2`, JPEG q=4, 1–6 frames, default 3), frames attached like `read_graphics`; video bytes never enter the payload; honest ffmpeg-missing error with the Windows 7 build hint; 2 GiB bound; int64 bound for 386 builds | `internal/tools/read_video.go` (new), `tools.go`, `agent.go` |
+| E7 | **Vision metadata** (opencode-style): `ModelOption.Vision` with NVIDIA `-vl`/`vision`/qwen-vl heuristics, Groq Llama 4, OpenRouter `input_modalities`; `· vision` tag in the picker; text-only models get a visible warning when a tool attaches an image | `gemini/models.go`, `openaicompat/client.go`, `agent.go` |
+| E8 | **read_graphics polish**: oversized-image note (>1 MiB or >2048 px) suggesting a smaller screenshot | `internal/tools/read_graphics.go` |
+| E9 | **Model-catalog cache**: reopening the model picker within 5 minutes reuses the loaded catalogue instead of re-fetching (fixes the doubled "Loading current model catalog…") | `internal/tui/tui.go` |
+| E10 | **Startup hints**: the tip line now advertises Ctrl+J (newline), Ctrl+G (external prompt editor), and `!` (interactive shell) — the Cline-style editor flow existed but was undiscoverable | `internal/tui/tui.go` |
+| E11 | **Web settings uplift**: dynamic effort picker driven by the model's supported levels + default, vision/text-only capability note, thought-summaries toggle (provider-aware), verbose tools, notification bell, Windows shell-backend picker, per-group tool switches (files/search/shell/web/mcp/artifacts), and the full round-trip over `/api/settings` | `internal/server/server.go` |
+
+Verification for this pass:
+
+```
+go build ./...                            OK (linux/amd64, Go 1.23.4)
+go vet ./...                              OK
+go test ./...                             OK (all packages)
+GOOS=windows GOARCH=amd64 go build ./...  OK
+GOOS=windows GOARCH=amd64 go vet ./...    OK
+GOOS=windows GOARCH=amd64 go test -c ./cmd/agy  OK
+GOOS=windows GOARCH=amd64 go build -modfile=go.windows7.mod ./cmd/agy  OK (Go 1.20 graph)
+GOOS=windows GOARCH=386 GO386=softfloat go build -modfile=go.windows7.mod ./cmd/agy  OK
+gofmt                                     clean on every touched file
+```
+
+New tests: NVIDIA transient retry/exhaustion (2), DEGRADED/410 mapping (2),
+provider error labels (1), streamed-thought dedupe (1), read_video sniffing/
+offsets/rejections (4) plus a real ffmpeg end-to-end extraction test that
+skips when ffmpeg is absent, NVIDIA/Groq/OpenRouter vision metadata (3),
+tool declaration/budget recalibration (11 tools, <3500 schema bytes).
+Web round-trip verified live: `agy serve` + `/api/settings` GET/POST for the
+new fields, including rejection filtering of unknown tool groups.

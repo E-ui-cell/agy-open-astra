@@ -235,6 +235,9 @@ type Result struct {
 	// so the agent can attach it as an inline multimodal part.
 	ImageData []byte
 	ImageMime string
+	// Frames carries extracted video frames read by read_video; each frame is
+	// attached as an inline multimodal part.
+	Frames []ImageFrame
 }
 
 type ApprovalDecision int

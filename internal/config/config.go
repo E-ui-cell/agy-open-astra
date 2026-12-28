@@ -470,7 +470,7 @@ func Save(cfg Config) error {
 func ToolGroup(name string) string {
 	name = strings.ToLower(strings.TrimSpace(name))
 	switch name {
-	case "list_files", "find_files", "read_file", "write_file", "edit_file", "apply_patch", "read_graphics":
+	case "list_files", "find_files", "read_file", "write_file", "edit_file", "apply_patch", "read_graphics", "read_video":
 		return "files"
 	case "search":
 		return "search"

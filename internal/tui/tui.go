@@ -356,6 +356,8 @@ type UI struct {
 
 	modelOptions         []gemini.ModelOption
 	modelLoading         bool
+	modelOptionsLoadedAt time.Time
+	modelOptionsProvider string
 	pendingOverlayParent *overlay
 	streaming            bool
 	lineMode             bool
@@ -370,6 +372,8 @@ type UI struct {
 	streamBufMu          sync.Mutex
 	streamBuf            strings.Builder
 	streamText           strings.Builder
+	thoughtBuf           strings.Builder
+	thoughtPending       bool
 	lineMarkdown         *markdownStreamState
 	lineOverlayRows      int
 	promptRowsRendered   int
@@ -575,6 +579,7 @@ func (u *UI) Run(ctx context.Context) error {
 	u.termWrite(u.paint("dim", "workspace  "+u.agent.WorkspaceRoot()) + "\n")
 	if u.cfg.ShowTips {
 		u.termWrite(u.paint("hint", "scrollback mode · terminal owns output history · /config opens settings") + "\n")
+		u.termWrite(u.paint("hint", "Ctrl+J inserts a newline · Ctrl+G edits the prompt in an external editor · ! runs an interactive shell") + "\n")
 	}
 	u.printPrompt()
 
@@ -1583,6 +1588,45 @@ func effectiveStreamingMode(mode string) string {
 	}
 }
 
+// bufferThoughtDelta accumulates streamed thought-summary deltas so a turn's
+// reasoning renders as a single dimmed block once it is flushed, instead of
+// one row per provider delta.
+func (u *UI) bufferThoughtDelta(text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	u.thoughtBuf.WriteString(text)
+	u.thoughtPending = true
+	u.status = "Thinking"
+}
+
+// flushThoughtBlock renders the buffered thought summary when the turn moves
+// on (answer text, a tool call, or completion) and resets the buffer. Partial
+// thoughts are dropped on interrupt, matching the answer-stream behavior.
+func (u *UI) flushThoughtBlock() {
+	if !u.thoughtPending {
+		return
+	}
+	u.thoughtPending = false
+	text := strings.TrimSpace(u.thoughtBuf.String())
+	u.thoughtBuf.Reset()
+	if text == "" || u.interrupting {
+		return
+	}
+	if u.lineMode {
+		u.clearSpinner()
+		cols, _ := u.terminalSize()
+		var block strings.Builder
+		for _, line := range wrapText("[thought] "+text, cols) {
+			block.WriteString(line)
+			block.WriteString("\n")
+		}
+		u.termWrite(u.paint("tool-output", block.String()))
+		return
+	}
+	u.addBlock("thinking", text, "tool-output")
+}
+
 func (u *UI) appendStreamText(text string) {
 	if u.interrupting || text == "" {
 		return
@@ -1674,6 +1718,7 @@ func (u *UI) handleEvent(ev uiEvent) {
 	}
 	if ev.kind != "text_delta" {
 		u.flushQueuedStreamDeltas()
+		u.flushThoughtBlock()
 	}
 	u.streamMu.Lock()
 	if u.terminalHandoff {
@@ -1696,6 +1741,7 @@ func (u *UI) handleEvent(ev uiEvent) {
 	}
 	switch ev.kind {
 	case "text_delta":
+		u.flushThoughtBlock()
 		if ev.text != "" {
 			u.appendStreamText(ev.text)
 		}
@@ -1710,11 +1756,10 @@ func (u *UI) handleEvent(ev uiEvent) {
 		u.lines = append(u.lines, message{"user", ev.output})
 		u.lines = append(u.lines, message{"info", "Steering message delivered to the running task."})
 	case "thought":
-		// Provider thought summaries are separate, dimmed rows; they never
-		// mix into the answer stream and are excluded from model history.
-		if text := strings.TrimSpace(ev.output); text != "" {
-			u.addBlock("thinking", text, "tool-output")
-		}
+		// Provider thought summaries stream as deltas; they are buffered and
+		// rendered as one dimmed block when the turn moves on, never mixed into
+		// the answer stream, and are excluded from model history.
+		u.bufferThoughtDelta(ev.output)
 	case "tool_start":
 		u.status = "Running " + toolDisplayName(ev.tool)
 		kind := "tool"
@@ -1763,6 +1808,8 @@ func (u *UI) handleEvent(ev uiEvent) {
 			break
 		}
 		u.modelOptions = ev.models
+		u.modelOptionsLoadedAt = time.Now()
+		u.modelOptionsProvider = u.cfg.ModelProvider
 		parent := u.pendingOverlayParent
 		u.pendingOverlayParent = nil
 		u.overlay = newModelPickerOverlay(ev.models, u.cfg.ModelFilter(u.cfg.ModelProvider), u.cfg)
@@ -1855,6 +1902,7 @@ func runCompletionNotice(ok bool, output string) (kind, text string, show bool) 
 func (u *UI) handleLineEvent(ev uiEvent) {
 	switch ev.kind {
 	case "text_delta":
+		u.flushThoughtBlock()
 		if ev.text != "" {
 			u.appendStreamText(ev.text)
 		}
@@ -1865,9 +1913,7 @@ func (u *UI) handleLineEvent(ev uiEvent) {
 		u.printSpinner()
 	case "thought":
 		u.clearSpinner()
-		if text := strings.TrimSpace(ev.output); text != "" {
-			u.termWrite(u.paint("tool-output", "[thought] "+text) + "\n")
-		}
+		u.bufferThoughtDelta(ev.output)
 		u.printSpinner()
 	case "tool_start":
 		u.clearSpinner()
@@ -1963,6 +2009,8 @@ func (u *UI) handleLineEvent(ev uiEvent) {
 			return
 		}
 		u.modelOptions = ev.models
+		u.modelOptionsLoadedAt = time.Now()
+		u.modelOptionsProvider = u.cfg.ModelProvider
 		parent := u.pendingOverlayParent
 		u.pendingOverlayParent = nil
 		u.overlay = newModelPickerOverlay(ev.models, u.cfg.ModelFilter(u.cfg.ModelProvider), u.cfg)
@@ -4583,8 +4631,23 @@ func (u *UI) printResumeLine() {
 	u.printPrompt()
 }
 
+// modelCatalogCacheTTL bounds how often reopening the model picker re-fetches
+// the provider catalogue; within the window the loaded list is reused.
+const modelCatalogCacheTTL = 5 * time.Minute
+
 func (u *UI) fetchModels(ctx context.Context) {
 	if u.modelLoading {
+		return
+	}
+	// Reuse a recently loaded catalogue for the same provider instead of
+	// hitting the provider again on every picker open.
+	if len(u.modelOptions) > 0 &&
+		u.modelOptionsProvider == u.cfg.ModelProvider &&
+		!u.modelOptionsLoadedAt.IsZero() &&
+		time.Since(u.modelOptionsLoadedAt) < modelCatalogCacheTTL {
+		u.pendingOverlayParent = u.overlay
+		u.overlay = nil
+		u.handleEvent(uiEvent{kind: "models", models: u.modelOptions, ok: true})
 		return
 	}
 	u.pendingOverlayParent = u.overlay

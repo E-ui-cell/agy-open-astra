@@ -41,6 +41,7 @@ var knownTools = map[string]bool{
 	"list_files":         true,
 	"read_file":          true,
 	"read_graphics":      true,
+	"read_video":         true,
 	"search":             true,
 	"read_tool_output":   true,
 	"search_tool_output": true,
