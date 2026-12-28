@@ -16,6 +16,23 @@ import (
 	"github.com/AmrUser-48/agy-open/internal/auth"
 )
 
+func TestValidRequestPartsPreservesInlineDataAndDoesNotMutateInput(t *testing.T) {
+	inline := &Blob{MimeType: "image/png", Data: "cG5n"}
+	parts := []Part{
+		{Text: ""},
+		{Text: "caption"},
+		{InlineData: inline},
+	}
+
+	got := validRequestParts(parts)
+	if len(got) != 2 || got[0].Text != "caption" || got[1].InlineData != inline {
+		t.Fatalf("validRequestParts = %#v, want text and inline image parts", got)
+	}
+	if parts[0].Text != "" || parts[0].InlineData != nil || parts[2].InlineData != inline {
+		t.Fatalf("validRequestParts mutated caller slice: %#v", parts)
+	}
+}
+
 type staticTokenSource struct{}
 
 func (staticTokenSource) AccessToken(context.Context) (string, error) {

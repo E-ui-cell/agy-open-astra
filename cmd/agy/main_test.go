@@ -13,6 +13,17 @@ import (
 	tokenusage "github.com/AmrUser-48/agy-open/internal/usage"
 )
 
+func TestPrintContextZeroTimeoutIsUnlimited(t *testing.T) {
+	ctx, cancel := printContext(0)
+	defer cancel()
+	if _, hasDeadline := ctx.Deadline(); hasDeadline {
+		t.Fatal("zero print timeout should not set a deadline")
+	}
+	if err := ctx.Err(); err != nil {
+		t.Fatalf("zero print timeout context is already done: %v", err)
+	}
+}
+
 func TestParseLoginOptionsBrowserRequestsChatGPTPlan(t *testing.T) {
 	for _, args := range [][]string{
 		{"openai", "--browser"},

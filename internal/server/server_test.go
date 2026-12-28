@@ -11,11 +11,66 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AmrUser-48/agy-open/internal/config"
 	"github.com/AmrUser-48/agy-open/internal/gemini"
 	"github.com/AmrUser-48/agy-open/internal/theme"
 	"github.com/AmrUser-48/agy-open/internal/tools"
+	terminalui "github.com/AmrUser-48/agy-open/internal/tui"
 )
 
+
+func TestWebSettingsCatalogExposesValidatedSettingsWithoutSecrets(t *testing.T) {
+	cfg := config.Config{ModelProvider: "gemini", ApprovalMode: "ask"}
+	catalog := makeWebSettingsCatalog(cfg)
+	if len(catalog.Categories) == 0 || len(catalog.Settings) != len(config.Settings()) {
+		t.Fatalf("settings catalog categories=%d settings=%d; want categories and %d settings", len(catalog.Categories), len(catalog.Settings), len(config.Settings()))
+	}
+	found := map[string]webSettingItem{}
+	for _, setting := range catalog.Settings {
+		found[setting.Key] = setting
+		if setting.Secret && setting.Value != "" {
+			t.Errorf("secret setting %q leaked a value", setting.Key)
+		}
+		if !setting.Secret {
+			if _, err := config.SettingValue(cfg, setting.Key); err != nil {
+				t.Errorf("catalog setting %q has no readable value: %v", setting.Key, err)
+			}
+		}
+		if setting.Kind == "enum" && len(setting.Options) == 0 {
+			t.Errorf("enum setting %q has no options", setting.Key)
+		}
+	}
+	for _, key := range []string{"model", "temperature", "approvalMode", "systemPrompt", "modelFilter:gemini"} {
+		if _, ok := found[key]; !ok {
+			t.Errorf("settings catalog missing %q", key)
+		}
+	}
+	if !strings.Contains(htmlUI, "full-settings-dialog") || !strings.Contains(htmlUI, "fetch('/api/settings/catalog')") || !strings.Contains(htmlUI, "fetch('/api/settings/value'") {
+		t.Error("full settings browser interface or API call is missing")
+	}
+}
+
+func TestWebSlashCommandCatalogUsesTerminalCommands(t *testing.T) {
+	commands := terminalui.SlashCommandCatalog()
+	if len(commands) != 52 {
+		t.Fatalf("slash command catalog has %d entries, want 52", len(commands))
+	}
+	previous := ""
+	for _, command := range commands {
+		if !strings.HasPrefix(command.Name, "/") || command.Description == "" {
+			t.Errorf("invalid slash command metadata: %#v", command)
+		}
+		if command.Name <= previous {
+			t.Errorf("command catalog is not strictly sorted: %q after %q", command.Name, previous)
+		}
+		previous = command.Name
+	}
+	for _, required := range []string{"fetch('/api/commands')", "e.key === 'Tab'", "role=\"listbox\"", "This command was not sent to the model.", "terminal command; web action not available"} {
+		if !strings.Contains(htmlUI, required) {
+			t.Errorf("web prompt command completion is missing %q", required)
+		}
+	}
+}
 
 func TestWaitForApprovalReturnsExplicitDecision(t *testing.T) {
 	reply := make(chan tools.ApprovalDecision, 1)

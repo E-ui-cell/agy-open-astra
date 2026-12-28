@@ -129,6 +129,23 @@ func (w *windowsConsoleOutput) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// completeUTF8Prefix returns the byte length ending at the last complete rune.
+// utf8.FullRune is true for malformed encodings, allowing flushText to replace
+// those bytes while incomplete-but-valid tails stay buffered across writes.
+func completeUTF8Prefix(b []byte) int {
+	for offset := 0; offset < len(b); {
+		if !utf8.FullRune(b[offset:]) {
+			return offset
+		}
+		_, size := utf8.DecodeRune(b[offset:])
+		if size == 0 {
+			return offset
+		}
+		offset += size
+	}
+	return len(b)
+}
+
 func (w *windowsConsoleOutput) parse(final bool) {
 	for len(w.pending) > 0 {
 		i := bytes.IndexByte(w.pending, 0x1b)
@@ -138,14 +155,11 @@ func (w *windowsConsoleOutput) parse(final bool) {
 				w.pending = nil
 				return
 			}
-			if !utf8.FullRune(w.pending) {
-				n := len(w.pending)
-				for n > 0 && !utf8.RuneStart(w.pending[n-1]) {
-					n--
-				}
-				if n > 0 {
-					w.flushText(w.pending[:n])
-					w.pending = w.pending[n:]
+			complete := completeUTF8Prefix(w.pending)
+			if complete < len(w.pending) {
+				if complete > 0 {
+					w.flushText(w.pending[:complete])
+					w.pending = w.pending[complete:]
 				}
 				return
 			}

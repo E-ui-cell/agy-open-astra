@@ -420,7 +420,7 @@ func main() {
 			}
 			start := time.Now()
 			var buf bytes.Buffer
-			ctx, cancel := context.WithTimeout(context.Background(), *printTimeout)
+			ctx, cancel := printContext(*printTimeout)
 			runErr := a.RunPrompt(ctx, content, &buf)
 			runErr = printTimeoutError(runErr, ctx, *printTimeout)
 			cancel()

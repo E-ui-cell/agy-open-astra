@@ -10,6 +10,15 @@ import (
 	"time"
 )
 
+func TestVideoFormatLabelHandlesExtensionlessFiles(t *testing.T) {
+	if got := videoFormatLabel("sample"); got != "UNKNOWN" {
+		t.Fatalf("extensionless unknown format label = %q, want UNKNOWN", got)
+	}
+	if got := videoFormatLabel("sample.MKV"); got != "MKV" {
+		t.Fatalf("format label = %q, want MKV", got)
+	}
+}
+
 func TestSniffVideoFormat(t *testing.T) {
 	dir := t.TempDir()
 	cases := []struct {

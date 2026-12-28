@@ -11,7 +11,11 @@ func TestSettingsExposeEveryUserConfigField(t *testing.T) {
 	cfg := defaults()
 	fields := Settings()
 	if len(fields) < 5 || fields[0].Key != "nvidiaRPM" || fields[1].Key != "nvidiaTPM" || fields[2].Key != "nvidiaMaxOutputTokens" || fields[3].Key != "nvidiaRetryOn429" || fields[4].Key != "nvidiaMaxBackoff" {
-		t.Fatalf("NVIDIA controls must be the first configurable entries, got %#v", fields[:min(5, len(fields))])
+		preview := fields
+		if len(preview) > 5 {
+			preview = preview[:5]
+		}
+		t.Fatalf("NVIDIA controls must be the first configurable entries, got %#v", preview)
 	}
 	seen := make(map[string]bool, len(fields))
 	for _, field := range fields {

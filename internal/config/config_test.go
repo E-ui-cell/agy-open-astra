@@ -155,6 +155,28 @@ func TestInvalidStoredMaxTurnsUsesDefault(t *testing.T) {
 	}
 }
 
+func TestMalformedSettingsReturnsErrorAndPreservesFile(t *testing.T) {
+	isolateSettingsHome(t)
+	if err := os.MkdirAll(filepath.Dir(path()), 0700); err != nil {
+		t.Fatal(err)
+	}
+	malformed := []byte(`{"model":"truncated"`)
+	if err := os.WriteFile(path(), malformed, 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), path()) {
+		t.Fatalf("Load() error = %v, want a diagnostic naming %q", err, path())
+	}
+	got, readErr := os.ReadFile(path())
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if string(got) != string(malformed) {
+		t.Fatalf("malformed settings were modified: %q", got)
+	}
+}
+
 func TestVersionedMaxTurns12IsPreserved(t *testing.T) {
 	isolateSettingsHome(t)
 	if err := os.MkdirAll(filepath.Dir(path()), 0700); err != nil {

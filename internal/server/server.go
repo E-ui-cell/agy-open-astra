@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -16,11 +17,13 @@ import (
 	"time"
 
 	"github.com/AmrUser-48/agy-open/internal/agent"
+	"github.com/AmrUser-48/agy-open/internal/config"
 	"github.com/AmrUser-48/agy-open/internal/gemini"
 	"github.com/AmrUser-48/agy-open/internal/scheduler"
 	"github.com/AmrUser-48/agy-open/internal/session"
 	"github.com/AmrUser-48/agy-open/internal/theme"
 	"github.com/AmrUser-48/agy-open/internal/tools"
+	terminalui "github.com/AmrUser-48/agy-open/internal/tui"
 )
 
 const htmlUI = `<!DOCTYPE html>
@@ -193,7 +196,26 @@ const htmlUI = `<!DOCTYPE html>
 
         /* Reworked Compact Settings Section */
         .sidebar-settings { border-top: 1px solid var(--border); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; background: var(--surface); max-height: 55vh; overflow-y: auto; }
-        .sidebar-settings-title { font-size: 0.85rem; color: var(--text-dim); text-transform: uppercase; font-weight: bold; margin-bottom: 2px; }
+        .sidebar-settings-title { font-size:0.85rem; color:var(--text-dim); text-transform:uppercase; font-weight:bold; margin-bottom:2px; }
+        .all-settings-open { width:100%; padding:7px 9px; border:1px solid var(--border); border-radius:6px; background:var(--bg); color:var(--text); text-align:left; cursor:pointer; }
+        #full-settings-dialog { width:min(920px,96vw); max-width:none; max-height:90vh; max-height:90dvh; padding:0; border:1px solid var(--border); border-radius:12px; background:var(--surface); color:var(--text); box-shadow:0 20px 80px rgba(0,0,0,.55); }
+        #full-settings-dialog::backdrop { background:rgba(0,0,0,.62); }
+        .all-settings-header { position:sticky; top:0; z-index:2; display:flex; align-items:flex-start; justify-content:space-between; gap:16px; padding:18px 20px 12px; background:var(--surface); border-bottom:1px solid var(--border); }
+        .all-settings-header h2 { margin:0; font-size:1.1rem; }
+        .all-settings-header p { margin:4px 0 0; color:var(--text-dim); font-size:.82rem; }
+        .all-settings-header button { border:1px solid var(--border); border-radius:6px; padding:6px 10px; background:var(--bg); color:var(--text); cursor:pointer; }
+        #all-settings-search { display:block; width:calc(100% - 32px); margin:14px 16px; padding:9px 11px; background:var(--bg); color:var(--text); border:1px solid var(--border); border-radius:6px; }
+        #all-settings-status { min-height:1.2em; margin:0 16px 8px; color:var(--text-dim); font-size:.8rem; }
+        #all-settings-list { padding:0 16px 20px; overflow:auto; }
+        .all-settings-category { margin:16px 0 8px; padding-bottom:5px; border-bottom:1px solid var(--border); color:var(--accent); font-size:.9rem; }
+        .all-setting-row { display:grid; grid-template-columns:minmax(180px,1fr) minmax(200px,1.2fr); gap:6px 18px; padding:10px 2px; border-bottom:1px solid var(--border); }
+        .all-setting-copy strong { display:block; font-size:.86rem; }
+        .all-setting-copy small { display:block; margin-top:3px; color:var(--text-dim); font-size:.75rem; line-height:1.4; }
+        .all-setting-editor { min-width:0; align-self:center; }
+        .all-setting-editor input,.all-setting-editor select,.all-setting-editor textarea { width:100%; min-height:36px; padding:7px 9px; font:inherit; font-size:.82rem; }
+        .all-setting-editor textarea { min-height:72px; resize:vertical; }
+        .all-setting-secret { color:var(--text-dim); font-size:.8rem; }
+        .all-setting-error { grid-column:1/-1; color:var(--error); font-size:.78rem; }
         .command-rule-list { display: flex; flex-direction: column; gap: 4px; }
         .command-rule-row { display: flex; align-items: center; gap: 6px; padding: 4px 6px; background: var(--bg); border: 1px solid var(--border); border-radius: 3px; }
         .command-rule-prefix { flex: 1; min-width: 0; overflow-wrap: anywhere; font: 0.8rem var(--font-code); }
@@ -368,7 +390,13 @@ const htmlUI = `<!DOCTYPE html>
         .model-quota-countdown { margin-top: 6px; color: var(--text); font: 600 0.9rem var(--font-code); }
 
         /* Input Form & Auto-growing Textarea */
-        form { background: var(--surface); border-top: 1px solid var(--border); padding: 16px 20px; display: flex; gap: 12px; max-width: 950px; width: 100%; margin: 0 auto; align-items: flex-end; }
+        form { position:relative; background:var(--surface); border-top:1px solid var(--border); padding:16px 20px; display:flex; gap:12px; max-width:950px; width:100%; margin:0 auto; align-items:flex-end; }
+        #slash-suggestions { position:absolute; left:20px; bottom:calc(100% + 6px); z-index:30; width:min(520px,calc(100% - 40px)); max-height:240px; overflow:auto; padding:5px; background:var(--surface); border:1px solid var(--border); border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,.28); }
+        #slash-suggestions[hidden] { display:none; }
+        .slash-suggestion { display:flex; align-items:baseline; gap:12px; width:100%; padding:7px 9px; border:0; border-radius:5px; background:transparent; color:var(--text); text-align:left; font:inherit; cursor:pointer; }
+        .slash-suggestion:hover,.slash-suggestion:focus { background:var(--bg); outline:none; }
+        .slash-suggestion-name { flex:0 0 auto; color:var(--accent); font:0.82rem var(--font-code); }
+        .slash-suggestion-description { min-width:0; overflow:hidden; color:var(--text-dim); font-size:.78rem; text-overflow:ellipsis; white-space:nowrap; }
         textarea { flex: 1; background: var(--bg); border: 1px solid var(--border); color: var(--text); padding: 12px 16px; font-family: inherit; font-size: 0.95rem; border-radius: 8px; outline: none; resize: none; max-height: 180px; min-height: 48px; line-height: 1.4; }
         textarea:focus { border-color: var(--accent); }
         button.send-btn { background: var(--accent); color: var(--bg); border: none; padding: 12px 24px; font-family: inherit; font-weight: bold; cursor: pointer; border-radius: 8px; font-size: 0.95rem; height: 48px;  white-space: nowrap; }
@@ -453,6 +481,7 @@ const htmlUI = `<!DOCTYPE html>
         <div id="session-list"></div>
         <div class="sidebar-settings">
             <div class="sidebar-settings-title">Configuration</div>
+            <button type="button" class="all-settings-open" id="all-settings-open">Open full settings…</button>
             <div class="setting-group">
                 <label>Model provider</label>
                 <select autocomplete="off" id="provider-select">
@@ -695,16 +724,47 @@ const htmlUI = `<!DOCTYPE html>
         <div id="chat"></div>
 
         <form id="form">
+            <div id="slash-suggestions" role="listbox" aria-label="Slash commands" hidden></div>
             <textarea id="prompt" rows="1" placeholder="Message agy-open... (Shift+Enter for newline)" autofocus required></textarea>
             <button type="submit" class="send-btn" id="send-btn">Send</button>
         </form>
     </div>
 
+    <dialog id="full-settings-dialog" aria-labelledby="full-settings-title">
+        <div class="all-settings-header">
+            <div>
+                <h2 id="full-settings-title">All settings</h2>
+                <p>Validated against the same catalog used by the terminal configuration UI.</p>
+            </div>
+            <button type="button" id="all-settings-close" aria-label="Close settings">Close</button>
+        </div>
+        <input id="all-settings-search" type="search" autocomplete="off" placeholder="Search settings…">
+        <div id="all-settings-status" role="status" aria-live="polite"></div>
+        <div id="all-settings-list"></div>
+    </dialog>
+
     <script>
         const chat = document.getElementById('chat');
         const form = document.getElementById('form');
         const promptInput = document.getElementById('prompt');
+        const slashSuggestions = document.getElementById('slash-suggestions');
+        const allSettingsDialog = document.getElementById('full-settings-dialog');
+        const allSettingsOpen = document.getElementById('all-settings-open');
+        const allSettingsClose = document.getElementById('all-settings-close');
+        const allSettingsSearch = document.getElementById('all-settings-search');
+        const allSettingsList = document.getElementById('all-settings-list');
+        const allSettingsStatus = document.getElementById('all-settings-status');
         const sendBtn = document.getElementById('send-btn');
+        let slashCommandCatalog = [];
+        let allSettingsCatalog = null;
+
+        fetch('/api/commands').then((response) => {
+            if (!response.ok) throw new Error('command catalog unavailable');
+            return response.json();
+        }).then((commands) => {
+            slashCommandCatalog = Array.isArray(commands) ? commands : [];
+            updateSlashSuggestions();
+        }).catch(() => {});
         const themeSelect = document.getElementById('theme-select');
         const webBackgroundColor = document.getElementById('web-background-color');
         const webForegroundColor = document.getElementById('web-foreground-color');
@@ -783,21 +843,232 @@ const htmlUI = `<!DOCTYPE html>
         }
         configBtn.onclick = openConfiguration;
 
-        // Auto-growing textarea
+        function settingCategoryLabel(catalog, id) {
+            const category = (catalog.categories || []).find((item) => item.id === id);
+            if (!category) return id || 'Other';
+            if (!category.parent) return category.title;
+            const parent = (catalog.categories || []).find((item) => item.id === category.parent);
+            return (parent ? parent.title + ' · ' : '') + category.title;
+        }
+
+        async function saveAllSetting(setting, control, errorNode) {
+            if (setting.secret) return;
+            const value = control.type === 'checkbox' ? String(control.checked) : control.value;
+            control.disabled = true;
+            errorNode.textContent = '';
+            allSettingsStatus.textContent = 'Saving ' + setting.label + '…';
+            try {
+                const response = await fetch('/api/settings/value', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ key: setting.key, value: value })
+                });
+                const result = await response.json();
+                if (!response.ok) throw new Error(result.error || 'Setting was rejected');
+                setting.value = value;
+                allSettingsStatus.textContent = 'Saved ' + setting.label + '.';
+                if (setting.key === 'modelProvider') {
+                    await Promise.all([loadSettings(), loadAllSettingsCatalog()]);
+                }
+            } catch (error) {
+                errorNode.textContent = error.message || 'Could not save setting';
+                allSettingsStatus.textContent = 'Save failed; the previous setting remains active.';
+                control.value = setting.value || '';
+                if (control.type === 'checkbox') control.checked = setting.value === 'true';
+            } finally {
+                control.disabled = false;
+            }
+        }
+
+        function renderAllSettingsCatalog() {
+            if (!allSettingsCatalog) return;
+            const query = allSettingsSearch.value.trim().toLowerCase();
+            allSettingsList.replaceChildren();
+            let currentCategory = '';
+            const settings = (allSettingsCatalog.settings || []).filter((item) => {
+                const searchable = [item.key, item.label, item.description, settingCategoryLabel(allSettingsCatalog, item.category)].join(' ').toLowerCase();
+                return !query || searchable.includes(query);
+            });
+            for (const setting of settings) {
+                if (setting.category !== currentCategory) {
+                    currentCategory = setting.category;
+                    const heading = document.createElement('h3');
+                    heading.className = 'all-settings-category';
+                    heading.textContent = settingCategoryLabel(allSettingsCatalog, currentCategory);
+                    allSettingsList.appendChild(heading);
+                }
+                const row = document.createElement('section');
+                row.className = 'all-setting-row';
+                const copy = document.createElement('div');
+                copy.className = 'all-setting-copy';
+                const label = document.createElement('strong');
+                label.textContent = setting.label + (setting.requiresRestart ? ' · restart required' : '');
+                const description = document.createElement('small');
+                description.textContent = setting.description;
+                copy.append(label, description);
+                const editor = document.createElement('div');
+                editor.className = 'all-setting-editor';
+                if (setting.secret || setting.kind === 'credentials') {
+                    const protectedNote = document.createElement('div');
+                    protectedNote.className = 'all-setting-secret';
+                    protectedNote.textContent = 'Credentials are stored separately and are not shown or editable in this settings popup. Use the protected provider credential controls.';
+                    editor.appendChild(protectedNote);
+                } else {
+                    let control;
+                    if (setting.kind === 'bool') {
+                        control = document.createElement('input');
+                        control.type = 'checkbox';
+                        control.checked = setting.value === 'true';
+                    } else if (setting.kind === 'enum') {
+                        control = document.createElement('select');
+                        for (const optionValue of (setting.options || [])) {
+                            const option = document.createElement('option');
+                            option.value = optionValue;
+                            option.textContent = optionValue;
+                            control.appendChild(option);
+                        }
+                        if (setting.value && !(setting.options || []).includes(setting.value)) {
+                            const current = document.createElement('option');
+                            current.value = setting.value;
+                            current.textContent = setting.value + ' · current';
+                            control.insertBefore(current, control.firstChild);
+                        }
+                        control.value = setting.value || '';
+                    } else if (setting.kind === 'text-multiline' || setting.kind === 'approval-rules') {
+                        control = document.createElement('textarea');
+                        control.value = setting.value || '';
+                    } else {
+                        control = document.createElement('input');
+                        control.type = setting.kind === 'number' ? 'number' : 'text';
+                        control.step = setting.kind === 'number' ? 'any' : '';
+                        control.value = setting.value || '';
+                        if (setting.key === 'temperature') control.placeholder = 'default';
+                    }
+                    control.setAttribute('aria-label', setting.label);
+                    if (control.tagName === 'TEXTAREA') {
+                        control.onblur = () => {
+                            if (control.value !== (setting.value || '')) saveAllSetting(setting, control, errorNode);
+                        };
+                    } else {
+                        control.onchange = () => saveAllSetting(setting, control, errorNode);
+                    }
+                    if (control.type === 'text' && control.tagName !== 'TEXTAREA') {
+                        control.onkeydown = (event) => {
+                            if (event.key === 'Enter' && !event.shiftKey) {
+                                event.preventDefault();
+                                control.blur();
+                            }
+                        };
+                    }
+                    editor.appendChild(control);
+                }
+                const errorNode = document.createElement('div');
+                errorNode.className = 'all-setting-error';
+                errorNode.setAttribute('role', 'alert');
+                row.append(copy, editor);
+                if (!setting.secret && setting.kind !== 'credentials') row.appendChild(errorNode);
+                allSettingsList.appendChild(row);
+            }
+            if (settings.length === 0) {
+                const empty = document.createElement('p');
+                empty.className = 'all-setting-secret';
+                empty.textContent = 'No settings match this search.';
+                allSettingsList.appendChild(empty);
+            }
+        }
+
+        async function loadAllSettingsCatalog() {
+            allSettingsStatus.textContent = 'Loading settings…';
+            try {
+                const response = await fetch('/api/settings/catalog');
+                if (!response.ok) throw new Error('Could not load settings catalog');
+                allSettingsCatalog = await response.json();
+                renderAllSettingsCatalog();
+                allSettingsStatus.textContent = '';
+            } catch (error) {
+                allSettingsStatus.textContent = error.message || 'Could not load settings catalog';
+            }
+        }
+
+        function openAllSettings() {
+            if (!allSettingsDialog.open) allSettingsDialog.showModal();
+            loadAllSettingsCatalog();
+            allSettingsSearch.focus();
+        }
+        allSettingsOpen.onclick = openAllSettings;
+        allSettingsClose.onclick = () => allSettingsDialog.close();
+        allSettingsSearch.oninput = renderAllSettingsCatalog;
+        allSettingsDialog.onclick = (event) => {
+            if (event.target === allSettingsDialog) allSettingsDialog.close();
+        };
+
+        function updateSlashSuggestions() {
+            const value = promptInput.value;
+            const token = value.split(/\s/, 1)[0].toLowerCase();
+            if (!token.startsWith('/') || /\s/.test(value)) {
+                slashSuggestions.hidden = true;
+                slashSuggestions.replaceChildren();
+                return [];
+            }
+            const matches = slashCommandCatalog.filter((command) => command.name.toLowerCase().startsWith(token)).slice(0, 8);
+            slashSuggestions.replaceChildren();
+            for (const command of matches) {
+                const option = document.createElement('button');
+                option.type = 'button';
+                option.className = 'slash-suggestion';
+                option.setAttribute('role', 'option');
+                const name = document.createElement('span');
+                name.className = 'slash-suggestion-name';
+                name.textContent = command.name;
+                const description = document.createElement('span');
+                description.className = 'slash-suggestion-description';
+                const commandHasWebAction = command.name.toLowerCase() === '/config' || command.name.toLowerCase() === '/settings';
+                description.textContent = (command.description || '') + (commandHasWebAction ? ' · opens web configuration' : ' · terminal command; web action not available');
+                option.append(name, description);
+                option.onclick = () => {
+                    promptInput.value = command.name + ' ';
+                    slashSuggestions.hidden = true;
+                    promptInput.focus();
+                    promptInput.dispatchEvent(new Event('input', { bubbles: true }));
+                };
+                slashSuggestions.appendChild(option);
+            }
+            slashSuggestions.hidden = matches.length === 0;
+            return matches;
+        }
+
+        // Auto-growing textarea and lightweight slash-command suggestions.
         promptInput.oninput = () => {
             if (promptInput.value.includes('\n') || promptInput.scrollHeight > promptInput.clientHeight) {
                 promptInput.style.height = 'auto';
                 promptInput.style.height = Math.min(promptInput.scrollHeight, 180) + 'px';
             }
+            updateSlashSuggestions();
         };
 
-        // Shift+Enter support
+        // Tab accepts the best matching top-level slash command; Shift+Enter inserts a newline.
         promptInput.onkeydown = (e) => {
+            if (e.key === 'Tab' && !e.shiftKey) {
+                const matches = updateSlashSuggestions();
+                if (matches.length) {
+                    e.preventDefault();
+                    const token = promptInput.value.split(/\s/, 1)[0].toLowerCase();
+                    const exact = matches.find((command) => command.name.toLowerCase() === token);
+                    promptInput.value = (exact || matches[0]).name + ' ';
+                    slashSuggestions.hidden = true;
+                    promptInput.dispatchEvent(new Event('input', { bubbles: true }));
+                    return;
+                }
+            }
             if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
                 form.requestSubmit();
             }
         };
+
+        promptInput.onblur = (e) => {
+            if (!slashSuggestions.contains(e.relatedTarget)) slashSuggestions.hidden = true;
+        };
+        promptInput.onfocus = () => updateSlashSuggestions();
 
         const fontStacks = {
             system: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
@@ -1827,10 +2098,19 @@ const htmlUI = `<!DOCTYPE html>
 
             const prompt = promptInput.value.trim();
             if (!prompt) return;
-            if (prompt === '/config' || prompt === '/settings') {
-                promptInput.value = '';
-                promptInput.style.height = 'auto';
-                openConfiguration();
+            const commandToken = prompt.split(/\s+/, 1)[0].toLowerCase();
+            if (commandToken.startsWith('/')) {
+                if (commandToken === '/config' || commandToken === '/settings') {
+                    promptInput.value = '';
+                    promptInput.style.height = 'auto';
+                    openConfiguration();
+                    return;
+                }
+                const knownCommand = slashCommandCatalog.some((command) => command.name.toLowerCase() === commandToken);
+                appendMessage('agy', knownCommand
+                    ? commandToken + ' is a terminal-only command and is not available in the web UI. Use the terminal, or use the web controls in the sidebar and full settings popup.'
+                    : 'Unknown slash command: ' + commandToken + '. This command was not sent to the model.', 'assistant');
+                promptInput.focus();
                 return;
             }
             promptInput.value = '';
@@ -2340,6 +2620,55 @@ button { border: 0; border-radius: 8px; padding: 10px 18px; cursor: pointer; fon
 
 var plainApprovalHTML = template.Must(template.New("agy-plain-approval").Parse(plainApprovalUI))
 
+type webSettingCategory struct {
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Parent      string `json:"parent,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+type webSettingItem struct {
+	Key             string   `json:"key"`
+	Label           string   `json:"label"`
+	Description     string   `json:"description"`
+	Category        string   `json:"category"`
+	Kind            string   `json:"kind"`
+	Options         []string `json:"options,omitempty"`
+	Value           string   `json:"value,omitempty"`
+	RequiresRestart bool     `json:"requiresRestart,omitempty"`
+	Secret          bool     `json:"secret,omitempty"`
+}
+
+type webSettingsCatalog struct {
+	Categories []webSettingCategory `json:"categories"`
+	Settings   []webSettingItem    `json:"settings"`
+}
+
+func makeWebSettingsCatalog(cfg config.Config) webSettingsCatalog {
+	out := webSettingsCatalog{}
+	for _, category := range config.SettingCategories() {
+		out.Categories = append(out.Categories, webSettingCategory{
+			ID: category.ID, Title: category.Title, Parent: category.Parent, Description: category.Description,
+		})
+	}
+	for _, spec := range config.Settings() {
+		secret := spec.Secret || spec.Kind == "credentials"
+		item := webSettingItem{
+			Key: spec.Key, Label: spec.Label, Description: spec.Description, Category: spec.Category,
+			Kind: spec.Kind, Options: append([]string(nil), spec.Options...),
+			RequiresRestart: spec.RequiresRestart, Secret: secret,
+		}
+		if !secret {
+			value, err := config.SettingValue(cfg, spec.Key)
+			if err == nil {
+				item.Value = value
+			}
+		}
+		out.Settings = append(out.Settings, item)
+	}
+	return out
+}
+
 type ChatRequest struct {
 	MaxTurns              *int     `json:"maxTurns,omitempty"`
 	Verbosity             string   `json:"verbosity,omitempty"`
@@ -2620,6 +2949,15 @@ func Start(addr string, a *agent.Agent, schedulers ...*scheduler.Scheduler) erro
 		_, _ = w.Write([]byte(htmlUI))
 	}))
 
+	mux.HandleFunc("/api/commands", wrap(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(terminalui.SlashCommandCatalog())
+	}))
+
 	plainPage := func(w http.ResponseWriter, pageError string) {
 		messages := a.ChatMessages()
 		if len(messages) == 0 {
@@ -2812,6 +3150,74 @@ func Start(addr string, a *agent.Agent, schedulers ...*scheduler.Scheduler) erro
 			"status":    "ok",
 			"sessionId": activeID,
 		})
+	}))
+
+	mux.HandleFunc("/api/settings/catalog", wrap(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(makeWebSettingsCatalog(a.Config()))
+	}))
+
+	mux.HandleFunc("/api/settings/value", wrap(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+		var req struct {
+			Key   string `json:"key"`
+			Value string `json:"value"`
+		}
+		dec := json.NewDecoder(r.Body)
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil {
+			writeAPIError(w, fmt.Errorf("invalid settings value: %w", err))
+			return
+		}
+		var extra any
+		if err := dec.Decode(&extra); err != io.EOF {
+			writeAPIError(w, fmt.Errorf("invalid settings value: expected exactly one JSON object"))
+			return
+		}
+		var setting *config.Setting
+		for _, candidate := range config.Settings() {
+			if candidate.Key == req.Key {
+				copy := candidate
+				setting = &copy
+				break
+			}
+		}
+		if setting == nil {
+			writeAPIError(w, fmt.Errorf("unknown setting %q", req.Key))
+			return
+		}
+		if setting.Secret || setting.Kind == "credentials" {
+			writeAPIError(w, fmt.Errorf("credentials must be managed through the protected provider credential flow"))
+			return
+		}
+		var err error
+		switch req.Key {
+		case "model":
+			err = a.SetModel(req.Value)
+		case "effort":
+			err = a.SetEffort(req.Value)
+		case "approvalMode":
+			err = a.SetApproval(req.Value)
+		default:
+			cfg := a.Config()
+			if err = config.SetSetting(&cfg, req.Key, req.Value); err == nil {
+				err = a.UpdateConfig(cfg)
+			}
+		}
+		if err != nil {
+			writeAPIError(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 	}))
 
 	mux.HandleFunc("/api/settings", wrap(func(w http.ResponseWriter, r *http.Request) {

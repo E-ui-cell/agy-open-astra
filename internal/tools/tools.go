@@ -998,11 +998,14 @@ func (w *Workspace) restrictedShell(ctx context.Context, command string) Result 
 	if len(args) == 0 {
 		return Result{Output: "empty command", OK: false}
 	}
-	name := args[0]
-	if err := isPlatformBlockedProcess(name); err != nil {
+	rawName := args[0]
+	if err := isPlatformBlockedProcess(rawName); err != nil {
 		return Result{Output: "PERMISSION_DENIED: " + err.Error(), OK: false}
 	}
-	if !platformWorkspaceCommands[normalizeCommandBase(name)] {
+	// Classify and execute aliases (including mixed-case .exe spellings)
+	// identically, but check the raw name above so executable paths stay blocked.
+	name := normalizeCommandBase(rawName)
+	if !platformWorkspaceCommands[name] {
 		return Result{Output: "PERMISSION_DENIED: workspace mode allows only basic read commands, git and gh; sudo and arbitrary shell commands are disabled", OK: false}
 	}
 	if err := validateWorkspaceCommand(name, args[1:]); err != nil {
@@ -1088,6 +1091,7 @@ var workspaceGHCommands = map[string]bool{
 }
 
 func validateWorkspaceCommand(name string, args []string) error {
+	name = normalizeCommandBase(name)
 	switch name {
 	case "date":
 		for _, arg := range args {

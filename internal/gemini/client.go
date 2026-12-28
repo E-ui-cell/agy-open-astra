@@ -1133,10 +1133,12 @@ func cleanGeminiSchemaValue(value any) any {
 
 // validRequestParts drops parts that JSON would encode without a Gemini Part.data
 // payload. In particular, thoughtSignature is metadata, not a payload by itself.
+// Keep inline image data and avoid reusing the caller's backing array: request
+// filtering must not mutate the agent's conversation history.
 func validRequestParts(parts []Part) []Part {
-	valid := parts[:0]
+	valid := make([]Part, 0, len(parts))
 	for _, part := range parts {
-		if part.Text == "" && part.FunctionCall == nil && part.FunctionResponse == nil {
+		if part.Text == "" && part.FunctionCall == nil && part.FunctionResponse == nil && part.InlineData == nil {
 			continue
 		}
 		valid = append(valid, part)

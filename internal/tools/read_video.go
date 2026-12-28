@@ -102,7 +102,7 @@ func (w *Workspace) ReadVideoContext(ctx context.Context, path string, frames in
 	}
 
 	var summary strings.Builder
-	fmt.Fprintf(&summary, "read %s (%s, %d bytes", rel(w.workspaceRoot(), p), strings.ToUpper(filepath.Ext(p)[1:]), info.Size())
+	fmt.Fprintf(&summary, "read %s (%s, %d bytes", rel(w.workspaceRoot(), p), videoFormatLabel(p), info.Size())
 	if duration > 0 {
 		summary.WriteString(", " + formatVideoDuration(duration))
 	}
@@ -114,6 +114,17 @@ func (w *Workspace) ReadVideoContext(ctx context.Context, path string, frames in
 		fmt.Fprintf(&summary, "; %d frame(s) failed to extract", len(failures))
 	}
 	return Result{Output: summary.String(), OK: true, Frames: extracted}
+}
+
+func videoFormatLabel(path string) string {
+	format := strings.TrimPrefix(filepath.Ext(path), ".")
+	if format == "" {
+		format = sniffVideoFormat(path)
+	}
+	if format == "" {
+		format = "unknown"
+	}
+	return strings.ToUpper(format)
 }
 
 // sniffVideoFormat detects common video containers by magic bytes, falling

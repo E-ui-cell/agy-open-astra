@@ -351,6 +351,7 @@ type UI struct {
 	title           bool
 	mouseMode       bool
 	trajectory      bool
+	detailsFolded   bool
 	altScreenActive bool
 	exit            bool
 
@@ -390,6 +391,7 @@ type UI struct {
 	visualCacheLastKind  string
 	visualCacheWorking   bool
 	visualCacheStatus    string
+	visualCacheFolded    bool
 	visualCacheValid     bool
 }
 
@@ -415,6 +417,7 @@ func New(a *agent.Agent, schedulers ...*scheduler.Scheduler) *UI {
 		mouseMode:     cfg.MouseMode,
 		lineMode:      true,
 		trajectory:    cfg.Trajectory,
+		detailsFolded: true,
 		toolCommands:  make(map[string]string),
 	}
 	if taskScheduler != nil {
@@ -489,7 +492,7 @@ func (u *UI) restoreChatHistory() {
 				u.lines = append(u.lines, message{"dim", "  task: " + entry.WorkerTask})
 			}
 			if strings.TrimSpace(entry.Output) != "" {
-				u.addBlock("  ↳ worker summary", entry.Output, "dim")
+				u.addBlock("  ↳ worker summary", entry.Output, "tool-output")
 			}
 		default:
 			switch entry.Role {
@@ -539,7 +542,7 @@ func (u *UI) Run(ctx context.Context) error {
 	setBracketedPaste(true)
 	setEnhancedKeyboard(true)
 	u.refreshTerminalSize()
-	u.lineMode = true
+	u.lineMode = lineModeForTerminal(runtime.GOOS, os.Getenv("TERM"))
 	u.applyTerminalMode()
 	fmt.Print("\x1b[?25h\x1b[0m")
 	u.setTitle()
@@ -575,13 +578,17 @@ func (u *UI) Run(ctx context.Context) error {
 		u.history = newPromptHistory(prompts)
 	}
 
-	u.termWrite(u.paint("info", "agy-open  ·  terminal agent") + "\n")
-	u.termWrite(u.paint("dim", "workspace  "+u.agent.WorkspaceRoot()) + "\n")
-	if u.cfg.ShowTips {
-		u.termWrite(u.paint("hint", "scrollback mode · terminal owns output history · /config opens settings") + "\n")
-		u.termWrite(u.paint("hint", "Ctrl+J inserts a newline · Ctrl+G edits the prompt in an external editor · ! runs an interactive shell") + "\n")
+	if u.lineMode {
+		u.termWrite(u.paint("info", "agy-open  ·  terminal agent") + "\n")
+		u.termWrite(u.paint("dim", "workspace  "+u.agent.WorkspaceRoot()) + "\n")
+		if u.cfg.ShowTips {
+			u.termWrite(u.paint("hint", "scrollback mode · terminal owns output history · /config opens settings") + "\n")
+			u.termWrite(u.paint("hint", "Ctrl+J inserts a newline · Ctrl+G edits the prompt in an external editor · ! runs an interactive shell") + "\n")
+		}
+		u.printPrompt()
+	} else {
+		u.render()
 	}
-	u.printPrompt()
 
 	go u.keyLoop()
 	ticker := time.NewTicker(u.animationSpeed())
@@ -733,6 +740,7 @@ func (u *UI) handleKey(ctx context.Context, key string) {
 	beforeWorking := u.working
 	beforeScrollTop := u.scrollTop
 	beforeFollowBottom := u.followBottom
+	beforeDetailsFolded := u.detailsFolded
 
 	if key == "EOF" {
 		u.exit = true
@@ -872,6 +880,8 @@ func (u *UI) handleKey(ctx context.Context, key string) {
 		u.persistConfig()
 	case "CTRL-O":
 		u.openShell()
+	case "TOGGLE-DETAILS":
+		u.toggleDetails()
 	case "ALT-O":
 		u.trajectory = !u.trajectory
 		u.cfg.Trajectory = u.trajectory
@@ -910,6 +920,7 @@ func (u *UI) handleKey(ctx context.Context, key string) {
 		beforeWorking != u.working ||
 		beforeScrollTop != u.scrollTop ||
 		beforeFollowBottom != u.followBottom ||
+		beforeDetailsFolded != u.detailsFolded ||
 		key == "CTRL-L"
 
 	if full {
@@ -1043,6 +1054,8 @@ func (u *UI) handleLineKey(ctx context.Context, key string) {
 		}
 	case "CTRL-O":
 		u.openShell()
+	case "TOGGLE-DETAILS":
+		u.toggleDetails()
 	case "ALT-O":
 		u.trajectory = !u.trajectory
 		u.cfg.Trajectory = u.trajectory
@@ -1258,8 +1271,12 @@ func (u *UI) startAgent(parent context.Context, prompt string) {
 	u.streamBuf.Reset()
 	u.streamChunks = nil
 	u.streamBufMu.Unlock()
-	u.clearPrompt()
-	u.termWrite(u.paint("user", "› "+displayPrompt(prompt)) + "\n")
+	if u.lineMode {
+		u.clearPrompt()
+		u.termWrite(u.paint("user", "› "+displayPrompt(prompt)) + "\n")
+	} else {
+		u.visualCacheValid = false
+	}
 	_, u.requestUsageStart = u.agent.ProviderUsageSummary()
 	u.requestStarted = time.Now()
 	u.requestStatusDrawn = false
@@ -1268,7 +1285,11 @@ func (u *UI) startAgent(parent context.Context, prompt string) {
 	if u.requestStatusActive {
 		u.streamLastByte = '\n'
 	}
-	u.printSpinner()
+	if u.lineMode {
+		u.printSpinner()
+	} else {
+		u.render()
+	}
 
 	runCtx, cancel := context.WithCancel(parent)
 	u.cancel = cancel
@@ -1616,15 +1637,23 @@ func (u *UI) flushThoughtBlock() {
 	if u.lineMode {
 		u.clearSpinner()
 		cols, _ := u.terminalSize()
-		var block strings.Builder
-		for _, line := range wrapText("[thought] "+text, cols) {
-			block.WriteString(line)
-			block.WriteString("\n")
+		if u.detailsFolded {
+			u.termWrite(u.paint("dim", foldedDetailSummary("thought-output", text)) + "\n")
+		} else {
+			var block strings.Builder
+			for _, line := range wrapText("[thought] "+text, cols) {
+				block.WriteString(line)
+				block.WriteString("\n")
+			}
+			u.termWrite(u.paint("tool-output", block.String()))
 		}
-		u.termWrite(u.paint("tool-output", block.String()))
 		return
 	}
-	u.addBlock("thinking", text, "tool-output")
+	u.lines = append(u.lines,
+		message{"thought-heading", "Thought summary"},
+		message{"thought-output", text},
+	)
+	u.visualCacheValid = false
 }
 
 func (u *UI) appendStreamText(text string) {
@@ -1788,7 +1817,7 @@ func (u *UI) handleEvent(ev uiEvent) {
 		kind, line := u.workerEndLine(ev)
 		u.lines = append(u.lines, message{kind, line})
 		if strings.TrimSpace(ev.output) != "" {
-			u.addBlock("  ↳ worker summary", u.formatToolOutput(ev.output), "dim")
+			u.addBlock("  ↳ worker summary", u.formatToolOutput(ev.output), "tool-output")
 		}
 	case "approval":
 		if u.setPendingApproval(ev.approval) {
@@ -1845,7 +1874,7 @@ func (u *UI) handleEvent(ev uiEvent) {
 	case "done":
 		u.agent.SetTextSink(nil)
 		u.flushStream()
-		if u.lineMarkdown != nil && !u.interrupting {
+		if u.lineMode && u.lineMarkdown != nil && !u.interrupting {
 			u.streamMu.Lock()
 			cols, _ := u.terminalSize()
 			final := u.lineMarkdown.Finish(cols, u.col)
@@ -1885,6 +1914,10 @@ func (u *UI) handleEvent(ev uiEvent) {
 		}
 		// Late steering messages queued after the run finished become fresh prompts.
 		u.resubmitPendingSteering(context.Background())
+	}
+	if !u.lineMode {
+		u.visualCacheValid = false
+		u.render()
 	}
 }
 
@@ -1929,9 +1962,13 @@ func (u *UI) handleLineEvent(ev uiEvent) {
 		u.status = "Thinking"
 		if u.cfg.VerboseTools {
 			if output := rawToolOutput(ev.output); output != "" {
-				u.termWrite(u.paint("tool-output", output))
-				if !strings.HasSuffix(output, "\n") {
-					u.termWrite("\n")
+				if u.detailsFolded {
+					u.termWrite(u.paint("dim", foldedDetailSummary("tool-output", output))+"\n")
+				} else {
+					u.termWrite(u.paint("tool-output", output))
+					if !strings.HasSuffix(output, "\n") {
+						u.termWrite("\n")
+					}
 				}
 			}
 		}
@@ -1960,7 +1997,12 @@ func (u *UI) handleLineEvent(ev uiEvent) {
 		u.termWrite(u.paint(kind, line) + "\n")
 		if strings.TrimSpace(ev.output) != "" {
 			u.termWrite(u.paint("dim", "  ↳ worker summary") + "\n")
-			u.termWrite(u.paint("dim", u.formatToolOutput(ev.output)) + "\n")
+			output := u.formatToolOutput(ev.output)
+			if u.detailsFolded {
+				u.termWrite(u.paint("dim", foldedDetailSummary("tool-output", output))+"\n")
+			} else {
+				u.termWrite(u.paint("dim", output) + "\n")
+			}
 		}
 		if u.working && u.approval == nil {
 			u.printSpinner()
@@ -2350,7 +2392,7 @@ func (u *UI) warnIfInterruptStuck() {
 }
 
 func (u *UI) animate() {
-	if !u.working {
+	if !u.working || !u.lineMode {
 		return
 	}
 	// Approval prompts own the terminal until the user decides. Do not redraw
@@ -2366,6 +2408,31 @@ func (u *UI) animate() {
 	}
 	u.spinnerFrame++
 	u.printSpinner()
+}
+
+func (u *UI) toggleDetails() {
+	u.detailsFolded = !u.detailsFolded
+	u.visualCacheValid = false
+	if u.lineMode {
+		state := "expanded"
+		if u.detailsFolded {
+			state = "folded"
+		}
+		u.notifyMessage("info", "Thought/tool details "+state+" for new output; existing scrollback cannot be redrawn in line mode.")
+	}
+}
+
+func foldedDetailSummary(kind, text string) string {
+	label := "Tool output"
+	if kind == "thought-output" {
+		label = "Thought summary"
+	}
+	trimmed := strings.Trim(text, "\r\n")
+	lineCount := 0
+	if trimmed != "" {
+		lineCount = strings.Count(trimmed, "\n") + 1
+	}
+	return fmt.Sprintf("▸ %s folded · %d lines · Ctrl+O to expand", label, lineCount)
 }
 
 func (u *UI) requestStatusText(final bool) string {
@@ -3401,6 +3468,7 @@ func (u *UI) openKeybindings() {
 	bindings := config.EffectiveHotkeys(u.cfg)
 	labels := []struct{ action, label string }{
 		{"submit", "submit prompt"}, {"insertNewline", "insert newline"}, {"interrupt", "interrupt / exit"},
+		{"toggleDetails", "fold/unfold thought and tool output (Ctrl+O)"},
 		{"openShell", "open interactive shell"}, {"externalEditor", "open prompt in editor"},
 		{"paste", "paste from clipboard"}, {"complete", "autocomplete / accept model"},
 		{"toggleTrajectory", "toggle tool trajectory"}, {"showDiff", "show git diff"},
@@ -5762,6 +5830,13 @@ func (u *UI) deleteForward() {
 }
 
 func (u *UI) addBlock(title, text, kind string) {
+	if kind == "tool-output" {
+		if title != "" {
+			text = title + "\n" + text
+		}
+		u.lines = append(u.lines, message{kind, strings.TrimRight(text, "\n")})
+		return
+	}
 	if title != "" {
 		u.lines = append(u.lines, message{kind, title})
 	}
@@ -5892,6 +5967,14 @@ func newColors(cfg config.Config) colors {
 	return c
 }
 
+func lineModeForTerminal(goos, term string) bool {
+	if goos == "windows" {
+		return false // the Win32 output bridge supports the retained-screen renderer on Windows 7
+	}
+	term = strings.ToLower(strings.TrimSpace(term))
+	return term == "" || term == "dumb"
+}
+
 func wantsAltScreen(lineMode bool, mode, term string) bool {
 	if lineMode {
 		return false
@@ -5998,7 +6081,11 @@ func (u *UI) render() {
 	}
 
 	b.WriteString("\x1b[2K" + strings.Repeat("─", cols) + "\r\n")
-	hint := "Enter send · Tab complete · Alt+P actions · PgUp/PgDn or Shift+↑/↓ scroll · Ctrl+C cancel/exit · / commands"
+	foldHint := "Ctrl+O unfold details"
+	if !u.detailsFolded {
+		foldHint = "Ctrl+O fold details"
+	}
+	hint := "Enter send · Tab complete · Alt+P actions · PgUp/PgDn or Shift+↑/↓ scroll · Ctrl+C cancel/exit · " + foldHint + " · / commands"
 	if u.approval != nil {
 		if u.approval.scheduled {
 			hint = fmt.Sprintf("SCHEDULED TASK APPROVAL: %s%s%s  ·  1 allow once / 4 deny once",
@@ -6105,18 +6192,20 @@ func (u *UI) visualLines(cols int) []message {
 		u.visualCacheLastText == lastText &&
 		u.visualCacheLastKind == lastKind &&
 		u.visualCacheWorking == u.working &&
-		u.visualCacheStatus == u.status {
+		u.visualCacheStatus == u.status &&
+		u.visualCacheFolded == u.detailsFolded {
 		return u.visualCache
 	}
 
 	if u.visualCacheValid &&
 		u.visualCacheCols == cols &&
-		u.visualCacheLines == sourceLen {
+		u.visualCacheLines == sourceLen &&
+		u.visualCacheWorking == u.working &&
+		u.visualCacheStatus == u.status &&
+		u.visualCacheFolded == u.detailsFolded {
 		u.visualCache = u.visualCache[:u.visualCacheLastStart]
 		if sourceLen > 0 {
-			for _, wrapped := range renderedMessageLines(lastKind, lastText, cols, u.col) {
-				u.visualCache = append(u.visualCache, message{kind: lastKind, text: wrapped})
-			}
+			u.visualCache = append(u.visualCache, u.renderVisualMessage(lastKind, lastText, cols)...)
 		}
 	} else {
 		u.visualCache = u.visualCache[:0]
@@ -6125,9 +6214,7 @@ func (u *UI) visualLines(cols int) []message {
 			if i == sourceLen-1 {
 				u.visualCacheLastStart = len(u.visualCache)
 			}
-			for _, wrapped := range renderedMessageLines(line.kind, line.text, cols, u.col) {
-				u.visualCache = append(u.visualCache, message{kind: line.kind, text: wrapped})
-			}
+			u.visualCache = append(u.visualCache, u.renderVisualMessage(line.kind, line.text, cols)...)
 		}
 	}
 	if u.working {
@@ -6139,8 +6226,28 @@ func (u *UI) visualLines(cols int) []message {
 	u.visualCacheLastKind = lastKind
 	u.visualCacheWorking = u.working
 	u.visualCacheStatus = u.status
+	u.visualCacheFolded = u.detailsFolded
 	u.visualCacheValid = true
 	return u.visualCache
+}
+
+func (u *UI) renderVisualMessage(kind, text string, cols int) []message {
+	if u.detailsFolded && (kind == "tool-output" || kind == "thought-output") {
+		return []message{{kind: "dim", text: foldedDetailSummary(kind, text)}}
+	}
+	if kind == "user" {
+		text = "› " + text
+		cols -= 2
+		if cols < 1 {
+			cols = 1
+		}
+	}
+	wrapped := renderedMessageLines(kind, text, cols, u.col)
+	lines := make([]message, 0, len(wrapped))
+	for _, line := range wrapped {
+		lines = append(lines, message{kind: kind, text: line})
+	}
+	return lines
 }
 
 func (u *UI) promptRows(cols int) int {

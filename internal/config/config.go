@@ -351,10 +351,10 @@ func Load() (Config, error) {
 			GoogleSearchGrounding *bool `json:"googleSearchGrounding"`
 		}
 		if err := json.Unmarshal(b, &stored); err != nil {
-			return defaults(), nil
+			return cfg, fmt.Errorf("decode settings file %q: %w", p, err)
 		}
 		if err := json.Unmarshal(b, &cfg); err != nil {
-			return defaults(), nil
+			return cfg, fmt.Errorf("decode settings file %q: %w", p, err)
 		}
 		needsSave := false
 		// Migrate the former global thought-visibility switch only when neither

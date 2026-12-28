@@ -143,3 +143,50 @@ func TestAuthLabelShowsEnvironmentRefreshToken(t *testing.T) {
 		t.Fatalf("authLabel = %q, want Google account (refresh token)", got)
 	}
 }
+
+func TestTerminalModeSelectionKeepsSupportedTTYsInRetainedMode(t *testing.T) {
+	tests := []struct {
+		goos, term string
+		wantLine bool
+	}{
+		{goos: "linux", term: "xterm-256color", wantLine: false},
+		{goos: "linux", term: "dumb", wantLine: true},
+		{goos: "linux", term: "", wantLine: true},
+		{goos: "windows", term: "xterm-256color", wantLine: false},
+		{goos: "windows", term: "", wantLine: false},
+	}
+	for _, tt := range tests {
+		if got := lineModeForTerminal(tt.goos, tt.term); got != tt.wantLine {
+			t.Errorf("lineModeForTerminal(%q, %q) = %t, want %t", tt.goos, tt.term, got, tt.wantLine)
+		}
+	}
+}
+
+func TestFoldedDetailsKeepSummaryAndCanExpand(t *testing.T) {
+	ui := &UI{detailsFolded: true}
+	folded := ui.renderVisualMessage("tool-output", "line one\nline two\nline three", 80)
+	if len(folded) != 1 || !strings.Contains(folded[0].text, "3 lines") {
+		t.Fatalf("folded tool output = %#v, want one 3-line summary", folded)
+	}
+	ui.detailsFolded = false
+	expanded := ui.renderVisualMessage("tool-output", "line one\nline two\nline three", 80)
+	if len(expanded) < 3 || !strings.Contains(expanded[0].text, "line one") {
+		t.Fatalf("expanded tool output = %#v, want original output lines", expanded)
+	}
+	thought := foldedDetailSummary("thought-output", "summary")
+	if !strings.Contains(thought, "Thought summary") || !strings.Contains(thought, "Ctrl+O") {
+		t.Fatalf("thought summary = %q, expected label and toggle hint", thought)
+	}
+	user := ui.renderVisualMessage("user", "Please inspect the output", 80)
+	if len(user) == 0 || !strings.HasPrefix(user[0].text, "› ") {
+		t.Fatalf("rendered user message = %#v, want consistent user marker", user)
+	}
+	ui.lines = []message{{kind: "tool-output", text: "line one\nline two"}}
+	if got := ui.visualLines(80); len(got) != 1 {
+		t.Fatalf("folded visual lines = %#v, want one row", got)
+	}
+	ui.detailsFolded = false
+	if got := ui.visualLines(80); len(got) < 2 {
+		t.Fatalf("expanded visual lines = %#v, want both original rows", got)
+	}
+}
