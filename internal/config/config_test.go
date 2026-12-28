@@ -2,8 +2,9 @@ package config
 
 import (
 	"os"
-	"strings"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -169,7 +170,7 @@ func TestMalformedSettingsReturnsErrorAndPreservesFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := Load()
-	if err == nil || !strings.Contains(err.Error(), path()) {
+	if err == nil || !strings.Contains(err.Error(), strconv.Quote(path())) {
 		t.Fatalf("Load() error = %v, want a diagnostic naming %q", err, path())
 	}
 	got, readErr := os.ReadFile(path())

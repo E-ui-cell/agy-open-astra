@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -165,7 +166,7 @@ func TestRoleExecutionOverridesAndWorkspaceScopeValidate(t *testing.T) {
 		name string
 		edit func(*Definition)
 	}{
-		{"absolute workspace", func(r *Definition) { r.WorkspaceSubdir = filepath.Join(string(filepath.Separator), "tmp") }},
+		{"absolute workspace", func(r *Definition) { r.WorkspaceSubdir = os.TempDir() }},
 		{"parent traversal", func(r *Definition) { r.WorkspaceSubdir = "../outside" }},
 		{"invalid effort", func(r *Definition) { r.Effort = "turbo" }},
 		{"too many concurrent workers", func(r *Definition) { r.MaxConcurrent = 5 }},
@@ -292,7 +293,7 @@ func TestSaveCreatesPrivateRoleWithoutOverwriting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0600 {
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 		t.Fatalf("role file mode = %o, want 0600", info.Mode().Perm())
 	}
 	loaded, err := Load()

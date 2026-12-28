@@ -3,11 +3,17 @@ package auth
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
 
 func TestAPIKeyStoreSeparatesProvidersAndProtectsFiles(t *testing.T) {
+	for _, provider := range []string{"gemini-api", "openai-api"} {
+		for _, name := range APIKeyEnvironmentNames(provider) {
+			t.Setenv(name, "")
+		}
+	}
 	root := t.TempDir()
 	store := &APIKeyStore{Path: filepath.Join(root, "config", "agy-open", "api-keys.json")}
 	if err := store.Set("gemini-api", "gemini-secret-value"); err != nil {
@@ -36,15 +42,19 @@ func TestAPIKeyStoreSeparatesProvidersAndProtectsFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := info.Mode().Perm(); got != 0600 {
-		t.Fatalf("API-key file mode = %04o, want 0600", got)
+	if runtime.GOOS != "windows" {
+		if got := info.Mode().Perm(); got != 0600 {
+			t.Fatalf("API-key file mode = %04o, want 0600", got)
+		}
 	}
 	dirInfo, err := os.Stat(filepath.Dir(store.Path))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := dirInfo.Mode().Perm(); got != 0700 {
-		t.Fatalf("API-key directory mode = %04o, want 0700", got)
+	if runtime.GOOS != "windows" {
+		if got := dirInfo.Mode().Perm(); got != 0700 {
+			t.Fatalf("API-key directory mode = %04o, want 0700", got)
+		}
 	}
 	if err := store.Remove("gemini-api"); err != nil {
 		t.Fatal(err)
