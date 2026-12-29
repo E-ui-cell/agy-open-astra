@@ -14,7 +14,9 @@ func TestDiscoverProjectAndUserInvocableSkills(t *testing.T) {
 	body := "---\nname: go-testing\ndescription: Write and run reliable Go tests\nuser-invocable: true\n---\nPrefer table-driven tests.\n"
 	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(body), 0600); err != nil { t.Fatal(err) }
 	t.Setenv("AGY_SKILLS_DIR", "")
-	t.Setenv("HOME", t.TempDir())
+	testHome := t.TempDir()
+	t.Setenv("HOME", testHome)
+	t.Setenv("USERPROFILE", testHome)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
 	got := Discover(root)
 	var projectSkill *Skill
@@ -46,7 +48,9 @@ func TestParseSkillRequiresNameAndDescription(t *testing.T) {
 
 func TestDiscoverIncludesEmbeddedSkills(t *testing.T) {
 	t.Setenv("AGY_SKILLS_DIR", "")
-	t.Setenv("HOME", t.TempDir())
+	testHome := t.TempDir()
+	t.Setenv("HOME", testHome)
+	t.Setenv("USERPROFILE", testHome)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
 	got := Discover(t.TempDir())
 	want := map[string]bool{"code-review":false, "go-testing":false, "debugging":false, "tui-ux":false}

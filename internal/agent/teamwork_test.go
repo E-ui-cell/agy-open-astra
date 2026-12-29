@@ -441,6 +441,7 @@ func TestGenerateTeamPlanIncludesConfiguredCustomRolesAndLimits(t *testing.T) {
 func TestRunTeamworkRunsIndependentWorkersConcurrentlyAndCollectsDeterministically(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	workspace := t.TempDir()
 	model := &teamworkExecutionModel{plan: threeIndependentTasksPlan(), delay: 40 * time.Millisecond}
@@ -473,6 +474,7 @@ func TestRunTeamworkRunsIndependentWorkersConcurrentlyAndCollectsDeterministical
 func TestRunTeamworkHonorsRoleRuntimeTimeout(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	workspace := t.TempDir()
 	plan := `{"summary":"Run bounded inspections.","tasks":[{"id":"first","role":"researcher","task":"task-first","write":false},{"id":"second","role":"researcher","task":"task-second","write":false}]}`
@@ -498,6 +500,7 @@ func TestRunTeamworkHonorsRoleRuntimeTimeout(t *testing.T) {
 func TestRunTeamworkIsolatesPartialWorkerFailure(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	workspace := t.TempDir()
 	model := &teamworkExecutionModel{plan: threeIndependentTasksPlan(), delay: 20 * time.Millisecond, failTask: "task-second"}
@@ -525,6 +528,7 @@ func TestRunTeamworkIsolatesPartialWorkerFailure(t *testing.T) {
 func TestRunTeamworkPreviewDoesNotExecuteWorkersOrModifyWorkspace(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	workspace := t.TempDir()
 	history, err := session.New("none")
 	if err != nil {
@@ -565,6 +569,7 @@ func TestRunTeamworkPreviewDoesNotExecuteWorkersOrModifyWorkspace(t *testing.T) 
 func TestCreateTeamWorkerPatchRejectsWhitespaceErrors(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	repoRoot := t.TempDir()
 	if _, err := runGit(context.Background(), repoRoot, "init", "-q"); err != nil {
 		t.Fatal(err)
@@ -600,6 +605,7 @@ func TestCreateTeamWorkerPatchRejectsWhitespaceErrors(t *testing.T) {
 func TestInterruptedWorkerSnapshotCanBeListedAndRecovered(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	repoRoot := t.TempDir()
 	if _, err := runGit(context.Background(), repoRoot, "init", "-q"); err != nil {
@@ -905,6 +911,7 @@ func TestWorkspaceModeWorkerKeepsRestrictedCommandPolicy(t *testing.T) {
 func TestWorkerPreflightFailureIsVisibleInActivityHistory(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	history, err := session.New("none")
 	if err != nil {
@@ -1053,6 +1060,7 @@ func TestTeamWorkerConfigSelectsIndependentGroundedProvider(t *testing.T) {
 func TestRunTeamworkShowsPlanBeforeExecutionApproval(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	workspace := t.TempDir()
 	model := &teamworkExecutionModel{plan: threeIndependentTasksPlan()}

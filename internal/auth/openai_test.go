@@ -2,13 +2,14 @@ package auth
 
 import (
 	"bytes"
-	"errors"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 func TestOpenAILogoutPreservesDynamicClientRegistration(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 
 	manager := &OpenAIManager{}
@@ -54,6 +56,7 @@ func TestOpenAILogoutPreservesDynamicClientRegistration(t *testing.T) {
 func TestOpenAILoadOrNewAllowsFirstSignIn(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	manager := &OpenAIManager{}
 	credentials, err := manager.loadOrNew()
@@ -95,6 +98,7 @@ func TestNormalizeLegacyHostID(t *testing.T) {
 func TestOpenAILoginWithAPIKeyStoresProtectedCredential(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	t.Setenv("OPENAI_API_KEY", "")
 
@@ -120,7 +124,7 @@ func TestOpenAILoginWithAPIKeyStoresProtectedCredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0600 {
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 		t.Fatalf("API-key store mode = %04o, want 0600", info.Mode().Perm())
 	}
 }
@@ -135,6 +139,7 @@ func TestOpenAILoginWithAPIKeyRejectsEmptyInput(t *testing.T) {
 func TestOpenAILogoutRemovesAPIKeyOnlyCredential(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 
 	manager := &OpenAIManager{}
@@ -155,6 +160,7 @@ func TestOpenAILogoutRemovesAPIKeyOnlyCredential(t *testing.T) {
 func TestOpenAIIdentityOnlyLoginDoesNotAuthorizeInference(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 
 	manager := &OpenAIManager{}
@@ -241,6 +247,7 @@ func TestHasChatGPTPlanScopesRequiresBothPermissions(t *testing.T) {
 func TestOpenAIPlanGrantReturnsAccessToken(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 
 	manager := &OpenAIManager{}

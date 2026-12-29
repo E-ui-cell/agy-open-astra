@@ -1,6 +1,20 @@
 # Local verification checklist for this branch
 
-Run these checks locally before considering the review checklist complete. Record the Go version, exact command, and result in `28-12-2026-review.md`. **Do not trigger GitHub Actions or other CI workflows.** Use a Go 1.20 toolchain for compatibility checks; do not claim a check passed unless it actually ran.
+Run these checks only in a disposable test profile, never against the developer's normal profile. Record the Go version, exact command, and result in `28-12-2026-review.md`. **Do not trigger GitHub Actions or other CI workflows.** Use a Go 1.20 toolchain for compatibility checks; do not claim a check passed unless it actually ran. OAuth token-file tests have been removed. Remaining tests that override `HOME` also override Windows `USERPROFILE`; the legacy config-path test checks that writes stay inside its temporary home.
+
+On Windows PowerShell, establish an isolated profile in the same shell before running Go commands:
+
+```powershell
+$testHome = Join-Path $env:TEMP 'agy-open-test-profile'
+New-Item -ItemType Directory -Force $testHome | Out-Null
+$env:HOME = $testHome
+$env:USERPROFILE = $testHome
+$env:APPDATA = Join-Path $testHome 'AppData\Roaming'
+$env:LOCALAPPDATA = Join-Path $testHome 'AppData\Local'
+$env:XDG_CONFIG_HOME = Join-Path $testHome '.config'
+```
+
+Do not proceed if those environment variables do not point into the disposable directory.
 
 ## 1. Format and inspect
 

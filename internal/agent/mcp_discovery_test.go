@@ -319,6 +319,7 @@ func TestRunContextDoesNotRepeatMCPToolsListOnEveryChatTurn(t *testing.T) {
 func TestUpdateConfigGlobalMCPOffStopsConnectedServer(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 
 	cfg, err := config.Load()
