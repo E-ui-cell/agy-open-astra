@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Linux ARMv7 binary for Termux
+    name: Build Android armeabi-v7a binary for Termux
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
@@ -21,26 +21,34 @@ jobs:
           cache: true
           cache-dependency-path: go.sum
 
-      - name: Build ARMv7 binary
+      - name: Set up Android NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "ndk;26.3.11579264"
+
+      - name: Build Android armeabi-v7a executable
         env:
-          CGO_ENABLED: "0"
-          GOOS: linux
+          GOOS: android
           GOARCH: arm
           GOARM: "7"
+          CGO_ENABLED: "1"
         run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/26.3.11579264"
+          export CC="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi21-clang"
+          test -x "$CC"
           mkdir -p dist
           go build -mod=readonly -trimpath -ldflags="-s -w" \
-            -o dist/agy-termux-armv7 ./cmd/agy
-          sha256sum dist/agy-termux-armv7 > dist/agy-termux-armv7.sha256
-          file dist/agy-termux-armv7
-          cat dist/agy-termux-armv7.sha256
+            -o dist/agy-termux-armeabi-v7a ./cmd/agy
+          file dist/agy-termux-armeabi-v7a
+          sha256sum dist/agy-termux-armeabi-v7a > dist/agy-termux-armeabi-v7a.sha256
+          cat dist/agy-termux-armeabi-v7a.sha256
 
       - name: Upload Termux binary
         uses: actions/upload-artifact@v4
         with:
-          name: agy-termux-armv7
+          name: agy-termux-armeabi-v7a
           path: |
-            dist/agy-termux-armv7
-            dist/agy-termux-armv7.sha256
+            dist/agy-termux-armeabi-v7a
+            dist/agy-termux-armeabi-v7a.sha256
           if-no-files-found: error
           retention-days: 30
