@@ -1,0 +1,2 @@
+c7a0383d78e1f69ec0615842b7af8a0deda5242526d86f38dfadc4f641a1a1e2  dist-phone/agy-termux-arm64
+759c2783d5e2fa354559c62a443333aec56ebaa149d47a132ce070906dbdf912  dist-phone/agy-termux-armeabi-v7a
