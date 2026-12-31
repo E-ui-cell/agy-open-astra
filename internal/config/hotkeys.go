@@ -24,7 +24,8 @@ var defaultHotkeys = map[string]string{
 	"transpose": "CTRL-T",
 	"externalEditor": "CTRL-G",
 	"paste": "CTRL-V",
-	"openShell": "CTRL-O",
+	"openShell": "ALT-S",
+	"toggleDetails": "CTRL-O",
 	"toggleTrajectory": "ALT-O",
 	"showDiff": "CTRL-R",
 	"toggleMouse": "CTRL-S",
@@ -65,6 +66,7 @@ var hotkeyEvents = map[string]string{
 	"externalEditor": "CTRL-G",
 	"paste": "CTRL-V",
 	"openShell": "CTRL-O",
+	"toggleDetails": "TOGGLE-DETAILS",
 	"toggleTrajectory": "ALT-O",
 	"showDiff": "CTRL-R",
 	"toggleMouse": "CTRL-S",
@@ -98,6 +100,12 @@ func EffectiveHotkeys(cfg Config) map[string]string {
 	out := DefaultHotkeys()
 	for action, key := range cfg.Hotkeys {
 		out[action] = key
+	}
+	// Migrate saved pre-folding configurations: Ctrl+O used to open a shell,
+	// but is now the standard fold/unfold key. Avoid an ambiguous binding while
+	// preserving the shell shortcut on its new default key.
+	if strings.EqualFold(strings.TrimSpace(out["openShell"]), "CTRL-O") {
+		out["openShell"] = DefaultHotkeys()["openShell"]
 	}
 	return out
 }

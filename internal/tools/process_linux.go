@@ -8,6 +8,25 @@ import (
 	"syscall"
 )
 
+// trackedProcess is only enhanced on Windows (Job Objects); other platforms
+// rely on process groups.
+type trackedProcess struct{}
+
+func startTrackedCommand(makeCmd func() (*exec.Cmd, error)) (*exec.Cmd, *trackedProcess, error) {
+	cmd, err := makeCmd()
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, nil, err
+	}
+	return cmd, &trackedProcess{}, nil
+}
+
+func (t *trackedProcess) KillTree() {}
+
+func (t *trackedProcess) Close() {}
+
 // isolateNonInteractiveCommand prevents pipe-captured shell commands from
 // inheriting AGY's controlling terminal. It also gives each command its own
 // process group so cancellation can stop shell descendants, not only the

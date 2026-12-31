@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/AmrUser-48/agy-open/internal/auth"
 	"github.com/AmrUser-48/agy-open/internal/gemini"
 	tokenusage "github.com/AmrUser-48/agy-open/internal/usage"
 )
@@ -24,10 +25,10 @@ type TokenSource interface {
 }
 
 type Client struct {
-	Model  string
-	Key    string
-	Tokens TokenSource
-	HTTP   *http.Client
+	Model      string
+	Key        string
+	Tokens     TokenSource
+	HTTP       *http.Client
 	apiKeyOnly bool
 
 	// reasoningUnsupported remembers models that reject reasoning.effort.
@@ -57,11 +58,14 @@ func newClient(model, apiKey string, tokens TokenSource, apiKeyOnly bool) (*Clie
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConns = 16
 	transport.MaxIdleConnsPerHost = 8
+	// Honor the Windows system proxy (and AGY_* proxy overrides) instead of
+	// bypassing it on corporate networks.
+	transport.Proxy = auth.ProxyForRequest
 	return &Client{
-		Model: strings.TrimSpace(model),
-		Key: apiKey,
-		Tokens: tokens,
-		HTTP: &http.Client{Timeout: 0, Transport: transport},
+		Model:      strings.TrimSpace(model),
+		Key:        apiKey,
+		Tokens:     tokens,
+		HTTP:       &http.Client{Timeout: 0, Transport: transport},
 		apiKeyOnly: apiKeyOnly,
 	}, nil
 }
@@ -269,7 +273,11 @@ func (c *Client) generateStreamRequest(ctx context.Context, token string, payloa
 				return gemini.Content{}, decodeErr
 			}
 			if result.Usage != nil {
-				result.Usage.Provider = "openai"
+				if c.apiKeyOnly {
+					result.Usage.Provider = "openai-api"
+				} else {
+					result.Usage.Provider = "openai"
+				}
 				if result.Usage.Model == "" {
 					result.Usage.Model = c.Model
 				}
@@ -364,11 +372,11 @@ func (c *Client) ListModelOptions(ctx context.Context) ([]gemini.ModelOption, er
 			continue
 		}
 		options = append(options, gemini.ModelOption{
-			ID: item.Slug,
-			DisplayName: item.DisplayName,
+			ID:               item.Slug,
+			DisplayName:      item.DisplayName,
 			SupportedEfforts: item.SupportedReasoningEfforts,
-			DefaultEffort: item.DefaultReasoningEffort,
-			ReasoningKnown: item.SupportedReasoningEfforts != nil || item.DefaultReasoningEffort != "",
+			DefaultEffort:    item.DefaultReasoningEffort,
+			ReasoningKnown:   item.SupportedReasoningEfforts != nil || item.DefaultReasoningEffort != "",
 		})
 	}
 	// Standard OpenAI API keys receive the /v1/models "data" envelope;
@@ -485,7 +493,9 @@ func buildRequestWithReasoningPolicy(model string, request gemini.Request, stric
 		payload["parallel_tool_calls"] = false
 	}
 	if request.GenerationConfig != nil {
-		if temperature, ok := request.GenerationConfig["temperature"]; ok { payload["temperature"] = temperature }
+		if temperature, ok := request.GenerationConfig["temperature"]; ok {
+			payload["temperature"] = temperature
+		}
 		if thinking, ok := request.GenerationConfig["thinkingConfig"].(map[string]any); ok {
 			if level, ok := thinking["thinkingLevel"].(string); ok {
 				level = strings.ToLower(strings.TrimSpace(level))
@@ -518,17 +528,27 @@ func responsesInput(contents []gemini.Content) []any {
 				role = "assistant"
 			}
 			input = append(input, map[string]any{
-				"role": role,
+				"role":    role,
 				"content": text,
 			})
 		}
 		for _, part := range content.Parts {
+			if part.InlineData != nil {
+				// Multimodal input item: the Responses API accepts data URLs
+				// in input_image parts.
+				input = append(input, map[string]any{
+					"role": "user",
+					"content": []map[string]any{
+						{"type": "input_image", "image_url": part.InlineData.DataURL()},
+					},
+				})
+			}
 			if part.FunctionCall != nil {
 				args, _ := json.Marshal(part.FunctionCall.Args)
 				input = append(input, map[string]any{
-					"type": "function_call",
-					"call_id": part.FunctionCall.ID,
-					"name": part.FunctionCall.Name,
+					"type":      "function_call",
+					"call_id":   part.FunctionCall.ID,
+					"name":      part.FunctionCall.Name,
 					"arguments": string(args),
 				})
 			}
@@ -545,9 +565,9 @@ func responsesInput(contents []gemini.Content) []any {
 					text = string(raw)
 				}
 				input = append(input, map[string]any{
-					"type": "function_call_output",
+					"type":    "function_call_output",
 					"call_id": part.FunctionResponse.ID,
-					"output": text,
+					"output":  text,
 				})
 			}
 		}
@@ -587,11 +607,11 @@ func responsesTools(groups []map[string]any) []any {
 
 func responseTool(name, description string, parameters map[string]any) map[string]any {
 	return map[string]any{
-		"type": "function",
-		"name": name,
+		"type":        "function",
+		"name":        name,
 		"description": description,
-		"parameters": parameters,
-		"strict": false,
+		"parameters":  parameters,
+		"strict":      false,
 	}
 }
 
@@ -607,13 +627,13 @@ func contentText(parts []gemini.Part) string {
 
 func decodeResponse(raw json.RawMessage) (gemini.Content, error) {
 	var response struct {
-		Status string `json:"status"`
-		Model string `json:"model"`
-		Usage map[string]any `json:"usage"`
+		Status string         `json:"status"`
+		Model  string         `json:"model"`
+		Usage  map[string]any `json:"usage"`
 		Output []struct {
-			Type      string `json:"type"`
-			Role      string `json:"role"`
-			Content   []struct {
+			Type    string `json:"type"`
+			Role    string `json:"role"`
+			Content []struct {
 				Type string `json:"type"`
 				Text string `json:"text"`
 			} `json:"content"`
@@ -623,7 +643,7 @@ func decodeResponse(raw json.RawMessage) (gemini.Content, error) {
 		} `json:"output"`
 		Error struct {
 			Message string `json:"message"`
-			Code string `json:"code"`
+			Code    string `json:"code"`
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(raw, &response); err != nil {
@@ -664,10 +684,10 @@ func decodeAPIError(raw json.RawMessage) string {
 	}
 	var details struct {
 		Message string `json:"message"`
-		Code string `json:"code"`
-		Error struct {
+		Code    string `json:"code"`
+		Error   struct {
 			Message string `json:"message"`
-			Code string `json:"code"`
+			Code    string `json:"code"`
 		} `json:"error"`
 	}
 	if json.Unmarshal(raw, &details) == nil {
@@ -692,4 +712,3 @@ func decodeAPIError(raw json.RawMessage) string {
 	}
 	return strings.TrimSpace(string(raw))
 }
-

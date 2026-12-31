@@ -10,6 +10,7 @@ import (
 func TestRecentPrompts(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	dir := filepath.Join(home, ".agy", "history")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)

@@ -356,7 +356,7 @@ Status: **implemented; CI verified**.
   - Google AI Studio/Gemini Interactions API top-level `usage`.
 - Provider counters travel on `gemini.Content.Usage`, which is excluded from request JSON. They are stored as dedicated `provider_usage` history rows, not appended to `chatMessages` or model context. `session.LoadRecent` excludes those accounting rows from transcript views, while `LoadProviderUsage` scans the complete original session archive (plain, gzip, or zstd) to restore totals on resume.
 - A marker is persisted for every successful model response, including responses with no usage object. This keeps the latest response indicator accurate. Session totals include every completed response while maintaining per-field sample counts, so incomplete provider reporting is explicit instead of being silently treated as zero.
-- `/usage` displays the latest provider-reported counters and session totals. `/quota` and `/credits` remain separate account-quota information commands.
+- `/usage` displays the latest provider-reported counters and session totals.
 - Regression tests cover provider field mapping, reported-zero vs missing counters, partial totals, streamed Groq usage and unsupported-option fallback, OpenRouter usage without an opt-in field, Gemini standard/SSE/Live, OpenAI Responses, AI Studio Interactions, and history restore for plain/gzip/zstd sessions.
 - This is usage returned by provider APIs, not byte-derived estimates. It does not claim that every provider/model will return a usage object for every successful request. Live verification with the configured accounts remains outstanding.
 - No changes to provider identities, MCP execution/permissions, raw AI Studio step replay, canonical model history, session compression settings, or `maxTurns=500`.
@@ -405,3 +405,38 @@ Status: **implemented; CI verified**.
 
 - Commit [7da5579](https://github.com/AmrUser-48/agy-open/commit/7da5579f6d86e45e33e89db4efeb2e03bd87db81) adds a test that starts a real helper subprocess, disables the global MCP switch through `Agent.UpdateConfig`, and verifies the connected tool cache/statuses are cleared and both MCP discovery and remote calls are rejected.
 - CI run [#2089](https://github.com/AmrUser-48/agy-open/actions/runs/44018104663) passed all jobs, including `go test ./...`, `go vet ./...`, formatting, shell/completion checks and static Linux amd64 build.
+
+## Image inspection
+
+The `read_graphics` tool loads a workspace image (PNG, JPEG, GIF, WebP or BMP,
+up to 8 MiB), reports its format and dimensions, and attaches it to the
+conversation as an inline image for visual inspection. Supported on Gemini
+providers and OpenAI-compatible endpoints (including Groq, NVIDIA and
+OpenRouter) and the OpenAI Responses API; AI Studio shows a note instead.
+Older images are dropped from later requests (the three most recent stay
+attached) so long sessions do not grow every payload.
+
+## Video inspection
+
+The `read_video` tool reads a workspace video (MP4, MOV, MKV, WebM, AVI, WMV,
+FLV, TS, MPEG, 3GP — detected by container magic bytes with an extension
+fallback) by extracting evenly spaced, downscaled JPEG frames with
+`ffmpeg`/`ffprobe` from `PATH` and attaching them like `read_graphics` output.
+The video bytes never enter the conversation; only the frames do.
+
+- Frames default to 3 and can be requested with `frames` (1–6); the width is
+  capped at 1280 pixels so payloads stay small.
+- When the container reports no duration (live/raw streams), fixed early
+  offsets are used instead of refusing the read.
+- Without ffmpeg/ffprobe on `PATH` the tool explains the requirement. On
+  Windows 7, use an ffmpeg 4.4.x-era static build (for example a gyan.dev
+  archive) and keep `ffmpeg.exe`/`ffprobe.exe` on `PATH`.
+
+## Vision-capability metadata
+
+Model catalogues now carry an image-input flag: NVIDIA `-vl`/`vision`
+variants, Groq's Llama 4 models, and OpenRouter's `input_modalities` are
+recognised, and vision models are tagged in the model picker (`· vision`) and
+the web UI. When the active model is known to be text-only and a tool attaches
+an image, Agy emits a visible warning that the provider may ignore or reject
+the image, and suggests a vision variant via `/model`.

@@ -165,7 +165,9 @@ func TestProviderUsagePersistenceFailureDoesNotLoseInMemoryCounters(t *testing.T
 }
 
 func TestNewSessionResetsProviderUsageSummary(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testHome := t.TempDir()
+	t.Setenv("HOME", testHome)
+	t.Setenv("USERPROFILE", testHome)
 	history := session.Open(filepath.Join(t.TempDir(), "previous-session.jsonl"), "none")
 	previousPath := history.Path()
 	agent := &Agent{

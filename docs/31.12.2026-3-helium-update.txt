@@ -1,0 +1,398 @@
+
+### Items Confirmed Broken in the Archive
+- **Missing module manifests:** `go.sum` and `go.windows7.sum` exist; `go.mod` and `go.windows7.mod` are missing.
+- **Hard compile errors:**
+  1. `internal/tools/process_linux.go` and `internal/tools/process_other.go`: `startTrackedCommand` declares 3 return values `(*exec.Cmd, *trackedProcess, error)` but returns 2 values (`nil, err` / `&trackedProcess{}, nil`).
+  2. `internal/tui/isatty_other.go`: calls `os.Stdin.Mode()`, which does not exist on `*os.File`.
+- **Stray file, UTF-8 BOMs, CP1251 mojibake, broken `gofmt`, and `\\n`:**
+  - Stray `gemcode_1.markdown` (with BOM) at repo root.
+  - **18 `.go` files** start with a UTF-8 BOM (`\xEF\xBB\xBF`): `internal/agent/{agent,teamwork}.go`, `internal/gemini/aistudio.go`, `internal/mcp/server.go`, `internal/session/session.go`, `internal/tools/{process_linux,process_other,process_windows,replace_other,replace_windows,tools,workspace_policy_other,workspace_policy_windows}.go`, `internal/tui/{ansi_wrap,isatty_other,isatty_windows,terminal_output_windows,tui}.go`.
+  - CP1251 mojibake (`в†’`, `вЂє`, `в”Ђ`, `вњ“`, `вњ—`, `В·`, `вЂ¦`, etc.) corrupts `internal/agent/agent.go`, `internal/agent/teamwork.go`, and `internal/tui/tui.go` (breaking prompt rendering and tests like `line_key_test.go`, `navigation_test.go`, and `render_test.go`).
+  - `internal/agent/agent.go:RunPrompt` (`/teamwork-recover`) emits literal `\\n`.
+  - `teamwork.go` has unsorted imports (`"runtime"` before `"bytes"`); `process_windows.go` and `terminal_output_windows.go` fail `gofmt`.
+- **AI Studio regression (`internal/gemini/aistudio.go`):** `buildAIStudioTools` dropped `functionDeclarations` conversion completely (breaking all AGY tool calls on `ai-studio`), `buildPayload` serializes `"tools": null` when empty, and `aistudio_test.go` still asserts the old auto-injected 3-tool behavior.
+- **MCP `2026-07-28` (`internal/mcp/{server,client}.go`):** `ttlMs`/`cacheScope` were placed inside each tool object instead of at the top level of `server/discover` and modern `tools/list` results, leaking them into legacy `tools/list`; `tools/list` is unsorted; `client.go` hardcodes `"0.8.7"` instead of `"8.3"` and sends `cmd.Stderr = os.Stderr`.
+- **Win7 console & runtime defects:**
+  - `internal/tui/terminal_output_windows.go`: `unsafePointer`/`unsafePointerCursor` violate Go `unsafe.Pointer` Rule 4; `info()` and `installWindowsConsoleOutput` call `winKernel32.NewProc(...)` per call; `splitUTF16Chunks` lacks a `< 2` guard; `setSGR` toggles reverse video on both `7` and `27` and masks `0x88` (dropping intensity swap); `fillLine`/`fillRect` ignore reverse video; `cursorBuffer` underflows `uint16(-1)` when `v.Size` is `0`; `clearScreen(3)` falls into `default:` and wipes display; `CSI s`/`CSI u` saves viewport-relative coords causing 1-row drift when `\r\n` scrolls `v.Window.Top`; `?1049h` wipes the primary screen without restoring on `?1049l`.
+  - `internal/tui/terminal_input_windows.go`: `Shift+Enter`/`Ctrl+Enter` set `isPasteChar = true`; burst loop breaks only inner repeat loop and frames `"hi\r"` (`len >= 8` or any newline) as paste; `Close()` waits 1s unconditionally and can close handles while `Read()` runs (note `Read()` is called per keystroke, not once for the session).
+  - `internal/tui/tui.go` + `ansi_wrap.go`: `ansi_wrap.go` is unused (`renderVisualMessage` never wraps long `"agent"`/`"agent-stream"`/`"tool-output"` lines, causing fullscreen scroll/jump on Win7); `render()` erases rows (`\x1b[2K`) *before* painting, writes column `cols` (triggering Win7 ConHost double-newline autowrap), lacks `\x1b[?25l` and line diffing, double-draws under overlays, doesn't throttle `"line"` streaming, redraws on buffered `thought` deltas and twice on `done`, clears `visualCacheValid` on `done`, leaves `readEscape` missing `ALT-S` (`openShell`), has the `stripANSI` `IndexAny(s[osc:], ...) == 0` OSC bug, wrong `CTRL-W` spaces in model picker, missing `"groq"` in `authLabel`, mismatched approval hint, `openShell` missing `/d` on configured `"cmd"`, and `resubmitPendingSteering` / `printPrompt()` collision in `handleLineEvent`.
+  - `internal/tools/process_windows.go` + `tools.go`: `startCommandInJob` reuses `*exec.Cmd` and retries on all errors; `collectBoundedCommand` lacks a `makeCmd` factory; dead `winResumeThread`; `restrictedShell` uses `cmd.Dir = w.Root` instead of `w.workspaceRoot()`, injects `/bin/false`, and omits Windows `splitCommand`/`RequiresShellMutationApproval`/lifecycle rules; `shell_detect_windows.go` joins empty `ProgramFiles` into relative `"Git\bin\bash.exe"`; `shell_command_windows.go` lacks `try/catch`, `$OutputEncoding`, and `#requires`/`param(` guard.
+  - `internal/tools/replace_{windows,other}.go` are unused; atomic writes are unwired across `edit_atomic.go`, `tools.go`, `config.go`, `auth/{apikey,oauth,openai}.go`, and `scheduler.go`.
+  - `internal/auth/apikey.go:readLocked` checks `Perm()&0077 != 0` on Windows (always `0666`/`0444`, calling `os.Chmod` on every read).
+  - `internal/agent/agent.go`: `usesInteractionsAPI` includes `"gemini-api"`, `read_tool_output` returns the 512-byte overlap margins and advances `NextOffset` past them, `RunContext` calls `history.Add(provider_steps)` outside `persistActivityForRun`, `Agent.Config()` shallow-copies maps/slices, `a.model`/`a.cfg`/`a.eventSink`/`a.textSink` lack synchronization, and `resumeEntry` doesn't stop active runs first.
+  - `internal/agent/teamwork.go`: enables Bubblewrap on Windows, clears `ReadOnlyWorkspace` when `!needsSandbox`, calls blocking `Confirm` instead of `ConfirmContext`, uses case-sensitive `filepath.Rel`, and doesn't fall back on unprivileged `os.Symlink`.
+  - `internal/server/server.go`: misses `chatMu` on session/settings mutations; misses `background: var(--surface);` fallback before `color-mix()` (unsupported in Chrome 109) and uses `color-mix()` in `applyColorPreview()` JS; drops `thought` SSE events; uses wrong CSS class `scheduler-task-row`; omits `"other"` in `DisabledToolGroups`; lacks `defer` sink clear, blocking critical SSE sends, `ReadHeaderTimeout`, `Host` validation, CSRF on `/plain`, and unified sidebar error handling.
+  - Broken tests: `inline_image_test.go:30` panics on `messages[1]`, `terminal_input_test.go` lacks `//go:build linux`, `roles_test.go:25` fails `Perm()&0077` on Windows, `instructions_test.go` & `teamwork_test.go` fail on non-admin `os.Symlink` and 8.3 short paths, and ~11 POSIX shell fixtures in `agent_test.go`, `tools_test.go`, `scheduler_test.go` fail on stock Windows.
+
+### Stale Claims in `31.12.2026-2-helium-update.txt` / `a.txt` Already Fixed in This Archive (Do NOT Re-break)
+1. **`Agent.SessionID()`, `session.Store.mu`, and `Agent.Clear()` `steerQueue`:** Already fixed in `agent.go` (`a.history.ID()`, `a.steerQueue = nil`) and `session.go` (`mu sync.Mutex`). Only nil-receiver guards on `Store`, `TrimSuffix(..., ".jsonl")`, `resumeEntry` locking, and `provider_steps` persist helper remain.
+2. **`clipboard_windows.go` owner & `pointerFromHandle`:** Already uses `GetConsoleWindow()` and `pointerFromHandle` (to pass `go vet -unsafeptr`). Keep `pointerFromHandle`; only allow `OpenClipboard(0)` fallback in `readClipboard` (never `writeClipboard`) and normalize lone `\r` before `\n -> \r\n`.
+3. **`config_test.go` & `roles_test.go:166,242` & `apikey_test.go`:** `isolateSettingsHome` already sets `USERPROFILE`, `TestMalformedSettingsReturnsErrorAndPreservesFile` already checks `strconv.Quote(path())`, and `roles_test.go:166,242` already use `os.TempDir()` and `runtime.GOOS != "windows"`. Only `roles_test.go:25` (`TestLoadSeedsDefaultRoles`) is still unguarded on Windows.
+4. **`local min`/`max` in `internal/tui`:** Package-local `min`/`max` already exist in `tui.go:2623-2637`. Keep them; do not use `min`/`max` in other packages.
+
+---
+
+## Hard Rules for the Coding Agent
+
+1. **Go 1.20.x & Windows 7 compatibility:** Go 1.20 is the final Go release supporting Windows 7. Never use Go 1.21+ stdlib packages (`slices`, `maps`, `cmp`, `log/slog`), `for range N`, or `min`/`max`/`clear` builtins (note: `internal/tui` defines package-local `min`/`max`; other packages do not). Never rely on Windows 10+ APIs; `ENABLE_VIRTUAL_TERMINAL_PROCESSING` is optional only.
+2. **No `auth` ↔ `tools` import cycle:** Put shared atomic replacement, Windows path containment, child-window hiding, and UTF-8 truncation helpers into a zero-internal-dependency leaf package `internal/fsutil`.
+3. **UTF-8 without BOM, LF line endings:** Never use PowerShell 5.1 `Get-Content`/`Set-Content` without explicit UTF-8 no-BOM encoding.
+4. **Preserve `renderMarkdownLines()` line invariance:** `TestMarkdownRendererPreservesSourceLinesAndOrder` and `TestToolOutputIsNotMarkdownRenderedOrWrapped` require exact line count/order preservation in `markdown.go`. Do all fullscreen wrapping in `UI.renderVisualMessage`.
+5. **Isolated testing & no CI triggers:** Always isolate `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, and `XDG_CONFIG_HOME` to a disposable directory per `Agents.md`. Do not modify `.github/workflows/*.yml` or trigger CI.
+6. **Two-stage delivery:** Complete **Track 1 (Emergency Stabilization & Bug Fixes)** and pass the **Mandatory Verification Gate** before starting **Track 2 (P1 Architectural Follow-Ups in separate PRs)**.
+
+---
+
+# Track 1 — Emergency Stabilization & Bug-Fix Jobs
+
+## PHASE 0 — Unblock Compilation, Encoding, and Module Baseline
+
+### JOB-00: Restore `go.mod` / `go.windows7.mod` and verify Go 1.20 graph
+- **Files:** `go.mod` (create), `go.windows7.mod` (create); verify against `go.sum`, `go.windows7.sum`.
+- **Actions:**
+  1. Recreate both files declaring `module github.com/AmrUser-48/agy-open` and `go 1.20`, matching the exact versions in `go.sum` / `go.windows7.sum`:
+     - Direct: `github.com/alecthomas/chroma/v2 v2.15.0`, `github.com/klauspost/compress v1.17.9`, `golang.org/x/oauth2 v0.24.0`, `golang.org/x/sys v0.28.0`.
+     - Indirect: `cloud.google.com/go/compute/metadata v0.3.0`, `github.com/dlclark/regexp2 v1.11.4` (plus test indirects via `go mod tidy` if needed; do not import `golang.org/x/term`).
+  2. Verify `go mod verify` succeeds under Go 1.20.x.
+
+### JOB-01: Delete stray file, strip all UTF-8 BOMs, repair CP1251 mojibake, fix `\\n`, and run `gofmt`
+- **Actions:**
+  1. Delete `gemcode_1.markdown` from the repository root.
+  2. Strip leading UTF-8 BOM (`\xEF\xBB\xBF`) from all **18** `.go` files (and verify zero BOMs anywhere in `*.go`):
+     `internal/agent/{agent,teamwork}.go`, `internal/gemini/aistudio.go`, `internal/mcp/server.go`, `internal/session/session.go`, `internal/tools/{process_linux,process_other,process_windows,replace_other,replace_windows,tools,workspace_policy_other,workspace_policy_windows}.go`, `internal/tui/{ansi_wrap,isatty_other,isatty_windows,terminal_output_windows,tui}.go`.
+  3. Restore all CP1251-corrupted UTF-8 sequences in `internal/agent/agent.go`, `internal/agent/teamwork.go`, and `internal/tui/tui.go` (`›`, `─`, `┌`, `┐`, `└`, `┘`, `✓`, `✗`, `⚑`, `▸`, `·`, `–`, `—`, `…`, `→`, `↵`, `↳`, `•`, `↑`, `↓`, `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`).
+  4. In `internal/agent/agent.go:RunPrompt` (`/teamwork-recover`), replace literal `\\n` with `\n`.
+  5. Fix unsorted imports in `internal/agent/teamwork.go`, remove stray blank lines in `internal/tui/terminal_output_windows.go`, and run `gofmt -w .`.
+
+### JOB-02: Fix hard compile errors & TTY/headless console handling (`process_{linux,other}.go`, `isatty_*.go`, `cmd/agy/tty_*.go`)
+- **Files:** `internal/tools/process_linux.go`, `internal/tools/process_other.go`, `internal/tui/isatty_linux.go` (new), `internal/tui/isatty_bsd.go` (new), `internal/tui/isatty_other.go`, `cmd/agy/tty_windows.go` (new), `cmd/agy/tty_linux.go` (new), `cmd/agy/tty_other.go` (new), `cmd/agy/main.go`.
+- **Actions:**
+  1. Fix `startTrackedCommand` in `process_linux.go` and `process_other.go`:
+     ```go
+     func startTrackedCommand(makeCmd func() *exec.Cmd) (*exec.Cmd, *trackedProcess, error) {
+     	cmd := makeCmd()
+     	if err := cmd.Start(); err != nil {
+     		return nil, nil, err
+     	}
+     	return cmd, &trackedProcess{}, nil
+     }
+     ```
+  2. Replace broken `os.Stdin.Mode()` in `internal/tui/isatty_other.go`:
+     - `isatty_linux.go` (`//go:build linux`): `_, err := unix.IoctlGetTermios(int(os.Stdin.Fd()), unix.TCGETS); return err == nil` (rejects `/dev/null`).
+     - `isatty_bsd.go` (`//go:build darwin || freebsd || openbsd || netbsd || dragonfly`): same using `unix.TIOCGETA`.
+     - `isatty_other.go` (`//go:build !windows && !linux && !darwin && !freebsd && !openbsd && !netbsd && !dragonfly`): `info, err := os.Stdin.Stat(); return err == nil && (info.Mode()&os.ModeCharDevice) != 0`.
+  3. Fix `cmd/agy/main.go:isTerminalWriter` (`NUL` on Windows and `/dev/null` on Linux report `os.ModeCharDevice`):
+     - `tty_windows.go`: `isTerminalWriter` checks `windows.GetConsoleMode(windows.Handle(file.Fd()), &mode) == nil`; add `supportsHeadlessVT(writer io.Writer) bool` that checks if `writer` is a real console `*os.File`, probes `SetConsoleMode(handle, mode|windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING)` and restores original `mode` on exit/failure (returning `false` for non-`*os.File` test buffers like `bytes.Buffer`).
+     - `tty_linux.go` / `tty_other.go`: `TCGETS` / `Stat()`.
+     - When a Windows `*os.File` console lacks VT support (Windows 7 ConHost), replace `\r\x1b[2K` and Braille/Unicode arrows (`⠋..⠏`, `↑`, `↓`) in `startHeadlessSpinner`, `renderHeadlessSpinner`, and `writeHeadlessStatusline` with ASCII (`|`, `/`, `-`, `\`, `in`, `out`, `\r` + space padding). Keep non-`*os.File` test writers deterministic so existing `cmd/agy/main_test.go` assertions pass unchanged.
+
+### JOB-03: Repair `internal/gemini/aistudio.go` function calling & align tests/docs
+- **Files:** `internal/gemini/aistudio.go`, `internal/gemini/aistudio_test.go`, `internal/agent/agent.go`, `internal/config/config.go`, `wiki/Providers-and-Authentication.md`.
+- **Actions:**
+  1. Restore `functionDeclarations` conversion in `buildAIStudioTools` (handling both `[]FunctionDeclaration` and `[]any`, applying `cleanGeminiSchema` to `parameters`, and emitting `{"type": "function", "name": ..., "description": ..., "parameters": ...}` per Gemini Interactions API spec), while emitting `{"type": "google_search"}`, `{"type": "code_execution"}`, and `{"type": "url_context"}` **only** when explicitly present in `groups`:
+     ```go
+     func buildAIStudioTools(groups []map[string]any) []map[string]any {
+     	var out []map[string]any
+     	for _, group := range groups {
+     		if _, ok := group["googleSearch"]; ok {
+     			out = append(out, map[string]any{"type": "google_search"})
+     		}
+     		if _, ok := group["codeExecution"]; ok {
+     			out = append(out, map[string]any{"type": "code_execution"})
+     		}
+     		if _, ok := group["urlContext"]; ok {
+     			out = append(out, map[string]any{"type": "url_context"})
+     		}
+     		raw, ok := group["functionDeclarations"]
+     		if !ok {
+     			continue
+     		}
+     		switch decls := raw.(type) {
+     		case []FunctionDeclaration:
+     			for _, d := range decls {
+     				if strings.TrimSpace(d.Name) == "" {
+     					continue
+     				}
+     				out = append(out, map[string]any{
+     					"type":        "function",
+     					"name":        d.Name,
+     					"description": d.Description,
+     					"parameters":  cleanGeminiSchema(d.Parameters),
+     				})
+     			}
+     		case []any:
+     			for _, item := range decls {
+     				obj, ok := item.(map[string]any)
+     				if !ok {
+     					continue
+     				}
+     				name, _ := obj["name"].(string)
+     				if strings.TrimSpace(name) == "" {
+     					continue
+     				}
+     				desc, _ := obj["description"].(string)
+     				params, _ := obj["parameters"].(map[string]any)
+     				out = append(out, map[string]any{
+     					"type":        "function",
+     					"name":        name,
+     					"description": desc,
+     					"parameters":  cleanGeminiSchema(params),
+     				})
+     			}
+     		}
+     	}
+     	return out
+     }
+     ```
+  2. In `buildPayload`: omit `"tools"` key when `len(tools) == 0` (do not send `"tools": null`).
+  3. In `internal/agent/agent.go`: update `supportsNativeGoogleSearch` and `requestTools` so `"ai-studio"` supports `config.SearchModeGoogle` and injects `{"googleSearch": map[string]any{}}` only when `a.searchMode() == config.SearchModeGoogle`.
+  4. Update `internal/gemini/aistudio_test.go`: assert `buildAIStudioTools(nil)` returns empty slice, `{"googleSearch": ...}` maps to `{"type": "google_search"}`, `functionDeclarations` maps to `{"type": "function", ...}` with cleaned schemas, and `"tools"` is omitted when empty.
+  5. Sync comments/docs (`internal/config/config.go:397`, `wiki/Providers-and-Authentication.md`) to state that only `ai-studio` uses Interactions while `gemini-api` uses `generateContent`, and `ai-studio` enables `google_search` only when configured.
+
+### JOB-04: Fix MCP `2026-07-28` cache fields, legacy leak, deterministic sorting, and version
+- **Files:** `internal/mcp/server.go`, `internal/mcp/client.go`, `internal/mcp/mcp_test.go`.
+- **Actions:**
+  1. Define `const ProtocolClientVersion = "8.3"` in `internal/mcp` and replace `"0.8.7"` in `client.go` (`requestMeta`, `initializeLegacy`) and `"8.3"` literals in `server.go`.
+  2. In `server.go`:
+     - Remove `"ttlMs"` and `"cacheScope"` from individual tool objects inside `toolList`.
+     - Sort `toolList` deterministically by `name`.
+     - Add `"ttlMs": 0, "cacheScope": "private"` at the **top level** of `server/discover` and non-legacy `tools/list` results only (leave legacy `tools/list` without `ttlMs`/`cacheScope`).
+  3. Update `internal/mcp/mcp_test.go` (`TestServerSupportsModernProtocol`, `TestServerSupportsLegacyInitialize`) to verify result-level `ttlMs`/`cacheScope` on modern `server/discover` and `tools/list`, deterministic tool ordering, absence inside `tools[0]`, and absence in legacy `tools/list`.
+
+---
+
+## PHASE 1 — Shared FS Leaf Package & P0 Runtime, Race, and Win7 Core Fixes
+
+### JOB-05: Create zero-dep `internal/fsutil` and wire atomic writes, path containment, window hiding, and UTF-8 truncation
+- **New package:** `internal/fsutil/{replace_windows.go,replace_other.go,atomic.go,path_windows.go,path_other.go,proc_windows.go,proc_other.go,utf8.go,fsutil_test.go}`. (Delete unused `internal/tools/replace_windows.go` and `internal/tools/replace_other.go`.)
+- **Actions:**
+  1. `AtomicReplaceFile(src, dst)`: on Windows call `windows.MoveFileEx(fromPtr, toPtr, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)` (without `MOVEFILE_COPY_ALLOWED`), retrying up to 12 times (`15*(attempt+1) ms` backoff) strictly on `windows.ERROR_ACCESS_DENIED` / `windows.ERROR_SHARING_VIOLATION`; `os.Rename` on non-Windows.
+  2. `WriteFileAtomic(dst, data, perm)`: `os.CreateTemp(dir, ".agy-*.tmp")` → `Chmod` (when `runtime.GOOS != "windows"`) → `Write` → `Sync` → `Close` → `AtomicReplaceFile`; skip `dir.Sync()` on Windows (`os.Open(dir).Sync()` returns `Access is denied` on NTFS).
+  3. Wire `WriteFileAtomic` into: `tools/edit_atomic.go`, `tools/tools.go:WriteFileContext`, `config/config.go:Save`, `auth/apikey.go:writeLocked`, `auth/oauth.go:save`, `auth/openai.go:save` (replacing predictable `path + ".tmp"`), and `scheduler/scheduler.go:persistLocked`.
+  4. In `auth/apikey.go:readLocked` and `writeLocked`: guard `info.Mode().Perm()&0077 != 0` and `os.Chmod` checks with `if runtime.GOOS != "windows"` (Windows `os.Stat` reports `0666`/`0444`). If adding Windows DACL hardening for `api-keys.json` / `oauth.json` / `openai-oauth.json`, extract `dacl, _, err := sd.DACL()` from `windows.SecurityDescriptorFromString("D:P(A;;FA;;;" + sid + ")(A;;FA;;;SY)")` before calling `windows.SetNamedSecurityInfo(..., windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)`.
+  5. Wire `fsutil.PathWithinRoot` (case-insensitive via normalized `filepath.Clean` on Windows) into `tools/workspace_policy_*.go`, `agent/teamwork.go`, `scheduler/scheduler.go`, and `tui/completer.go`.
+  6. Wire `fsutil.HideChildWindow(cmd)` (`SysProcAttr{HideWindow: true}` on Windows, preserving existing `CreationFlags`) into `tools/read_video.go`, `agent/teamwork.go` (`runGit`, `runGitInput`), `scheduler/scheduler.go` (`runProgram`), and `mcp/client.go` (`startClient`).
+  7. Wire `fsutil.TruncateUTF8(s, maxBytes)` (and rune count checks where appropriate) into `tools/websearch.go` (also check `utf8.RuneCountInString(query) > 400`), `tools/tools.go:trim`, `agent/instructions.go` (`customPrompt`), `scheduler/scheduler.go:trimOutput`, and `openaicompat/client.go:truncateProviderBody`.
+
+### JOB-06: Fix `*exec.Cmd` factory & Windows Job Object process tracking (`internal/tools/process_windows.go`, `tools.go`)
+- **Actions:**
+  1. Change `tools.go:collectBoundedCommand` signature to accept a factory:
+     ```go
+     func (w *Workspace) collectBoundedCommand(makeCmd func(stdout, stderr io.Writer) *exec.Cmd, ctx context.Context, capture io.Writer) Result
+     ```
+     Update `ShellContextWithCapture` and `restrictedShell` so each attempt builds a fresh `*exec.Cmd`, sets `Stdout`/`Stderr`, calls `isolateNonInteractiveCommand(cmd)`, and returns it.
+  2. Fix `restrictedShell` in `tools.go`:
+     - Use `cmd.Dir = w.workspaceRoot()` (instead of `w.Root`).
+     - Replace Unix-only `"-c", "core.editor=/bin/false"` with a platform helper (`"false"` on Windows, `"/bin/false"` on Unix).
+  3. Refactor `process_windows.go:startTrackedCommand`:
+     - Allocate `job, err := newKillOnCloseJob()`, build `cmd := makeCmd()` with `CREATE_BREAKAWAY_FROM_JOB`, call `cmd.Start()`, and retry with a **fresh** `cmd = makeCmd()` (without breakaway) **only** when `errors.Is(err, windows.ERROR_ACCESS_DENIED)`. Assign `cmd.Process.Pid` to `job` (ignoring `ERROR_ACCESS_DENIED` on Win7 nested jobs). Remove dead `winResumeThread` and `startCommandInJob`.
+     - In `killNonInteractiveCommand`: drop `GenerateConsoleCtrlEvent` when `HideWindow` is true; call `cmd.Process.Kill()` and rely on `tracked.KillTree()`.
+  4. Add Windows unit test verifying the factory is invoked a second time (producing a distinct `*exec.Cmd`) only on `ERROR_ACCESS_DENIED`.
+
+### JOB-07: Fix Win32 console output bridge (`internal/tui/terminal_output_windows.go`)
+- **Actions:**
+  1. **Fix `unsafe.Pointer` Rule 4 & `NewProc` overhead:** Remove `unsafePointer` and `unsafePointerCursor` helpers. Replace per-call `winKernel32.NewProc("GetConsoleMode")` / `"SetConsoleMode"` / `"GetConsoleScreenBufferInfo"` lookups with `windows.GetConsoleMode`, `windows.SetConsoleMode`, `windows.GetConsoleScreenBufferInfo` (from `golang.org/x/sys/windows`), and pass `uintptr(unsafe.Pointer(&v))` directly inside `winSetConsoleCursorInfo.Call(...)`.
+  2. **Fix reverse video, attribute caching, `fillLine`/`fillRect`, and chunking:**
+     - Add `reverse bool`, `lastSetAttr uint16` (initialized to `info.Attributes`), and `lastCR bool` to `windowsConsoleOutput`.
+     - Implement `effectiveAttr()` swapping nibbles `((w.attr & 0x0F) << 4) | ((w.attr & 0xF0) >> 4)` when `w.reverse` is true (preserving `0x08` ↔ `0x80` intensity swap).
+     - In `setSGR`: `case 0: w.reverse = false; w.attr = w.defaultAttr`; `case 7: w.reverse = true`; `case 27: w.reverse = false`. Call `winSetConsoleTextAttribute` only when `w.effectiveAttr() != w.lastSetAttr`. Pass `w.effectiveAttr()` in `fillLine` and `fillRect`.
+     - In `splitUTF16Chunks`: guard `if maxUnits < 2 { maxUnits = 2 }` before splitting. In `flushText`, track `lastCR` across writes so `\r` at the end of write 1 followed by `\n` at the start of write 2 does not emit `\r\r\n`. Keep 8192-unit chunks well within Win7's 64 KiB console heap limit.
+  3. **Fix bounds, `CSI 3J`, `CSI s`/`u`, and `?1049h/l`:**
+     - In `cursorBuffer`: `if v.Size.X <= 0 || v.Size.Y <= 0 { return }` (prevents `uint16(-1)` underflow).
+     - In `clearScreen`: change `default:` to `case 2:` and add `case 3: return`.
+     - **Fix `CSI s` / `CSI u` scroll-desync:** save buffer coordinates `w.savedX = int(v.Cursor.X)`, `w.savedY = int(v.Cursor.Y)` in `case 's'`, and restore via `w.cursorBuffer(w.savedX, w.savedY, v)` in `case 'u'`.
+     - **Keep `?1049h/l` ignored** on the classic Win7 bridge during stabilization (remove the destructive `w.clearScreen(2)` on `?1049h`; defer true `CreateConsoleScreenBuffer` + `SetConsoleActiveScreenBuffer` to a separate PR with panic/`Ctrl+C` restoration).
+  4. Add Windows unit tests in `terminal_output_windows_test.go` for `splitUTF16Chunks` (`maxUnits < 2`, surrogate boundary), `setSGR` idempotency (`7,7`, `27,27`, `0x08` intensity swap), `cursorBuffer` zero-size guard, `clearScreen(3)` no-op, and `CSI s`/`u` scroll stability.
+
+### JOB-08: Fix Windows console input reader (`internal/tui/terminal_input_windows.go`)
+- **Actions:**
+  1. In `decodeSingleKey` `case winVKReturn`: return `isPasteChar = false` for `shiftDown` (`[]byte("\x1b[13;2u"), 0, false`) and `ctrlDown` (`[]byte("\x1b[13;5u"), 0, false`).
+  2. Extract `classifyConsoleBurst` and fix burst handling:
+     - Break the **outer** `burst:` loop immediately when `!okPaste`, preserving `ns` in `trailing []byte` (never discard `Ctrl+C`/arrows/Esc).
+     - Frame as bracketed paste only when `newlineCount >= 2 || len(buf) >= 16`. Fast typing `"hi\r"` returns `append(rawFallback, trailing...)` so prompt submission works reliably.
+  3. Replace the unsafe `Close()` wait/CloseHandle race: since `Read()` is called repeatedly per keystroke, track active `Read()` calls with `mu sync.Mutex` + `closed bool` + `inflight sync.WaitGroup`. Signal `closeEvent`, wait up to 1s for `inflight.Wait()`, and close event handles only if `inflight` finished cleanly.
+  4. Add unit tests in `terminal_input_windows_test.go` for `"hi\r"`, multiline paste, 16+ char burst, `"abc"` + `Ctrl+C` (`\x03`), and `Shift+Enter`.
+
+### JOB-09: Fix Agent/Session/Server concurrency races, `provider_steps`, `usesInteractionsAPI`, and `read_tool_output`
+- **Files:** `internal/session/session.go`, `internal/agent/{agent,run_lifecycle,proactive_compaction_runner}.go`, `internal/server/server.go`.
+- **Actions:**
+  1. `session.go`: add nil-receiver checks on `Store.ID()`, `Path()`, `Close()`; use `strings.TrimSuffix(name, ".jsonl")` in `ID()`.
+  2. `agent.go`:
+     - Add `stateMu sync.RWMutex` protecting `a.model` and `a.cfg`; update `Agent.Config()` to deep-copy `ModelFilters`, `ModelSearchModes`, `Hotkeys`, `MCPServers`, `ApprovalRules`, `DisabledTools`, `DisabledToolGroups`, `SafetySettings`, and `Temperature`.
+     - Snapshot `(model, provider, modelName, tempCopy)` on the owner goroutine in `maybeScheduleProactiveCompaction` and pass by value into `runProactiveCompactionSummary` so background workers never race on `a.model` / `a.cfg`.
+     - Add `sinkMu sync.RWMutex` guarding `a.eventSink` and `a.textSink` (copy to a local variable under `RLock`, unlock before calling).
+     - In `resumeEntry`: cancel any active run and call `waitForActiveRunStop(activeRunStopTimeout)` before closing `a.history`; guard `a.history` and `a.chatMessages` updates under `activityMu`.
+     - In `RunContext`: persist `provider_steps` via `a.persistActivityForRun(runGeneration, ...)` and skip appending `Kind == "provider_steps"` to `a.chatMessages` inside `persistActivity`.
+     - Fix `usesInteractionsAPI(provider)` to `return provider == "ai-studio"`.
+     - Reset `contextCountTokensModel`, `contextCountTokensSupported`, `contextCountTokensChecked` on model/provider/baseURL change in `UpdateConfig` and `setModel`.
+     - Fix `read_tool_output` overlap trimming: redact the `[windowStart, ...)` window, compute the redacted prefix safely without out-of-bounds slicing when redaction shrinks token length, slice strictly to `[offset, offset+maxBytes)`, and set `NextOffset` / `Complete` from the requested window rather than exposing the 512-byte overlap margins.
+  3. `server.go`: lock `chatMu` (or cancel active chat and wait on `runDone`) around `/api/sessions/resume`, `/api/sessions/new`, `/api/sessions/delete`, `/api/settings` (POST), and `/api/settings/value`.
+- **Tests:** Run `go test -race ./internal/agent ./internal/session ./internal/server`, plus add regression tests for `session.Find(a.SessionID())` (`gzip`/`zstd`/`none`), `usesInteractionsAPI("gemini-api") == false`, and `read_tool_output` overlap redaction & paging.
+
+### JOB-10: Complete `/teamwork` Windows fixes (`internal/agent/teamwork.go`)
+- **Actions:**
+  1. Extract `teamWorkerNeedsSandbox(goos string, write, allowsShell bool) bool` (returning `false` when `goos == "windows"`) and test `"windows"` vs `"linux"`.
+  2. In `RunTeamworkPreview`: append `" (no OS sandbox on Windows; policy/boundary enforcement only)"` when `runtime.GOOS == "windows"`.
+  3. Set `worker.tools.ReadOnlyWorkspace = !task.Write && role.AllowsTool("shell")`.
+  4. In `configureTeamWorkerPermissions`: invoke `a.tools.ConfirmContext(ctx, action, target)` when non-nil instead of blocking `a.tools.Confirm`.
+  5. Normalize `git rev-parse --show-toplevel` (`filepath.Clean(filepath.FromSlash(...))` + `filepath.EvalSymlinks`) and check containment with `fsutil.PathWithinRoot`.
+  6. In `copyTeamWorkerFile`: on Windows symlink privilege failure (`ERROR_PRIVILEGE_NOT_HELD`), copy the resolved in-root regular file instead of aborting the snapshot (skip if target is a directory).
+
+---
+
+## PHASE 2 — Eliminate Blinking / Flicker & Fix Broken TUI Controls
+
+### JOB-11: Harden & wire `internal/tui/ansi_wrap.go` into `UI.renderVisualMessage`
+- **Actions:**
+  1. Fix `wrapANSILine` in `internal/tui/ansi_wrap.go`:
+     - Reset active SGR cleanly on `\x1b[0m`, `\x1b[m`, or `0;` prefixes instead of unbounded `activeSGR += seq` accumulation.
+     - Append `\x1b[0m` on the final line when `hasSGR` is true so styles cannot bleed across frame rows.
+     - Consume incomplete trailing CSI/OSC sequences safely instead of emitting raw `\x1b`.
+     - Add an ANSI-preserving `clipANSILine(line string, maxCols int) string` helper.
+  2. In `tui.go:renderVisualMessage` (keep `markdown.go:renderMarkdownLines()` unwrapped!):
+     - Use `wrapWidth := max(1, cols-1)` (reserves final column against Win7 ConHost autowrap).
+     - Wrap `"agent"`, `"agent-stream"`, and (when `!u.lineMode`) `"tool-output"` lines with `wrapANSILine(l, wrapWidth)`.
+     - Keep `"user"` wrapped at `max(1, cols-3)` after prefixing `"› "`.
+  3. Add `internal/tui/ansi_wrap_test.go`.
+
+### JOB-12: Eliminate fullscreen erase-before-write blink & redundant redraws (`internal/tui/tui.go`)
+- **Actions:**
+  1. Add `prevFrame []string`, `prevCols int`, `prevRows int` to `UI`; clear `prevFrame = nil` on `CTRL-L`, resize, overlay close, and terminal handoff return.
+  2. Rewrite `render()`:
+     - Build `nextFrame := make([]string, rows)` bounded to `safeCols := max(1, cols-1)` cells per row (header, `strings.Repeat("─", safeCols)`, body rows, `clipANSILine(hint, safeCols)`, prompt rows, completion suggestions). Never write column `cols`.
+     - Composite overlay rows directly into `nextFrame` before emitting (eliminates modal double-draw).
+     - Emit diff wrapped in `\x1b[?2026h\x1b[?25l` … `\x1b[?25h\x1b[?2026l`: emit only changed rows (or all on dimension/reset mismatch) using `\x1b[%d;1H%s\x1b[0m\x1b[K` (text **before** `\x1b[K`, never `\x1b[2K` before text), then park cursor.
+  3. Update `renderPromptOnly(cols)` with `\x1b[?25l`, `safeCols`, text-before-`\x1b[K`, and `\x1b[?25h`.
+  4. Fix redundant / unthrottled redraws:
+     - `startAgent`: set `u.requestStatusActive = u.lineMode && u.showStatus`.
+     - `Run()` `case <-u.streamNotify:`: throttle fullscreen `u.render()` to `>= 50 ms` for **both** `"line"` and `"delta"`, with a trailing timer flush if chunks pause inside the throttle window.
+     - `handleEvent`:
+       - Skip `u.visualCacheValid = false` and `u.render()` on `case "thought":`.
+       - Remove dead `if u.lineMode && u.lineMarkdown != nil` block in `case "done":`.
+       - On `case "done":`: drain `streamChunks` into `u.streamText` silently (without calling `render()` inside `renderStreamDelta`), flip `"agent-stream"` to `"agent"` without clearing `u.visualCacheValid` (only re-render the final message via `visualLines`'s incremental tail), clear `u.requestStatusActive = false`, and render **once**.
+     - `handleLineEvent`: on `case "thought":` avoid bouncing the spinner; on `case "done":` call `u.resubmitPendingSteering(u.rootCtx)` and call `u.printPrompt()` only `if !u.working`.
+- **Tests:** Verify `render()` diffing skips unchanged rows, no row exceeds `cols-1` visible cells, `done` renders once and preserves `visualCache` prefix, and steering suppresses `printPrompt()`.
+
+### JOB-13: Fix `tui.go` hotkeys, `stripANSI`, `clipVisible`, `CTRL-W`, `authLabel`, deadlocks, and context propagation
+- **Actions:**
+  1. `readEscape`: decode all ASCII letters (`if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') { return "ALT-" + strings.ToUpper(string(ch)), nil }`) — fixes `ALT-S` (`openShell`) and all remapped `ALT-<letter>` bindings.
+  2. `stripANSI`: scan OSC from `s[osc+2:]` (handling both `\x07` and `\x1b\\`), and scan CSI final byte in `0x40..0x7E`.
+  3. `clipVisible`: measure width with `runeCellWidth` instead of `len([]rune(...))` and preserve ANSI via `clipANSILine`.
+  4. `handleModelPickerKey`: fix `CTRL-W` `"  "` / `"         "` back to `" \t"`.
+  5. `render()` fullscreen approval hint: match `approvalDecisionForKey` (`"1 once / a allow response / d deny response / 4 deny"`).
+  6. `authLabel`: add `"groq": "Groq API"`.
+  7. `openShell` (Windows): pass `[]string{"/d"}` when `resolved == "cmd"` in both the `ShellBackend` branch and the `COMSPEC` fallback branch.
+  8. `cycleSelectedModelSearchMode`: preserve `idsOnly` label format for `gemini` / `gemini-api`.
+  9. `selectModelProvider` & `applyConfigSetting`: clear `modelOptionsLoadedAt` and `modelOptionsProvider` on provider/baseURL change.
+  10. `shortPath`: replace `"../"` with `".."+string(filepath.Separator)`.
+  11. Store `rootCtx` in `Run(ctx)` instead of using `context.Background()` in `resubmitPendingSteering`, `finishSettingEdit` (`teamwork:`), and `complete()` (`fetchModels`).
+  12. Add `done chan struct{}` closed on `Run` exit and guard all `u.events <-` sends with `select { case u.events <- ev: case <-u.done: }`.
+
+---
+
+## PHASE 3 — Proxy, Shell Policy, Web UI, Providers, Auth, Config & Hardening
+
+### JOB-14: Wire Windows system proxy across HTTP & WebSocket clients + SOCKS fix
+- **Files:** `internal/auth/http_client.go` (new), `internal/auth/system_proxy_windows.go`, `internal/auth/{oauth,openai}.go`, `internal/gemini/{aistudio,live,adc}.go`, `internal/tools/websearch.go`.
+- **Actions:**
+  1. Add `auth.NewHTTPClient(timeout time.Duration) *http.Client` cloning `http.DefaultTransport` with `Proxy: ProxyForRequest`; apply across `auth/openai.go`, `auth/oauth.go` (30s timeout), `gemini/aistudio.go`, `gemini/live.go`, `tools/websearch.go`, and `gemini/adc.go` (`context.WithValue(ctx, oauth2.HTTPClient, auth.NewHTTPClient(30*time.Second))`).
+  2. In `gemini/live.go:dialLiveWebSocketAuth`: honor `auth.ProxyForRequest` via HTTP `CONNECT` tunnel (including `Proxy-Authorization: Basic ...`) before TLS handshake, reject or handle `socks5://` explicitly, and refuse `APIKey` in `ws://` query strings for non-loopback hosts.
+  3. In `system_proxy_windows.go`: guard `if req == nil || req.URL == nil { return nil, nil }`; recognize `socks=` and return `"socks5://" + value` (Go 1.20 `http.Transport` natively supports `socks5://`); document that PAC/WPAD is unsupported. Add unit tests.
+
+### JOB-15: Fix Windows shell detection hijack, parser, built-ins, approval rules, and PowerShell 2.0
+- **Files:** `internal/tools/{shell_detect_windows,shell_command_windows,tools,workspace_policy_windows}.go`.
+- **Actions:**
+  1. `shell_detect_windows.go`: skip empty `ProgramFiles` / `ProgramFiles(x86)` env vars before calling `filepath.Join` (closes relative `.\Git\bin\bash.exe` hijack).
+  2. `tools.go:splitCommand` & `isSimpleShellCommand`: treat `\` as an escape outside quotes only when `runtime.GOOS != "windows"` (inside double quotes on Windows, only `\"` escapes quote).
+  3. `workspace_policy_windows.go`: remove CMD built-ins (`dir`, `echo`, `type`, `ver`) from `platformWorkspaceCommands` or dispatch verified built-ins safely via `cmd.exe /d /c` after rejecting `%`, `^`, `!`, `(`, `)`.
+  4. `tools.go`:
+     - Update `RequiresShellMutationApproval` for Windows read-only commands (`dir`, `findstr`, `where`, `tasklist`, `type`, `ver`, `hostname`, `systeminfo`, `echo`) via `normalizeCommandBase`.
+     - Expand `confirmedSystemLifecycleCommands` to catch `shutdown` `-s`/`-r`/`-h`/`/p`/`/g` and flags before `/s` (`/f /s`).
+     - Expand `explicitApprovalCommands` with `sc (delete|config|stop|create)`, `bcdedit`, `icacls`, `takeown`, `regedit`, and `schtasks /(create|delete|change)`.
+  5. `shell_command_windows.go:powershellUTF8Prefix`: wrap `[Console]::InputEncoding`/`OutputEncoding` in `try { ... } catch {}` (avoids `System.IO.IOException` on redirected handles in PowerShell 2.0), add `$OutputEncoding = New-Object System.Text.UTF8Encoding $false;`, and skip the prefix if trimmed `command` starts with `#requires` or `param(` (case-insensitive).
+
+### JOB-16: Fix Web UI Chrome 109, SSE bugs, sidebar save/errors, and HTTP hardening (`internal/server/server.go`)
+- **Actions:**
+  1. **Chrome 109 compatibility:** keep `background: var(--surface);` immediately before `background: color-mix(in srgb, var(--bg) 92%, var(--text));` in CSS `.message .content pre` (preserves Chrome 109 fallback AND `server_test.go`), and replace `applyColorPreview()` JS `color-mix()` with pure hex `mixHex(a, b, weightA)`.
+  2. **SSE & stream UI:** forward `case "thought": sendEvent(StreamEvent{Thought: ev.Output})`; add `defer a.SetTextSink(nil)` and `defer a.SetEventSink(nil)`; use blocking `select { case eventChan <- ev: case <-ctx.Done(): }` for `tool_end`, `worker_end`, and `error`; in `form.onsubmit` `finally`, render Markdown into a detached `<div>` and swap once while preserving `wasAtBottom`; clear quota countdown `setInterval` when `!card.isConnected`.
+  3. **Controls & validation:** fix `'scheduler-task-row'` → `'command-rule-row'`; add `"other": true` to `DisabledToolGroups` validation map; refresh sidebar (`loadSettings()`) after `saveAllSetting` succeeds for sidebar-mirrored keys; replace silent `catch (e) {}` in `loadSettings` and unchecked sidebar `onchange` handlers with a shared status/error/revert helper.
+  4. **Hardening:** replace `http.ListenAndServe` with `&http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}`; validate `r.Host` is loopback / configured bind host (DNS rebinding protection); add a per-process CSRF token hidden field on `/plain` and `/plain/approval`.
+
+### JOB-17: Fix provider protocols, diagnostics, `auth`, `mcp`, `scheduler`, `config`, `clipboard`, and templates
+- **`internal/openai/client.go`:** set `Usage.Provider = "openai-api"` when `c.apiKeyOnly`; default empty `item.Arguments` to `"{}"` before `json.Unmarshal`; record `req.Diagnostics` (`MeasureTransportAttempts`, `RecordTransportAttempt`, `ProviderPayloadBytes/Kind/Measured`); wrap network errors with `auth.WrapNetworkError`; support `responseSchema` via `text.format: {"type": "json_schema", "name": "response_schema", "strict": false, "schema": schema}` (preserving `json_object` fallback when only `responseMimeType` is set).
+- **`internal/gemini/live.go`:** add `"usageMetadata": "usage_metadata"` to `agentPlatformLiveFieldNames`.
+- **`internal/gemini/client.go`:** in `EstimateInputTokens`, run `cleanGeminiSchema` on cloned `GenerationConfig["responseSchema"]`; populate `ProviderPayloadBytes/Kind/Measured` in `generatePublic`/`generatePublicStream`/`postAntigravity`/`generateAntigravityStream`.
+- **`internal/gemini/stream.go`:** in `consumeSSE`, change `if len(full.Parts) > 0 { return full, nil }` to `if hasToolCall || hasResponseText { return full, nil }` so thought-only responses reach the `hasThoughts` validation error.
+- **`internal/openaicompat/client.go`:** extract a single HTTP attempt helper (eliminates `defer resp.Body.Close()` piling up inside the retry loop); wrap HTTP errors with `auth.WrapNetworkError`; populate `Diagnostics` (`MeasureTransportAttempts`, `RecordTransportAttempt`); avoid overwriting global limiter settings from transient validation clients; return partial `result` with `FinishReason: "MAX_TOKENS"` on `length`/`max_tokens` when `len(result.Parts) > 0` (and update `TestNVIDIAStreamReportsMaxTokenTruncation` accordingly, keeping error when `len(result.Parts) == 0`).
+- **`internal/auth/openai.go` & `oauth.go`:** add `io.LimitReader(..., 1<<20)` on discovery/JWKS/token/userinfo responses; wrap network errors with `auth.WrapNetworkError`; guard `MigrateLegacyAPIKey` with `sync.Once`.
+- **`internal/auth/browser_windows.go`:** resolve `%SystemRoot%\System32\rundll32.exe` (with `"rundll32.exe"` fallback) and call `cmd.Process.Release()`.
+- **`internal/mcp/client.go`:** drain `cmd.Stderr` into a bounded 16 KiB ring buffer surfaced on errors/status (never `os.Stderr`); track and terminate Windows child trees via a Job Object on `Close()`.
+- **`internal/scheduler/scheduler.go`:** align `DefaultPathForWorkspace` with `roles.ConfigDir()` + `os.UserConfigDir()` legacy fallback; compare `sameProcess` case-insensitively stripping `.exe` on Windows.
+- **`internal/config/settings.go` & `hotkeys.go`:** clone `cfg.ModelFilters` in `SetSetting("modelFilter:")`; in `EffectiveHotkeys`, migrate legacy `openShell: "CTRL-O"` to `"ALT-S"` only if no other action is bound to `"ALT-S"` (otherwise unbind `""`).
+- **`internal/tui/clipboard_windows.go`:** normalize `\r\n` → `\n`, lone `\r` → `\n`, then `\n` → `\r\n` in `writeClipboard`; allow `OpenClipboard(0)` fallback in `readClipboard` only.
+- **`internal/agent/agent.go`, `research.go`, `cmd/agy/main.go`, `completions/agy.bash`, `settings.example.json`, `settings.guide.json`:**
+  - Align `Repl()` `/help` with commands `Repl()` actually implements; surface an explicit Antigravity OAuth hint when `research` fails on missing OAuth creds.
+  - Add `nvidia` to `agy models` usage and `--with-api-key` error in `cmd/agy/main.go`.
+  - Add `--shell` (`auto cmd powershell pwsh bash`) to `completions/agy.bash`.
+  - Sync `settings.example.json` and `settings.guide.json` to `configVersion: 7`, `"openShell": "ALT-S"`, `"toggleDetails": "CTRL-O"`, `maxTurns: 0`, and all current keys.
+
+---
+
+## PHASE 5 — Repair Broken/Windows-Failing Tests & Add Regression Coverage
+
+### JOB-21: Fix failing/panicking tests & add Track 1 regression tests
+1. Fix existing failures/panics:
+   - `internal/openaicompat/inline_image_test.go:30`: `messages[1].Content` → `messages[0].Content`.
+   - `internal/tui/terminal_input_test.go`: add `//go:build linux`.
+   - `internal/roles/roles_test.go:25`: guard `info.Mode().Perm()&0077 != 0` in `TestLoadSeedsDefaultRoles` with `if runtime.GOOS != "windows"`.
+   - `internal/agent/instructions_test.go` (`TestProjectInstructionsDoNotLoadParentOrSymlinkFiles`) & `internal/agent/teamwork_test.go` (`TestResolveTeamRoleWorkspaceRootCannotEscapeWorkspace`): skip `os.Symlink` failures with `t.Skipf("symlink unavailable: %v", err)`, and normalize `root` with `filepath.EvalSymlinks` before building `inside` (fixes Windows 8.3 short paths).
+   - `internal/agent/agent_test.go`, `internal/tools/tools_test.go`, `internal/scheduler/scheduler_test.go`: guard POSIX-only shell fixtures (`touch`, `sleep`, `head /dev/zero`, `yes`, `printf`, `sh -c`, `grep`, `date +%s`, `bwrap`, `#!/bin/sh`) with `if runtime.GOOS == "windows" { t.Skip(...) }` and add Windows `cmd.exe` equivalents (`cmd /d /c exit 7`, bounded output, cancellation).
+2. Add regression tests for: `internal/fsutil` (`AtomicReplaceFile`, `WriteFileAtomic`, `PathWithinRoot`, `TruncateUTF8`), `process_windows` (`ERROR_ACCESS_DENIED` retry with fresh `*exec.Cmd`), `shell_detect_windows` (empty `ProgramFiles`), `tools` (`splitCommand`, `RequiresShellMutationApproval("dir")`, `RequiresLifecycleApproval("shutdown /f /r /t 0")`, `restrictedShell` `BoundaryRoot`), `terminal_output_windows` (`splitUTF16Chunks`, `setSGR`, `cursorBuffer`, `clearScreen(3)`, `CSI s/u` scroll), `terminal_input_windows` (`classifyConsoleBurst`), `ansi_wrap` + `render()` diff + `stripANSI` OSC, `teamWorkerNeedsSandbox`, `session.Find(a.SessionID())`, `usesInteractionsAPI`, `read_tool_output` overlap redaction, `system_proxy_windows`, `aistudio`, and `mcp` `2026-07-28`.
+
+---
+
+# Track 2 — P1 Architectural & Feature Parity (Separate Follow-Up PRs AFTER Green Baseline)
+
+> **Gate:** Do not begin Track 2 until all Track 1 jobs pass the Mandatory Verification Gate cleanly under Go 1.20 (`go vet`, `go test -race`, `go test -modfile=go.windows7.mod ./...`, amd64 + 386 builds).
+
+- **JOB-22 (`internal/commands` + web dispatch — Review F-05, F-11):** Extract canonical slash-command metadata (names, aliases, descriptions, argument hints/completers, `web_action` vs `terminal_only`) into `internal/commands`; wire `internal/tui` and `/api/commands` + `/api/command`; add alias/argument suggestions and real web handlers for supported commands while rejecting terminal-only commands from `/api/chat`; add generated parity tests.
+- **JOB-23 (Portable settings precedence — Review F-08):** Add `internal/config/portable.go` with explicit portable-mode detection and executable-adjacent config path (supporting Win7 paths with spaces/removable media), sparse JSON field-wise merge (`defaults < user < portable`, preserving explicit `false`/`0`/`""`), layer-targeted `fsutil.WriteFileAtomic`, strict secret exclusion, diagnostics, and sparse/zero/malformed/read-only-media tests.
+- **JOB-24 (`tui.go` decomposition, per-call `CallID` transcript folding, & unified sidebar error handling — Review F-04, F-07, P1):** Split `internal/tui/tui.go` into focused files (`render.go`, `keys.go`, `overlays.go`, `transcript.go`); model typed transcript items with stable `CallID`s and individual fold state alongside global `Ctrl+O`; unify legacy sidebar controls in `server/server.go` onto one shared save/error/revert helper; add tests for resize, paste, interruption, approval overlay, terminal handoff, and narrow widths.
+
+---
+
+## Mandatory Verification Gate (Run Under Disposable Profile)
+
+1. **Pre-Go Hygiene Gate (zero BOMs, zero mojibake, clean JS & `gofmt`):**
+   ```sh
+   python3 -c '
+   import pathlib, sys
+   bad = []
+   markers = ["в†", "вЂ", "в”", "вњ", "вљ", "в–", "В·", "в "]
+   for p in pathlib.Path(".").rglob("*.go"):
+       raw = p.read_bytes()
+       if raw.startswith(b"\xef\xbb\xbf"): bad.append((str(p), "UTF-8 BOM"))
+       txt = raw.decode("utf-8", "replace")
+       for m in markers:
+           if m in txt: bad.append((str(p), f"mojibake:{m}"))
+   assert not bad, bad
+   print("Encoding gate passed")
+   '
+   test -z "$(gofmt -l .)"
+   git diff --check
+   ```
+   Also extract `<script>` from `internal/server/server.go` and verify `node --check`.
+2. **Go 1.20 Build, Vet, & Tests (using isolated temp profile per `Agents.md`):**
+   ```sh
+   go version  # MUST be go1.20.x
+   go vet ./...
+   go test -race ./...   # on Linux
+   go test ./...
+   go test -modfile=go.windows7.mod ./...
+   GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -modfile=go.windows7.mod -o agy-win7-amd64.exe ./cmd/agy
+   GOOS=windows GOARCH=386 GO386=softfloat CGO_ENABLED=0 go build -modfile=go.windows7.mod -o agy-win7-386.exe ./cmd/agy
+   GOOS=windows GOARCH=amd64 go vet -modfile=go.windows7.mod ./...
+   ```
+3. **Manual Acceptance Checklist (Windows 7 SP1 x64/x86 & Chrome 109):**
+   - `cmd.exe` & PowerShell 2.0: `never`/`always`/`auto`/`TERM=dumb`, zero flicker/scrolling/jumping while streaming 150+ char wrapped lines, on `done`, and while typing; fast `hi` + `Enter` submits; 5-line right-click paste inserts cleanly; `Alt+S` shell handoff & return; `Ctrl+O` fold/unfold; `Ctrl+C` kills command + descendants; `/teamwork` writer+tester completes; `agy -p "hello"` & `agy < NUL` clean; `/copy` → Win7 Notepad preserves `\r\n`.
+   - Chrome 109 (`agy serve`): theme/colors work without `color-mix` failure, thoughts render, slash suggestions/dispatch work, settings modal + sidebar save/error handling work, static HTTP/SOCKS5 Windows proxy (`ProxyEnable=1`) works across providers.

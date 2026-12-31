@@ -73,8 +73,12 @@ func windowsProxyAddress(server, scheme string) string {
 			continue
 		}
 		if key, value, ok := strings.Cut(entry, "="); ok {
+			k := strings.ToLower(strings.TrimSpace(key))
 			value = strings.TrimSpace(value)
-			if strings.EqualFold(strings.TrimSpace(key), scheme) {
+			if k == "socks" && value != "" && !strings.Contains(value, "://") {
+				value = "socks5://" + value
+			}
+			if k == strings.ToLower(scheme) {
 				return value
 			}
 			if fallback == "" {

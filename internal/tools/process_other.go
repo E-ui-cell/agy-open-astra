@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux && !windows
 
 package tools
 
@@ -6,6 +6,25 @@ import (
 	"os"
 	"os/exec"
 )
+
+// trackedProcess is only enhanced on Windows (Job Objects); other platforms
+// retain plain child handling.
+type trackedProcess struct{}
+
+func startTrackedCommand(makeCmd func() (*exec.Cmd, error)) (*exec.Cmd, *trackedProcess, error) {
+	cmd, err := makeCmd()
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, nil, err
+	}
+	return cmd, &trackedProcess{}, nil
+}
+
+func (t *trackedProcess) KillTree() {}
+
+func (t *trackedProcess) Close() {}
 
 // isolateNonInteractiveCommand is Linux-specific; other platforms retain
 // their native subprocess session behavior.

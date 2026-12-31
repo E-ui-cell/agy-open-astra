@@ -21,15 +21,17 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/AmrUser-48/agy-open/internal/fsutil"
 )
 
 const (
-	openAIAuthorizeURL = "https://auth.openai.com/api/accounts/authorize"
-	openAITokenURL     = "https://auth.openai.com/api/accounts/oauth/token"
+	openAIAuthorizeURL   = "https://auth.openai.com/api/accounts/authorize"
+	openAITokenURL       = "https://auth.openai.com/api/accounts/oauth/token"
 	openAIResource       = "https://api.openai.com/v1"
 	openAIIdentityScopes = "openid profile email"
 	openAIScopes         = openAIIdentityScopes + " offline_access resource.invoke chatgpt.tokens.use.direct"
-	openAIIssuer          = "https://auth.openai.com"
+	openAIIssuer         = "https://auth.openai.com"
 )
 
 type openAICredentials struct {
@@ -48,7 +50,7 @@ type openAICredentials struct {
 var errOpenAIInvalidGrant = errors.New("OpenAI authorization code was rejected with invalid_grant")
 
 type openAITokenEndpointError struct {
-	statusCode int
+	statusCode  int
 	code        string
 	reason      string
 	description string
@@ -91,8 +93,8 @@ type openAITokenResponse struct {
 }
 
 type openAIOIDCConfig struct {
-	Issuer            string `json:"issuer"`
-	JWKSURI           string `json:"jwks_uri"`
+	Issuer             string `json:"issuer"`
+	JWKSURI            string `json:"jwks_uri"`
 	RevocationEndpoint string `json:"revocation_endpoint"`
 }
 
@@ -108,18 +110,18 @@ type openAIJWKS struct {
 }
 
 type openAIDiscovery struct {
-	Subject string `json:"sub"`
+	Subject       string `json:"sub"`
 	Email         string `json:"email"`
 	EmailVerified bool   `json:"email_verified"`
 	Issuer        string `json:"iss"`
-	Audience any    `json:"aud"`
-	Expiry  int64  `json:"exp"`
-	NotBefore int64 `json:"nbf"`
-	Nonce   string `json:"nonce"`
+	Audience      any    `json:"aud"`
+	Expiry        int64  `json:"exp"`
+	NotBefore     int64  `json:"nbf"`
+	Nonce         string `json:"nonce"`
 }
 
 type OpenAIManager struct {
-	mu sync.Mutex
+	mu   sync.Mutex
 	HTTP *http.Client
 }
 
@@ -455,11 +457,11 @@ func (m *OpenAIManager) login(ctx context.Context, useChatGPTPlan bool) error {
 }
 
 type openAICallback struct {
-	Code string
-	State string
-	ClientID string
-	Scope string
-	Error string
+	Code             string
+	State            string
+	ClientID         string
+	Scope            string
+	Error            string
 	ErrorDescription string
 }
 
@@ -528,10 +530,10 @@ func (m *OpenAIManager) MigrateLegacyAPIKey(store *APIKeyStore) error {
 
 func (m *OpenAIManager) refresh(ctx context.Context, credentials *openAICredentials) (string, error) {
 	form := url.Values{
-		"grant_type": {"refresh_token"},
-		"client_id": {credentials.ClientID},
+		"grant_type":    {"refresh_token"},
+		"client_id":     {credentials.ClientID},
 		"refresh_token": {credentials.RefreshToken},
-		"resource": {openAIResource},
+		"resource":      {openAIResource},
 	}
 	token, err := m.postTokenForm(ctx, form)
 	if err != nil {
@@ -568,12 +570,12 @@ func (m *OpenAIManager) refresh(ctx context.Context, credentials *openAICredenti
 
 func (m *OpenAIManager) exchangeCode(ctx context.Context, clientID, code, verifier, redirectURI string) (openAITokenResponse, error) {
 	form := url.Values{
-		"grant_type": {"authorization_code"},
-		"client_id": {clientID},
-		"code": {code},
+		"grant_type":    {"authorization_code"},
+		"client_id":     {clientID},
+		"code":          {code},
 		"code_verifier": {verifier},
-		"redirect_uri": {redirectURI},
-		"resource": {openAIResource},
+		"redirect_uri":  {redirectURI},
+		"resource":      {openAIResource},
 	}
 	return m.postTokenForm(ctx, form)
 }
@@ -597,17 +599,17 @@ func (m *OpenAIManager) postTokenForm(ctx context.Context, form url.Values) (ope
 	}
 	var raw struct {
 		openAITokenResponse
-		Error           string `json:"error"`
-		ErrorReason     string `json:"error_reason"`
-		Description     string `json:"error_description"`
-		Message         string `json:"message"`
+		Error       string `json:"error"`
+		ErrorReason string `json:"error_reason"`
+		Description string `json:"error_description"`
+		Message     string `json:"message"`
 	}
 	if err := json.Unmarshal(body, &raw); err != nil {
 		if resp.StatusCode >= 300 {
 			return token, &openAITokenEndpointError{
-				statusCode: resp.StatusCode,
+				statusCode:  resp.StatusCode,
 				description: strings.TrimSpace(string(body)),
-				requestID: resp.Header.Get("x-request-id"),
+				requestID:   resp.Header.Get("x-request-id"),
 			}
 		}
 		return token, fmt.Errorf("decode OpenAI token response: %w", err)
@@ -618,11 +620,11 @@ func (m *OpenAIManager) postTokenForm(ctx context.Context, form url.Values) (ope
 			description = raw.Message
 		}
 		return token, &openAITokenEndpointError{
-			statusCode: resp.StatusCode,
-			code: raw.Error,
-			reason: raw.ErrorReason,
+			statusCode:  resp.StatusCode,
+			code:        raw.Error,
+			reason:      raw.ErrorReason,
 			description: description,
-			requestID: resp.Header.Get("x-request-id"),
+			requestID:   resp.Header.Get("x-request-id"),
 		}
 	}
 	return raw.openAITokenResponse, nil
@@ -757,9 +759,9 @@ func (m *OpenAIManager) Logout() error {
 		discovery, err := m.openAIDiscovery(ctx)
 		if err == nil && discovery.RevocationEndpoint != "" {
 			form := url.Values{
-				"token": {credentials.RefreshToken},
+				"token":           {credentials.RefreshToken},
 				"token_type_hint": {"refresh_token"},
-				"client_id": {credentials.ClientID},
+				"client_id":       {credentials.ClientID},
 			}
 			req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, discovery.RevocationEndpoint, strings.NewReader(form.Encode()))
 			if reqErr == nil {
@@ -858,19 +860,7 @@ func (m *OpenAIManager) save(credentials openAICredentials) error {
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(raw, '\n'), 0600); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp, 0600); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
+	return fsutil.WriteFileAtomic(path, append(raw, '\n'), 0600)
 }
 
 func newUUID() (string, error) {
@@ -946,4 +936,3 @@ func containsString(values []string, want string) bool {
 	}
 	return false
 }
-

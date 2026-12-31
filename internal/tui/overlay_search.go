@@ -40,7 +40,7 @@ func overlaySearchAvailable(o *overlay) bool {
 		return false
 	}
 	switch o.kind {
-	case "settings", "settings-category", "config-choice", "credential-providers", "credential-actions":
+	case "config-choice", "credential-providers", "credential-actions":
 		return false
 	default:
 		return true
@@ -60,6 +60,7 @@ func (u *UI) handleOverlaySearchKey(key string) bool {
 			o.searchItems = append([]string(nil), o.items...)
 			o.searchValues = append([]string(nil), o.values...)
 			o.searchKeys = append([]string(nil), o.keys...)
+			o.searchHints = append([]string(nil), o.searchHintSource()...)
 			o.searchQuery = ""
 		}
 		o.searchActive = true
@@ -130,7 +131,14 @@ func (u *UI) applyOverlaySearch() {
 		return
 	}
 
-	indices := fuzzyRank(o.searchItems, o.searchQuery)
+	rankSource := o.searchItems
+	if len(o.searchHints) == len(o.searchItems) && len(o.searchHints) > 0 {
+		// Settings overlays carry hidden metadata (setting key, label and
+		// description) so / finds settings even when the visible row text
+		// does not contain the query.
+		rankSource = o.searchHints
+	}
+	indices := fuzzyRank(rankSource, o.searchQuery)
 	items := make([]string, 0, len(indices))
 	var values, keys []string
 	if o.searchValues != nil {

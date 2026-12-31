@@ -7,14 +7,29 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/AmrUser-48/agy-open/internal/auth"
 )
+
+func TestValidRequestPartsPreservesInlineDataAndDoesNotMutateInput(t *testing.T) {
+	inline := &Blob{MimeType: "image/png", Data: "cG5n"}
+	parts := []Part{
+		{Text: ""},
+		{Text: "caption"},
+		{InlineData: inline},
+	}
+
+	got := validRequestParts(parts)
+	if len(got) != 2 || got[0].Text != "caption" || got[1].InlineData != inline {
+		t.Fatalf("validRequestParts = %#v, want text and inline image parts", got)
+	}
+	if parts[0].Text != "" || parts[0].InlineData != nil || parts[2].InlineData != inline {
+		t.Fatalf("validRequestParts mutated caller slice: %#v", parts)
+	}
+}
 
 type staticTokenSource struct{}
 
@@ -129,15 +144,7 @@ func TestConsumerProjectDoesNotOnboard(t *testing.T) {
 	t.Setenv("GOOGLE_API_KEY", "")
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-
-	credentialDir := filepath.Join(home, ".gemini", "antigravity-cli")
-	if err := os.MkdirAll(credentialDir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	credential := []byte(`{"auth_method":"consumer","token":{"access_token":"test-token","token_type":"Bearer","refresh_token":"test-refresh","expiry":"2099-01-01T00:00:00Z"}}`)
-	if err := os.WriteFile(filepath.Join(credentialDir, "antigravity-oauth-token"), credential, 0600); err != nil {
-		t.Fatal(err)
-	}
+	t.Setenv("USERPROFILE", home)
 
 	var paths []string
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

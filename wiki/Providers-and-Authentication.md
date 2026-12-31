@@ -27,11 +27,30 @@ The first five entries in `/config` are the NVIDIA client-side controls:
 
 - **NVIDIA requests/minute** — default 38. Use this as a starting point only when the account/model dashboard shows a 40 RPM limit; set it below the actual displayed cap.
 - **NVIDIA tokens/minute** — default 0 (disabled). Set the account/model TPM limit shown by NVIDIA when one is available.
-- **NVIDIA max output tokens** — default 2048. This cap is sent with each NVIDIA completion and is included in the TPM reservation.
+- **NVIDIA max output tokens** — default 32768. This cap is sent with each NVIDIA completion and is included in the TPM reservation.
 - **NVIDIA retry on 429** — default enabled. Disable it to return the first rate-limit response to the agent; the shared cooldown still coordinates other workers.
 - **NVIDIA max backoff** — default 30 seconds. Caps Agy's exponential backoff when NVIDIA does not send `Retry-After`. A valid server `Retry-After` is honored even when it is longer than this value.
 
 The RPM, TPM, retry, and backoff values are saved in `settings.json`. Agy uses a shared sliding-window limiter and bounded FIFO queue across all NVIDIA clients and teamwork workers in the same process. Each retry reserves another request slot. Repeated 429 responses pause all Agy NVIDIA traffic. This limits requests made by this Agy process only, not other applications or processes using the same account.
+
+## Transient failures and degraded NVIDIA endpoints
+
+- **Transient 5xx (500/502/503/504)** — for example NVIDIA's
+  `"content safety screening is temporarily unavailable"` right after an
+  image attachment — are retried automatically (two retries, short bounded
+  backoff, `Retry-After` honored as a minimum). When retries are exhausted the
+  error names the provider and the last status.
+- **`400 … DEGRADED function cannot be invoked`** — NVIDIA's hosted endpoint
+  for that model is degraded on their servers (a known NVIDIA-side outage
+  reported on their forums, reproducible with plain curl). It is not your
+  setup and retrying will not help; Agy reports an actionable message and
+  suggests switching to another model with `/model`.
+- **`410 Gone`** — the model was removed from the NVIDIA API catalog; pick a
+  different model.
+
+The same retry policy covers every OpenAI-compatible provider (local,
+OpenRouter, Groq, NVIDIA), and provider error messages are labeled with the
+provider name instead of a generic "local model" prefix.
 
 Agy does not cache model completions. Agent responses can contain executable tool calls and context-dependent tool results; replaying a cached completion could repeat stale operations. Cache controls will be added only for a separately scoped, safe cache with explicit eligibility and invalidation.
 

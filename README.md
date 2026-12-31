@@ -11,9 +11,13 @@ agy-open is an independent Go implementation of a terminal-first Antigravity-com
 
 **agy-open is not Google's Antigravity CLI and is not affiliated with Google.**
 
-## AI Agent Operating Protocol
+## Interaction notes
 
-AI assistants and software engineering agents performing repository work must read and follow [`Agents.rst`](Agents.rst), the source of truth for repository scope, task continuity, branch discipline, build standards, safety, and CI verification.
+- In the full-screen terminal interface, **Ctrl+O** folds or unfolds thought and tool-output details. **Alt+S** opens the shell handoff; existing saved Ctrl+O shell bindings are migrated to Alt+S when effective keybindings are resolved.
+- The web prompt offers slash-command name suggestions and Tab completion. `/config` and `/settings` open web configuration. Other slash commands are currently terminal-only and receive an explicit unsupported notice instead of being sent to the model.
+- The web sidebar's **Open full settings…** dialog is generated from the configuration catalog. Values are validated and saved through the service; provider credentials are not displayed or editable in this dialog.
+- Portable settings and field-wise portable-over-user precedence are not implemented yet. Settings continue to use the normal per-user configuration location.
+
 
 
 ## Installation

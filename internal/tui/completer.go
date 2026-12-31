@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/AmrUser-48/agy-open/internal/fsutil"
 )
 
 // completionPathLimit caps how many path candidates one completion request
@@ -14,7 +16,6 @@ const completionPathLimit = 200
 // text. An @path token inside that text is completed as a workspace mention.
 var mentionCommands = map[string]bool{
 	"/boost":            true,
-	"/btw":              true,
 	"/codesearch":       true,
 	"/goal":             true,
 	"/grill-me":         true,
@@ -53,8 +54,7 @@ func completePathEntries(root, query string, directoriesOnly bool) []string {
 	if err != nil {
 		return nil
 	}
-	rel, err := filepath.Rel(realRoot, realDir)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if !fsutil.IsPathContained(realRoot, realDir) {
 		return nil
 	}
 	entries, err := os.ReadDir(realDir)

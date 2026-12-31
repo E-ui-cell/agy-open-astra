@@ -308,7 +308,9 @@ func (u *UI) dynamicArgumentCompletions(ctx completionTokenContext) []string {
 			return u.completionArgumentMatches(ctx, supported)
 		}
 	case "/temperature":
-		if ctx.argIndex == 0 { return u.completionArgumentMatches(ctx, []string{"0", "0.2", "0.5", "0.7", "1", "1.5", "2", "default"}) }
+		if ctx.argIndex == 0 {
+			return u.completionArgumentMatches(ctx, []string{"0", "0.2", "0.5", "0.7", "1", "1.5", "2", "default"})
+		}
 	case "/verbose":
 		if ctx.argIndex == 0 {
 			return u.completionArgumentMatches(ctx, []string{"tools", "nvidia", "gemini", "status"})
@@ -329,12 +331,13 @@ func (u *UI) dynamicArgumentCompletions(ctx completionTokenContext) []string {
 		}
 	case "/statusline":
 		if ctx.argIndex == 0 {
-			return u.completionArgumentMatches(ctx, []string{"toggle", "on", "enable", "off", "disable", "delete", "reset", "help"})
+			return u.completionArgumentMatches(ctx, []string{"toggle", "on", "enable", "off", "disable", "help"})
 		}
-	case "/remote-control":
+	case "/shell":
 		if ctx.argIndex == 0 {
-			return u.completionArgumentMatches(ctx, []string{"status", "on", "off"})
+			return u.completionArgumentMatches(ctx, []string{"auto", "cmd", "powershell", "pwsh", "bash"})
 		}
+
 	case "/title":
 		if ctx.argIndex == 0 {
 			return u.completionArgumentMatches(ctx, []string{"on", "off"})
@@ -347,13 +350,7 @@ func (u *UI) dynamicArgumentCompletions(ctx completionTokenContext) []string {
 		if ctx.argIndex == 0 {
 			return u.completionArgumentMatches(ctx, []string{"status", "on", "off"})
 		}
-	case "/plugin", "/plugins":
-		if ctx.argIndex == 0 {
-			return u.completionArgumentMatches(ctx, []string{"list", "install", "uninstall", "enable", "disable"})
-		}
-		if ctx.argIndex == 1 && len(ctx.previous) > 0 && ctx.previous[0] != "list" {
-			return u.completionArgumentMatches(ctx, u.completionPluginValues())
-		}
+
 	case "/teamwork-recover":
 		if ctx.argIndex == 0 {
 			return u.completionArgumentMatches(ctx, u.completionRecoveryValues())
@@ -362,10 +359,7 @@ func (u *UI) dynamicArgumentCompletions(ctx completionTokenContext) []string {
 		if ctx.argIndex == 0 {
 			return u.completionArgumentMatches(ctx, u.completionPathValues(ctx, false))
 		}
-	case "/add-dir":
-		if ctx.argIndex == 0 {
-			return u.completionArgumentMatches(ctx, u.completionPathValues(ctx, true))
-		}
+
 	}
 	return nil
 }

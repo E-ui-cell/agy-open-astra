@@ -3,9 +3,9 @@ package tui
 import (
 	"bufio"
 	"bytes"
-	"errors"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -24,9 +24,9 @@ import (
 	"github.com/AmrUser-48/agy-open/internal/config"
 	"github.com/AmrUser-48/agy-open/internal/gemini"
 	"github.com/AmrUser-48/agy-open/internal/openaicompat"
+	"github.com/AmrUser-48/agy-open/internal/scheduler"
 	"github.com/AmrUser-48/agy-open/internal/session"
 	"github.com/AmrUser-48/agy-open/internal/tools"
-	"github.com/AmrUser-48/agy-open/internal/scheduler"
 	tokenusage "github.com/AmrUser-48/agy-open/internal/usage"
 )
 
@@ -36,60 +36,70 @@ type message struct {
 }
 
 type approvalRequest struct {
-	action string
-	target string
-	reply  chan tools.ApprovalDecision
+	action    string
+	target    string
+	reply     chan tools.ApprovalDecision
 	ctx       context.Context
 	scheduled bool
 }
 
 type uiEvent struct {
-	runGeneration uint64
+	runGeneration     uint64
 	requestGeneration uint64
-	kind        string
-	text        string
-	tool        string
-	target      string
-	command     string
-	arguments   string
-	callID      string
-	output      string
-	ok          bool
-	exitCode    int
-	hasExitCode bool
-	at          time.Time
-	duration    time.Duration
-	workerID string
-	workerRole string
-	workerTask string
-	workerStatus string
-	approval *approvalRequest
-	models   []gemini.ModelOption
-	role     *agent.RoleDefinition
+	kind              string
+	text              string
+	tool              string
+	target            string
+	command           string
+	arguments         string
+	callID            string
+	output            string
+	ok                bool
+	exitCode          int
+	hasExitCode       bool
+	at                time.Time
+	duration          time.Duration
+	workerID          string
+	workerRole        string
+	workerTask        string
+	workerStatus      string
+	approval          *approvalRequest
+	models            []gemini.ModelOption
+	role              *agent.RoleDefinition
 }
 
 type overlay struct {
-	title      string
-	items      []string
-	values     []string
-	keys       []string
-	settingKey string
-	selected   string
-	index      int
-	kind       string
-	footer     string
-	parent     *overlay
+	title          string
+	items          []string
+	values         []string
+	keys           []string
+	settingKey     string
+	selected       string
+	index          int
+	kind           string
+	footer         string
+	parent         *overlay
 	allItems       []string
 	allValues      []string
 	allFilterTerms [][]string
 	filter         string
-	filterActive bool
-	searchItems  []string
-	searchValues []string
-	searchKeys   []string
-	searchQuery  string
-	searchActive bool
-	searchEmpty  bool
+	filterActive   bool
+	searchItems    []string
+	searchValues   []string
+	searchKeys     []string
+	searchHints    []string
+	searchQuery    string
+	searchActive   bool
+	searchEmpty    bool
+}
+
+// searchHintSource returns the per-row text the / filter ranks against when
+// richer metadata than the visible row is available (settings browser).
+func (o *overlay) searchHintSource() []string {
+	if len(o.searchHints) == 0 {
+		return nil
+	}
+	return o.searchHints
 }
 
 type settingEdit struct {
@@ -130,85 +140,81 @@ type colors struct {
 }
 
 var commandNames = []string{
-	"/add-dir", "/agent", "/approve", "/artifact", "/ask", "/boost", "/btw", "/clear", "/codesearch",
-	"/config", "/context", "/conversation", "/copy", "/credits", "/diff", "/effort",
-	"/exit", "/fast", "/feedback", "/fork", "/goal", "/grill-me", "/help", "/hooks",
+	"/agent", "/approve", "/ask", "/boost", "/clear", "/codesearch",
+	"/config", "/context", "/conversation", "/copy", "/diff", "/effort",
+	"/exit", "/fast", "/feedback", "/goal", "/grill-me", "/help", "/hooks",
 	"/keybindings", "/learn", "/login", "/logout", "/mcp", "/model", "/new", "/open",
-	"/max-turns", "/permissions", "/plan", "/planning", "/plugin", "/plugins", "/quit",
-	"/remote-control", "/rename", "/resume", "/rewind", "/schedule", "/settings", "/branch",
-	"/sandbox", "/skills", "/statusline", "/system-prompt", "/switch", "/tasks", "/theme", "/teamwork", "/teamwork-preview", "/teamwork-recover", "/temperature",
-	"/title", "/undo", "/usage", "/quota", "/verbose", "/voice", "/record", "/browser",
+	"/max-turns", "/permissions", "/plan", "/planning", "/quit",
+	"/resume", "/rewind", "/schedule", "/settings",
+	"/sandbox", "/shell", "/skills", "/statusline", "/system-prompt", "/switch", "/tasks", "/theme", "/teamwork", "/teamwork-preview", "/teamwork-recover", "/temperature",
+	"/title", "/undo", "/usage", "/verbose",
 }
 
 var commandDescription = map[string]string{
-	"/add-dir": "Add a directory to the active workspace",
-	"/agent": "Select a role or create one from a natural-language description",
+
+	"/agent":   "Select a role or create one from a natural-language description",
 	"/approve": "Enable autopilot permissions",
-	"/ask": "Enable approval for tool operations",
-	"/artifact": "Open artifact review",
+	"/ask":     "Enable approval for tool operations",
+
 	"/boost": "Run a deep-reasoning task",
-	"/branch": "Alias for /fork",
-	"/btw": "Ask a side question",
-	"/browser": "Browser research (not available in this build)",
-	"/clear": "Clear terminal and conversation context",
-	"/codesearch": "Search code with the agent",
-	"/config": "Open settings (alias: /settings)",
-	"/context": "Show context usage",
+
+	"/clear":        "Clear terminal and conversation context",
+	"/codesearch":   "Search code with the agent",
+	"/config":       "Open settings (alias: /settings)",
+	"/context":      "Show context usage",
 	"/conversation": "Resume a conversation (alias: /resume)",
-	"/copy": "Copy the last agent response",
-	"/credits": "Show account credits",
-	"/diff": "Open the working-tree diff",
-	"/effort": "Set model-supported reasoning effort: default, none, minimal, low, medium, high, xhigh, max",
+	"/copy":         "Copy the last agent response",
+
+	"/diff":        "Open the working-tree diff",
+	"/effort":      "Set model-supported reasoning effort: default, none, minimal, low, medium, high, xhigh, max",
 	"/temperature": "Set sampling temperature (0–2), or restore the model/provider default",
-	"/exit": "Exit the CLI",
-	"/fast": "Enable fast reasoning mode",
-	"/feedback": "Show project feedback information",
-	"/fork": "Fork the current conversation (alias: /branch)",
-	"/goal": "Run continuously toward a goal",
-	"/grill-me": "Interview before executing a task",
-	"/help": "Show commands and shortcuts",
-	"/hooks": "Browse hook files",
+	"/exit":        "Exit the CLI",
+	"/fast":        "Enable fast reasoning mode",
+	"/feedback":    "Show project feedback information",
+
+	"/goal":        "Run continuously toward a goal",
+	"/grill-me":    "Interview before executing a task",
+	"/help":        "Show commands and shortcuts",
+	"/hooks":       "Browse hook files",
 	"/keybindings": "Show keyboard shortcuts",
-	"/learn": "Turn session corrections into project rules/skills",
-	"/login": "Sign in with the active model provider",
-	"/logout": "Log out of the active model provider",
-	"/mcp": "Manage stdio MCP servers and discovered tools",
-	"/model": "Select a catalog model or try a custom Antigravity model ID",
-	"/max-turns": "Set the maximum agent turns (0–500; 0 disables the limit)",
-	"/new": "Clear conversation (alias: /clear)",
-	"/open": "Open a file in the external editor",
+	"/learn":       "Turn session corrections into project rules/skills",
+	"/login":       "Sign in with the active model provider",
+	"/logout":      "Log out of the active model provider",
+	"/mcp":         "Manage stdio MCP servers and discovered tools",
+	"/model":       "Select a catalog model or try a custom Antigravity model ID",
+	"/max-turns":   "Set the maximum agent turns (0–500; 0 disables the limit)",
+	"/new":         "Clear conversation (alias: /clear)",
+	"/open":        "Open a file in the external editor",
 	"/permissions": "Set tool permission mode",
-	"/plan": "Plan a task before execution",
-	"/planning": "Enable high-effort planning mode",
-	"/plugin": "Open plugin manager",
-	"/plugins": "Alias for /plugin",
+	"/plan":        "Plan a task before execution",
+	"/planning":    "Enable high-effort planning mode",
+
 	"/quit": "Exit the CLI",
-	"/quota": "Alias for /usage",
-	"/record": "Alias for /voice",
-	"/remote-control": "Remote-control status",
+
 	"/sandbox": "Enable, disable, or inspect the Bubblewrap terminal sandbox",
-	"/rename": "Rename the current conversation",
-	"/resume": "Open the conversation picker",
-	"/rewind": "Roll back one conversation turn",
-	"/schedule": "Open the scheduled task manager",
-	"/settings": "Alias for /config",
-	"/skills": "Browse agent skills",
-	"/statusline": "Customize status line",
-	"/system-prompt": "Select a system prompt profile",
-	"/switch": "Alias for /resume",
-	"/theme": "Select color theme; terminal uses your terminal's default foreground/background and configured ANSI 16-color palette",
-	"/tasks": "Open scheduled task manager",
-	"/teamwork": "Run a collaborative team task",
+	"/shell":   "Show or set the shell backend: auto, cmd, powershell, pwsh, or bash",
+
+	"/resume":           "Open the conversation picker",
+	"/rewind":           "Roll back one conversation turn",
+	"/schedule":         "Open the scheduled task manager",
+	"/settings":         "Alias for /config",
+	"/skills":           "Browse agent skills",
+	"/statusline":       "Customize status line",
+	"/system-prompt":    "Select a system prompt profile",
+	"/switch":           "Alias for /resume",
+	"/theme":            "Select color theme; terminal uses your terminal's default foreground/background and configured ANSI 16-color palette",
+	"/tasks":            "Open scheduled task manager",
+	"/teamwork":         "Run a collaborative team task",
 	"/teamwork-preview": "Preview a worker plan without executing it",
 	"/teamwork-recover": "List or recover interrupted isolated worker snapshots",
-	"/title": "Toggle terminal title updates",
-	"/undo": "Alias for /rewind",
-	"/usage": "Display model quota usage",
-	"/verbose": "Control tool-result visibility and Gemini/NVIDIA thought summaries independently",
-	"/voice": "Voice input (not available in this build)",
+	"/title":            "Toggle terminal title updates",
+	"/undo":             "Alias for /rewind",
+	"/usage":            "Display model quota usage",
+	"/verbose":          "Control tool-result visibility and Gemini/NVIDIA thought summaries independently",
 }
 
 var permissionModeNames = []string{"disable", "read-only", "workspace-write", "ask", "autopilot"}
+
 type settingsGroup struct {
 	id          string
 	title       string
@@ -217,33 +223,32 @@ type settingsGroup struct {
 	keys        []string
 }
 
-var settingsGroups = []settingsGroup{
-	{id: "provider", title: "Provider & credentials", description: "Select the active model provider and manage its authentication.", keys: []string{"modelProvider", "credentials", "modelBaseURL"}},
-	{id: "model", title: "Model & reasoning", description: "Select the active model and reasoning options. Search backend is configured per model in the model picker.", keys: []string{"model", "effort", "temperature"}},
-	{id: "verbose", title: "Verbose output", description: "Independently control visible tool results and provider thought summaries.", keys: []string{"verboseTools", "verboseNVIDIA", "verboseGemini", "showThoughts"}},
-	{id: "rate-limits", title: "API rate limits", description: "Provider-specific request pacing, token budgets and retry behavior."},
-	{id: "nvidia", title: "NVIDIA API Catalog", parent: "rate-limits", keys: []string{"nvidiaRPM", "nvidiaTPM", "nvidiaMaxOutputTokens", "nvidiaRetryOn429", "nvidiaMaxBackoff"}},
-	{id: "groq", title: "Groq API", parent: "rate-limits", keys: []string{"groqRPM", "groqRPD", "groqITPM", "groqOTPM", "groqTPM", "groqTPD", "groqMaxOutputTokens", "groqRetryOn429", "groqMaxBackoff"}},
-	{id: "model-filters", title: "Provider model filters", description: "Persistent search filters for each provider's model catalogue."},
-	{id: "filter-gemini", title: "Google Antigravity", parent: "model-filters", keys: []string{"modelFilter:gemini"}},
-	{id: "filter-gemini-api", title: "Gemini Developer API", parent: "model-filters", keys: []string{"modelFilter:gemini-api"}},
-	{id: "filter-ai-studio", title: "Google AI Studio", parent: "model-filters", keys: []string{"modelFilter:ai-studio"}},
-	{id: "filter-gemini-live", title: "Gemini Live", parent: "model-filters", keys: []string{"modelFilter:gemini-live"}},
-	{id: "filter-openai", title: "ChatGPT", parent: "model-filters", keys: []string{"modelFilter:openai"}},
-	{id: "filter-openai-api", title: "OpenAI API", parent: "model-filters", keys: []string{"modelFilter:openai-api"}},
-	{id: "filter-openai-compatible", title: "OpenAI-compatible", parent: "model-filters", keys: []string{"modelFilter:openai-compatible"}},
-	{id: "filter-openrouter", title: "OpenRouter", parent: "model-filters", keys: []string{"modelFilter:openrouter"}},
-	{id: "filter-groq", title: "Groq", parent: "model-filters", keys: []string{"modelFilter:groq"}},
-	{id: "filter-nvidia", title: "NVIDIA", parent: "model-filters", keys: []string{"modelFilter:nvidia"}},
-	{id: "filter-json", title: "All filters · JSON", parent: "model-filters", keys: []string{"modelFilters"}},
-	{id: "session", title: "Session & execution limits", description: "History compression, context management, request limits and teamwork concurrency.", keys: []string{"sessionCompression", "contextWindowTokens", "contextOutputReserveTokens", "contextSafetyHeadroomTokens", "maxTurns", "maxToolCalls", "maxRunSeconds", "maxWorkers"}},
-	{id: "mcp", title: "MCP integrations", description: "Global control of remote MCP server processes and tool discovery.", keys: []string{"mcpEnabled"}},
-	{id: "permissions", title: "Permissions & security", description: "Control tool access, workspace boundaries and command approvals.", keys: []string{"approvalMode", "approvalRules", "enableTerminalSandbox", "allowNonWorkspaceAccess"}},
-	{id: "safety", title: "Gemini safety filters", description: "Provider-side content safety thresholds for Gemini API models.", keys: []string{"safetySettings:HARM_CATEGORY_HARASSMENT", "safetySettings:HARM_CATEGORY_HATE_SPEECH", "safetySettings:HARM_CATEGORY_SEXUALLY_EXPLICIT", "safetySettings:HARM_CATEGORY_DANGEROUS_CONTENT"}},
-	{id: "interface", title: "Interface & appearance", description: "Themes, terminal behavior, status, notifications and tool output.", keys: []string{"theme", "colorScheme", "altScreenMode", "streamingMode", "notifications", "showTips", "verbosity", "runningLightSpeed", "showStatus", "trajectory", "mouseMode"}},
-	{id: "editor", title: "External editor", description: "Configure the editor used for prompts and file editing.", keys: []string{"editor", "editorMode"}},
-	{id: "keyboard", title: "Keyboard shortcuts", description: "Remap or unbind interactive TUI actions.", keys: []string{"hotkeys"}},
-	{id: "system", title: "System prompt", description: "Edit the additional system instruction sent to the model.", keys: []string{"systemPrompt"}},
+// settingsGroups is derived from config.SettingCategories() and the Category
+// field on each config.Setting: one source of truth for the settings
+// browser. The TUI must not keep a second hand-written category map.
+var settingsGroups = buildSettingsGroups()
+
+func buildSettingsGroups() []settingsGroup {
+	categories := config.SettingCategories()
+	fields := config.Settings()
+	byID := make(map[string][]string, len(categories))
+	for _, field := range fields {
+		if field.Category == "" {
+			continue
+		}
+		byID[field.Category] = append(byID[field.Category], field.Key)
+	}
+	groups := make([]settingsGroup, 0, len(categories))
+	for _, category := range categories {
+		groups = append(groups, settingsGroup{
+			id:          category.ID,
+			title:       category.Title,
+			parent:      category.Parent,
+			description: category.Description,
+			keys:        byID[category.ID],
+		})
+	}
+	return groups
 }
 
 func settingsGroupByID(id string) (settingsGroup, bool) {
@@ -281,38 +286,37 @@ func settingsGroupPath(id string) string {
 	return "Configuration › " + strings.Join(parts, " › ")
 }
 
-
 type UI struct {
-	agent *agent.Agent
-	cfg   config.Config
+	agent         *agent.Agent
+	cfg           config.Config
 	taskScheduler *scheduler.Scheduler
-	col   colors
+	col           colors
 
-	lines []message
-	input []rune
-	cursor int
-	killBuffer string
+	lines           []message
+	input           []rune
+	cursor          int
+	killBuffer      string
 	verticalGoalCol int
 	verticalGoalSet bool
 
-	history    promptHistory
-	scrollTop int
+	history      promptHistory
+	scrollTop    int
 	followBottom bool
 	undoStack    []string
 	redoStack    []string
 
-	working bool
-	requestGeneration uint64
-	interrupting bool
-	cancel  context.CancelFunc
-	status  string
-	ticker  *time.Ticker
-	lastCtrlC time.Time
-	interruptStarted time.Time
+	working               bool
+	requestGeneration     uint64
+	interrupting          bool
+	cancel                context.CancelFunc
+	status                string
+	ticker                *time.Ticker
+	lastCtrlC             time.Time
+	interruptStarted      time.Time
 	interruptWarningShown bool
 
-	requestStarted        time.Time
-	requestUsageStart     tokenusage.Totals
+	requestStarted      time.Time
+	requestUsageStart   tokenusage.Totals
 	requestStatusActive bool
 	requestStatusDrawn  bool
 	requestStatusFrame  int
@@ -324,55 +328,63 @@ type UI struct {
 	completionSessionEntries []session.Entry
 	completionSessionLoaded  bool
 
-	overlay      *overlay
-	configEdit   *settingEdit
-	approval     *approvalRequest
-	pendingRole  *agent.RoleDefinition
-	toolCommands map[string]string
-	inputReader *pausableTerminalInput
+	overlay         *overlay
+	configEdit      *settingEdit
+	approval        *approvalRequest
+	pendingRole     *agent.RoleDefinition
+	toolCommands    map[string]string
+	inputReader     *pausableTerminalInput
 	terminalHandoff bool
-	deferredEvents []uiEvent
+	deferredEvents  []uiEvent
 
-	schedulerDraft      *scheduleDraft
-	schedulerEventName  string
-	selectedScheduleID  string
+	schedulerDraft     *scheduleDraft
+	schedulerEventName string
+	selectedScheduleID string
 
 	events       chan uiEvent
 	streamNotify chan struct{}
 	streamChunks []string
 	keys         chan string
-	resize chan os.Signal
+	resize       chan os.Signal
 
-	showStatus bool
-	title      bool
-	mouseMode  bool
+	showStatus      bool
+	title           bool
+	mouseMode       bool
 	trajectory      bool
+	detailsFolded   bool
 	altScreenActive bool
 	exit            bool
 
-	modelOptions []gemini.ModelOption
-	modelLoading bool
+	modelOptions         []gemini.ModelOption
+	modelLoading         bool
+	modelOptionsLoadedAt time.Time
+	modelOptionsProvider string
 	pendingOverlayParent *overlay
-	streaming    bool
-	lineMode     bool
-	spinnerFrame int
-	spinnerVisible bool
-	streamStarted bool
-	streamLastByte byte
-	raw          rawState
-	termCols      int
-	termRows      int
-	streamMu      sync.Mutex
-	streamBufMu   sync.Mutex
-	streamBuf     strings.Builder
-	streamText    strings.Builder
-	lineMarkdown  *markdownStreamState
-	lineOverlayRows int
-	promptRowsRendered int
-	promptCursorRow    int
-	promptLineWidths   []int
-	promptCursorLine   int
-	promptCursorColumn int
+	streaming            bool
+	lastStreamRender     time.Time
+	lineMode             bool
+	spinnerFrame         int
+	spinnerVisible       bool
+	streamStarted        bool
+	streamLastByte       byte
+	raw                  rawState
+	termCols             int
+	termRows             int
+	prevFrame            string
+	rootCtx              context.Context
+	streamMu             sync.Mutex
+	streamBufMu          sync.Mutex
+	streamBuf            strings.Builder
+	streamText           strings.Builder
+	thoughtBuf           strings.Builder
+	thoughtPending       bool
+	lineMarkdown         *markdownStreamState
+	lineOverlayRows      int
+	promptRowsRendered   int
+	promptCursorRow      int
+	promptLineWidths     []int
+	promptCursorLine     int
+	promptCursorColumn   int
 
 	visualCache          []message
 	visualCacheCols      int
@@ -382,6 +394,7 @@ type UI struct {
 	visualCacheLastKind  string
 	visualCacheWorking   bool
 	visualCacheStatus    string
+	visualCacheFolded    bool
 	visualCacheValid     bool
 }
 
@@ -392,22 +405,23 @@ func New(a *agent.Agent, schedulers ...*scheduler.Scheduler) *UI {
 		taskScheduler = schedulers[0]
 	}
 	u := &UI{
-		agent:       a,
-		cfg:         cfg,
+		agent:         a,
+		cfg:           cfg,
 		taskScheduler: taskScheduler,
-		col:         newColors(cfg),
-		events:       make(chan uiEvent, 64),
-		streamNotify: make(chan struct{}, 1),
-		keys:         make(chan string, 32),
-		resize:      make(chan os.Signal, 1),
-		history:      newPromptHistory(nil),
-		followBottom: true,
-		showStatus:   cfg.ShowStatus,
-		title:        true,
-		mouseMode:    cfg.MouseMode,
-		lineMode:     true,
-		trajectory:   cfg.Trajectory,
-		toolCommands: make(map[string]string),
+		col:           newColors(cfg),
+		events:        make(chan uiEvent, 64),
+		streamNotify:  make(chan struct{}, 1),
+		keys:          make(chan string, 32),
+		resize:        make(chan os.Signal, 1),
+		history:       newPromptHistory(nil),
+		followBottom:  true,
+		showStatus:    cfg.ShowStatus,
+		title:         true,
+		mouseMode:     cfg.MouseMode,
+		lineMode:      true,
+		trajectory:    cfg.Trajectory,
+		detailsFolded: true,
+		toolCommands:  make(map[string]string),
 	}
 	if taskScheduler != nil {
 		taskScheduler.SetApprovalHandler(u.confirmScheduledOperation)
@@ -481,7 +495,7 @@ func (u *UI) restoreChatHistory() {
 				u.lines = append(u.lines, message{"dim", "  task: " + entry.WorkerTask})
 			}
 			if strings.TrimSpace(entry.Output) != "" {
-				u.addBlock("  ↳ worker summary", entry.Output, "dim")
+				u.addBlock("  ↳ worker summary", entry.Output, "tool-output")
 			}
 		default:
 			switch entry.Role {
@@ -501,12 +515,11 @@ func (u *UI) restoreChatHistory() {
 	u.visualCacheValid = false
 }
 
-func IsTerminal() bool {
-	fi, err := os.Stdin.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
-}
-
 func (u *UI) Run(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	u.rootCtx = ctx
 	state, err := rawMode()
 	if err != nil {
 		return err
@@ -531,7 +544,7 @@ func (u *UI) Run(ctx context.Context) error {
 	setBracketedPaste(true)
 	setEnhancedKeyboard(true)
 	u.refreshTerminalSize()
-	u.lineMode = true
+	u.lineMode = lineModeForTerminal(runtime.GOOS, os.Getenv("TERM"))
 	u.applyTerminalMode()
 	fmt.Print("\x1b[?25h\x1b[0m")
 	u.setTitle()
@@ -567,12 +580,17 @@ func (u *UI) Run(ctx context.Context) error {
 		u.history = newPromptHistory(prompts)
 	}
 
-	u.termWrite(u.paint("info", "agy-open  ·  terminal agent") + "\n")
-	u.termWrite(u.paint("dim", "workspace  "+u.agent.WorkspaceRoot()) + "\n")
-	if u.cfg.ShowTips {
-		u.termWrite(u.paint("hint", "scrollback mode · terminal owns output history · /config opens settings") + "\n")
+	if u.lineMode {
+		u.termWrite(u.paint("info", "agy-open  ·  terminal agent") + "\n")
+		u.termWrite(u.paint("dim", "workspace  "+u.agent.WorkspaceRoot()) + "\n")
+		if u.cfg.ShowTips {
+			u.termWrite(u.paint("hint", "scrollback mode · terminal owns output history · /config opens settings") + "\n")
+			u.termWrite(u.paint("hint", "Ctrl+J inserts a newline · Ctrl+G edits the prompt in an external editor · ! runs an interactive shell") + "\n")
+		}
+		u.printPrompt()
+	} else {
+		u.render()
 	}
-	u.printPrompt()
 
 	go u.keyLoop()
 	ticker := time.NewTicker(u.animationSpeed())
@@ -724,6 +742,7 @@ func (u *UI) handleKey(ctx context.Context, key string) {
 	beforeWorking := u.working
 	beforeScrollTop := u.scrollTop
 	beforeFollowBottom := u.followBottom
+	beforeDetailsFolded := u.detailsFolded
 
 	if key == "EOF" {
 		u.exit = true
@@ -788,23 +807,23 @@ func (u *UI) handleKey(ctx context.Context, key string) {
 			u.updateCompletion()
 		}
 	case "BACKSPACE", "CTRL-H":
-		if !u.working {
-			u.history.edit()
-			u.saveUndo()
-			u.deleteBackward()
-			u.updateCompletion()
-		}
+		// Editing stays live while a task runs so a steering draft can be fixed.
+		u.history.edit()
+		u.saveUndo()
+		u.deleteBackward()
+		u.updateCompletion()
 	case "CTRL-D":
-		if !u.working {
-			if len(u.input) == 0 {
+		if len(u.input) == 0 {
+			if !u.working {
 				u.exit = true
 				return
 			}
-			u.history.edit()
-			u.saveUndo()
-			u.deleteForward()
-			u.updateCompletion()
+			return
 		}
+		u.history.edit()
+		u.saveUndo()
+		u.deleteForward()
+		u.updateCompletion()
 	case "CTRL-W":
 		u.killWordBackward()
 	case "CTRL-U":
@@ -863,6 +882,8 @@ func (u *UI) handleKey(ctx context.Context, key string) {
 		u.persistConfig()
 	case "CTRL-O":
 		u.openShell()
+	case "TOGGLE-DETAILS":
+		u.toggleDetails()
 	case "ALT-O":
 		u.trajectory = !u.trajectory
 		u.cfg.Trajectory = u.trajectory
@@ -880,7 +901,7 @@ func (u *UI) handleKey(ctx context.Context, key string) {
 			u.cyclePermission()
 		}
 	default:
-		if strings.HasPrefix(key, "RUNE:") && !u.working {
+		if strings.HasPrefix(key, "RUNE:") {
 			r := []rune(strings.TrimPrefix(key, "RUNE:"))
 			if len(r) == 1 {
 				u.history.edit()
@@ -901,6 +922,7 @@ func (u *UI) handleKey(ctx context.Context, key string) {
 		beforeWorking != u.working ||
 		beforeScrollTop != u.scrollTop ||
 		beforeFollowBottom != u.followBottom ||
+		beforeDetailsFolded != u.detailsFolded ||
 		key == "CTRL-L"
 
 	if full {
@@ -972,23 +994,23 @@ func (u *UI) handleLineKey(ctx context.Context, key string) {
 			u.updateCompletion()
 		}
 	case "BACKSPACE", "CTRL-H":
-		if !u.working {
-			u.history.edit()
-			u.saveUndo()
-			u.deleteBackward()
-			u.updateCompletion()
-		}
+		// Editing stays live while a task runs so a steering draft can be fixed.
+		u.history.edit()
+		u.saveUndo()
+		u.deleteBackward()
+		u.updateCompletion()
 	case "CTRL-D":
-		if !u.working {
-			if len(u.input) == 0 {
+		if len(u.input) == 0 {
+			if !u.working {
 				u.exit = true
 				return
 			}
-			u.history.edit()
-			u.saveUndo()
-			u.deleteForward()
-			u.updateCompletion()
+			return
 		}
+		u.history.edit()
+		u.saveUndo()
+		u.deleteForward()
+		u.updateCompletion()
 	case "CTRL-W":
 		u.killWordBackward()
 	case "CTRL-U":
@@ -1034,6 +1056,8 @@ func (u *UI) handleLineKey(ctx context.Context, key string) {
 		}
 	case "CTRL-O":
 		u.openShell()
+	case "TOGGLE-DETAILS":
+		u.toggleDetails()
 	case "ALT-O":
 		u.trajectory = !u.trajectory
 		u.cfg.Trajectory = u.trajectory
@@ -1051,7 +1075,9 @@ func (u *UI) handleLineKey(ctx context.Context, key string) {
 			u.cyclePermission()
 		}
 	default:
-		if strings.HasPrefix(key, "RUNE:") && !u.working {
+		// Typing stays possible while a task runs so the user can draft a
+		// steering message; Enter queues it for the active run.
+		if strings.HasPrefix(key, "RUNE:") {
 			r := []rune(strings.TrimPrefix(key, "RUNE:"))
 			if len(r) == 1 {
 				u.history.edit()
@@ -1140,7 +1166,11 @@ func (u *UI) submitOnEnter(ctx context.Context) {
 	}
 	if !u.working {
 		u.submit(ctx)
+		return
 	}
+	// Steering: Enter while a task runs queues the message for the active
+	// run instead of being silently dropped.
+	u.steerCurrentInput()
 }
 
 func (u *UI) submit(ctx context.Context) {
@@ -1204,9 +1234,6 @@ func normalizePastedText(text string) string {
 }
 
 func (u *UI) insertPastedText(text string) {
-	if u.working {
-		return
-	}
 	text = normalizePastedText(text)
 	if text == "" {
 		return
@@ -1246,8 +1273,12 @@ func (u *UI) startAgent(parent context.Context, prompt string) {
 	u.streamBuf.Reset()
 	u.streamChunks = nil
 	u.streamBufMu.Unlock()
-	u.clearPrompt()
-	u.termWrite(u.paint("user", "› "+displayPrompt(prompt)) + "\n")
+	if u.lineMode {
+		u.clearPrompt()
+		u.termWrite(u.paint("user", "› "+displayPrompt(prompt)) + "\n")
+	} else {
+		u.visualCacheValid = false
+	}
 	_, u.requestUsageStart = u.agent.ProviderUsageSummary()
 	u.requestStarted = time.Now()
 	u.requestStatusDrawn = false
@@ -1256,7 +1287,11 @@ func (u *UI) startAgent(parent context.Context, prompt string) {
 	if u.requestStatusActive {
 		u.streamLastByte = '\n'
 	}
-	u.printSpinner()
+	if u.lineMode {
+		u.printSpinner()
+	} else {
+		u.render()
+	}
 
 	runCtx, cancel := context.WithCancel(parent)
 	u.cancel = cancel
@@ -1340,18 +1375,18 @@ func (u *UI) finishGeneratedRole(ev uiEvent) {
 	}
 	if u.lineMode {
 		u.clearSpinner()
-		u.termWrite(u.paint("info", "Generated agent role preview: "+role.Name)+"\n")
+		u.termWrite(u.paint("info", "Generated agent role preview: "+role.Name) + "\n")
 		for _, line := range strings.Split(string(preview), "\n") {
-			u.termWrite(u.paint("dim", line)+"\n")
+			u.termWrite(u.paint("dim", line) + "\n")
 		}
 	} else {
 		u.addBlock("Generated agent role preview: "+role.Name, string(preview), "info")
 	}
 	u.overlay = &overlay{
-		title: "Save generated role?",
-		items: []string{"Save " + role.Name, "Discard"},
+		title:  "Save generated role?",
+		items:  []string{"Save " + role.Name, "Discard"},
 		values: []string{"save", "discard"},
-		kind: "generated-role",
+		kind:   "generated-role",
 		footer: "Review the JSON above · Enter confirm · Esc discard",
 	}
 	if u.lineMode {
@@ -1397,7 +1432,7 @@ func agentEventToUIEvent(e agent.Event) uiEvent {
 	}
 	return uiEvent{
 		runGeneration: e.RunGeneration,
-		kind: e.Kind, tool: e.Tool, target: e.Target, command: command, callID: e.CallID,
+		kind:          e.Kind, tool: e.Tool, target: e.Target, command: command, callID: e.CallID,
 		arguments: e.Arguments, output: e.Output, ok: e.OK,
 		exitCode: e.ExitCode, hasExitCode: e.HasExitCode, at: e.At, duration: e.Duration,
 		workerID: e.WorkerID, workerRole: e.WorkerRole,
@@ -1443,7 +1478,9 @@ func (u *UI) confirmContext(ctx context.Context, action, target string) tools.Ap
 	}
 	select {
 	case decision := <-req.reply:
-		if ctx.Err() != nil { return tools.ApprovalDeny }
+		if ctx.Err() != nil {
+			return tools.ApprovalDeny
+		}
 		return decision
 	case <-ctx.Done():
 		return tools.ApprovalDeny
@@ -1455,9 +1492,9 @@ func (u *UI) confirmScheduledOperation(ctx context.Context, action, target strin
 		ctx = context.Background()
 	}
 	req := &approvalRequest{
-		action: action,
-		target: target,
-		reply:  make(chan tools.ApprovalDecision, 1),
+		action:    action,
+		target:    target,
+		reply:     make(chan tools.ApprovalDecision, 1),
 		ctx:       ctx,
 		scheduled: true,
 	}
@@ -1521,7 +1558,11 @@ func (u *UI) renderStreamDelta(chunk string) {
 	}
 	u.appendStreamText(chunk)
 	if !u.lineMode {
-		u.render()
+		now := time.Now()
+		if now.Sub(u.lastStreamRender) > 50*time.Millisecond {
+			u.lastStreamRender = now
+			u.render()
+		}
 	}
 }
 
@@ -1572,6 +1613,53 @@ func effectiveStreamingMode(mode string) string {
 	default:
 		return "line"
 	}
+}
+
+// bufferThoughtDelta accumulates streamed thought-summary deltas so a turn's
+// reasoning renders as a single dimmed block once it is flushed, instead of
+// one row per provider delta.
+func (u *UI) bufferThoughtDelta(text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	u.thoughtBuf.WriteString(text)
+	u.thoughtPending = true
+	u.status = "Thinking"
+}
+
+// flushThoughtBlock renders the buffered thought summary when the turn moves
+// on (answer text, a tool call, or completion) and resets the buffer. Partial
+// thoughts are dropped on interrupt, matching the answer-stream behavior.
+func (u *UI) flushThoughtBlock() {
+	if !u.thoughtPending {
+		return
+	}
+	u.thoughtPending = false
+	text := strings.TrimSpace(u.thoughtBuf.String())
+	u.thoughtBuf.Reset()
+	if text == "" || u.interrupting {
+		return
+	}
+	if u.lineMode {
+		u.clearSpinner()
+		cols, _ := u.terminalSize()
+		if u.detailsFolded {
+			u.termWrite(u.paint("dim", foldedDetailSummary("thought-output", text)) + "\n")
+		} else {
+			var block strings.Builder
+			for _, line := range wrapText("[thought] "+text, cols) {
+				block.WriteString(line)
+				block.WriteString("\n")
+			}
+			u.termWrite(u.paint("tool-output", block.String()))
+		}
+		return
+	}
+	u.lines = append(u.lines,
+		message{"thought-heading", "Thought summary"},
+		message{"thought-output", text},
+	)
+	u.visualCacheValid = false
 }
 
 func (u *UI) appendStreamText(text string) {
@@ -1665,6 +1753,9 @@ func (u *UI) handleEvent(ev uiEvent) {
 	}
 	if ev.kind != "text_delta" {
 		u.flushQueuedStreamDeltas()
+		if ev.kind != "thought" {
+			u.flushThoughtBlock()
+		}
 	}
 	u.streamMu.Lock()
 	if u.terminalHandoff {
@@ -1687,6 +1778,9 @@ func (u *UI) handleEvent(ev uiEvent) {
 	}
 	switch ev.kind {
 	case "text_delta":
+		if strings.TrimSpace(ev.text) != "" {
+			u.flushThoughtBlock()
+		}
 		if ev.text != "" {
 			u.appendStreamText(ev.text)
 		}
@@ -1697,6 +1791,14 @@ func (u *UI) handleEvent(ev uiEvent) {
 		if ev.kind == "stream_retry" {
 			u.status = "Retrying response"
 		}
+	case "steered":
+		u.lines = append(u.lines, message{"user", ev.output})
+		u.lines = append(u.lines, message{"info", "Steering message delivered to the running task."})
+	case "thought":
+		// Provider thought summaries stream as deltas; they are buffered and
+		// rendered as one dimmed block when the turn moves on, never mixed into
+		// the answer stream, and are excluded from model history.
+		u.bufferThoughtDelta(ev.output)
 	case "tool_start":
 		u.status = "Running " + toolDisplayName(ev.tool)
 		kind := "tool"
@@ -1725,7 +1827,7 @@ func (u *UI) handleEvent(ev uiEvent) {
 		kind, line := u.workerEndLine(ev)
 		u.lines = append(u.lines, message{kind, line})
 		if strings.TrimSpace(ev.output) != "" {
-			u.addBlock("  ↳ worker summary", u.formatToolOutput(ev.output), "dim")
+			u.addBlock("  ↳ worker summary", u.formatToolOutput(ev.output), "tool-output")
 		}
 	case "approval":
 		if u.setPendingApproval(ev.approval) {
@@ -1739,10 +1841,14 @@ func (u *UI) handleEvent(ev uiEvent) {
 			parent := u.pendingOverlayParent
 			u.pendingOverlayParent = nil
 			u.restoreOverlay(parent)
-			if u.lineMode && u.overlay != nil { u.renderLineOverlay() }
+			if u.lineMode && u.overlay != nil {
+				u.renderLineOverlay()
+			}
 			break
 		}
 		u.modelOptions = ev.models
+		u.modelOptionsLoadedAt = time.Now()
+		u.modelOptionsProvider = u.cfg.ModelProvider
 		parent := u.pendingOverlayParent
 		u.pendingOverlayParent = nil
 		u.overlay = newModelPickerOverlay(ev.models, u.cfg.ModelFilter(u.cfg.ModelProvider), u.cfg)
@@ -1778,7 +1884,7 @@ func (u *UI) handleEvent(ev uiEvent) {
 	case "done":
 		u.agent.SetTextSink(nil)
 		u.flushStream()
-		if u.lineMarkdown != nil && !u.interrupting {
+		if u.lineMode && u.lineMarkdown != nil && !u.interrupting {
 			u.streamMu.Lock()
 			cols, _ := u.terminalSize()
 			final := u.lineMarkdown.Finish(cols, u.col)
@@ -1816,6 +1922,12 @@ func (u *UI) handleEvent(ev uiEvent) {
 		if u.cfg.Notifications {
 			fmt.Print("\a")
 		}
+		// Late steering messages queued after the run finished become fresh prompts.
+		u.resubmitPendingSteering(context.Background())
+	}
+	if !u.lineMode {
+		u.visualCacheValid = false
+		u.render()
 	}
 }
 
@@ -1833,9 +1945,21 @@ func runCompletionNotice(ok bool, output string) (kind, text string, show bool) 
 func (u *UI) handleLineEvent(ev uiEvent) {
 	switch ev.kind {
 	case "text_delta":
+		if strings.TrimSpace(ev.text) != "" {
+			u.flushThoughtBlock()
+		}
 		if ev.text != "" {
 			u.appendStreamText(ev.text)
 		}
+	case "steered":
+		u.clearSpinner()
+		u.termWrite(u.paint("user", "> "+ev.output) + "\n")
+		u.termWrite(u.paint("info", "Steering message delivered to the running task.") + "\n")
+		u.printSpinner()
+	case "thought":
+		u.clearSpinner()
+		u.bufferThoughtDelta(ev.output)
+		u.printSpinner()
 	case "tool_start":
 		u.clearSpinner()
 		u.status = "Running " + toolDisplayName(ev.tool)
@@ -1850,9 +1974,13 @@ func (u *UI) handleLineEvent(ev uiEvent) {
 		u.status = "Thinking"
 		if u.cfg.VerboseTools {
 			if output := rawToolOutput(ev.output); output != "" {
-				u.termWrite(u.paint("tool-output", output))
-				if !strings.HasSuffix(output, "\n") {
-					u.termWrite("\n")
+				if u.detailsFolded {
+					u.termWrite(u.paint("dim", foldedDetailSummary("tool-output", output)) + "\n")
+				} else {
+					u.termWrite(u.paint("tool-output", output))
+					if !strings.HasSuffix(output, "\n") {
+						u.termWrite("\n")
+					}
 				}
 			}
 		}
@@ -1881,7 +2009,12 @@ func (u *UI) handleLineEvent(ev uiEvent) {
 		u.termWrite(u.paint(kind, line) + "\n")
 		if strings.TrimSpace(ev.output) != "" {
 			u.termWrite(u.paint("dim", "  ↳ worker summary") + "\n")
-			u.termWrite(u.paint("dim", u.formatToolOutput(ev.output)) + "\n")
+			output := u.formatToolOutput(ev.output)
+			if u.detailsFolded {
+				u.termWrite(u.paint("dim", foldedDetailSummary("tool-output", output)) + "\n")
+			} else {
+				u.termWrite(u.paint("dim", output) + "\n")
+			}
 		}
 		if u.working && u.approval == nil {
 			u.printSpinner()
@@ -1930,6 +2063,8 @@ func (u *UI) handleLineEvent(ev uiEvent) {
 			return
 		}
 		u.modelOptions = ev.models
+		u.modelOptionsLoadedAt = time.Now()
+		u.modelOptionsProvider = u.cfg.ModelProvider
 		parent := u.pendingOverlayParent
 		u.pendingOverlayParent = nil
 		u.overlay = newModelPickerOverlay(ev.models, u.cfg.ModelFilter(u.cfg.ModelProvider), u.cfg)
@@ -2019,6 +2154,8 @@ func (u *UI) handleLineEvent(ev uiEvent) {
 		if u.cfg.Notifications {
 			fmt.Print("\a")
 		}
+		// Late steering messages queued after the run finished become fresh prompts.
+		u.resubmitPendingSteering(context.Background())
 		u.printPrompt()
 	}
 }
@@ -2267,7 +2404,7 @@ func (u *UI) warnIfInterruptStuck() {
 }
 
 func (u *UI) animate() {
-	if !u.working {
+	if !u.working || !u.lineMode {
 		return
 	}
 	// Approval prompts own the terminal until the user decides. Do not redraw
@@ -2283,6 +2420,31 @@ func (u *UI) animate() {
 	}
 	u.spinnerFrame++
 	u.printSpinner()
+}
+
+func (u *UI) toggleDetails() {
+	u.detailsFolded = !u.detailsFolded
+	u.visualCacheValid = false
+	if u.lineMode {
+		state := "expanded"
+		if u.detailsFolded {
+			state = "folded"
+		}
+		u.notifyMessage("info", "Thought/tool details "+state+" for new output; existing scrollback cannot be redrawn in line mode.")
+	}
+}
+
+func foldedDetailSummary(kind, text string) string {
+	label := "Tool output"
+	if kind == "thought-output" {
+		label = "Thought summary"
+	}
+	trimmed := strings.Trim(text, "\r\n")
+	lineCount := 0
+	if trimmed != "" {
+		lineCount = strings.Count(trimmed, "\n") + 1
+	}
+	return fmt.Sprintf("▸ %s folded · %d lines · Ctrl+O to expand", label, lineCount)
 }
 
 func (u *UI) requestStatusText(final bool) string {
@@ -2499,7 +2661,6 @@ func (u *UI) notifyMessage(kind, text string) {
 	}
 }
 
-
 func (u *UI) scheduleCommand(_ string) {
 	u.openSchedulerHome()
 }
@@ -2694,7 +2855,11 @@ func (u *UI) command(raw string, ctx context.Context) {
 
 	switch cmd {
 	case "/help":
-		if u.lineMode { u.printHelpLine() } else { u.openHelp() }
+		if u.lineMode {
+			u.printHelpLine()
+		} else {
+			u.openHelp()
+		}
 	case "/schedule":
 		u.scheduleCommand(arg)
 	case "/exit", "/quit":
@@ -2782,16 +2947,31 @@ func (u *UI) command(raw string, ctx context.Context) {
 	case "/temperature":
 		if arg == "" {
 			value, _ := config.SettingValue(u.cfg, "temperature")
-			if value == "default" { u.notifyMessage("info", "Sampling temperature: model/provider default (unset) · usage: /temperature <0–2|default>") } else { u.notifyMessage("info", "Sampling temperature: "+value+" · usage: /temperature <0–2|default>") }
-		} else if err := u.applyConfigSetting("temperature", arg); err != nil { u.notifyMessage("error", err.Error()) } else {
+			if value == "default" {
+				u.notifyMessage("info", "Sampling temperature: model/provider default (unset) · usage: /temperature <0–2|default>")
+			} else {
+				u.notifyMessage("info", "Sampling temperature: "+value+" · usage: /temperature <0–2|default>")
+			}
+		} else if err := u.applyConfigSetting("temperature", arg); err != nil {
+			u.notifyMessage("error", err.Error())
+		} else {
 			value, _ := config.SettingValue(u.cfg, "temperature")
-			if value == "default" { u.notifyMessage("success", "Sampling temperature: model/provider default") } else { u.notifyMessage("success", "Sampling temperature: "+value) }
+			if value == "default" {
+				u.notifyMessage("success", "Sampling temperature: model/provider default")
+			} else {
+				u.notifyMessage("success", "Sampling temperature: "+value)
+			}
 		}
 	case "/verbose":
 		args := strings.Fields(strings.ToLower(strings.TrimSpace(arg)))
 		target, value := "", ""
 		if len(args) == 0 || (len(args) == 1 && args[0] == "status") {
-			state := func(enabled bool) string { if enabled { return "on" }; return "off" }
+			state := func(enabled bool) string {
+				if enabled {
+					return "on"
+				}
+				return "off"
+			}
 			u.notifyMessage("info", "Verbose output: tools "+state(u.cfg.VerboseTools)+
 				" · NVIDIA thoughts "+state(u.cfg.VerboseNVIDIA)+
 				" · Gemini thoughts "+state(u.cfg.VerboseGemini))
@@ -2804,7 +2984,9 @@ func (u *UI) command(raw string, ctx context.Context) {
 				state := "off"
 				if (target == "tools" && u.cfg.VerboseTools) ||
 					(target == "nvidia" && u.cfg.VerboseNVIDIA) ||
-					(target == "gemini" && u.cfg.VerboseGemini) { state = "on" }
+					(target == "gemini" && u.cfg.VerboseGemini) {
+					state = "on"
+				}
 				u.notifyMessage("info", "Verbose "+target+": "+state+" · usage: /verbose "+target+" on|off")
 				break
 			case "on", "enable", "off", "disable":
@@ -2830,8 +3012,12 @@ func (u *UI) command(raw string, ctx context.Context) {
 		if target == "" || value == "" {
 			break
 		}
-		if value == "enable" { value = "on" }
-		if value == "disable" { value = "off" }
+		if value == "enable" {
+			value = "on"
+		}
+		if value == "disable" {
+			value = "off"
+		}
 		enabled := value == "on"
 		var err error
 		if target == "tools" {
@@ -2887,7 +3073,7 @@ func (u *UI) command(raw string, ctx context.Context) {
 		} else {
 			u.notifyMessage("success", "Conversation rewound")
 		}
-	case "/diff", "/artifact":
+	case "/diff":
 		u.showDiff()
 	case "/copy":
 		u.copyLast()
@@ -2930,10 +3116,27 @@ func (u *UI) command(raw string, ctx context.Context) {
 			}
 		case "", "status":
 			state := "disabled"
-			if u.cfg.EnableTerminalSandbox { state = "enabled" }
-			u.notifyMessage("info", "Terminal sandbox: "+state+" · usage: /sandbox on|off")
+			if u.cfg.EnableTerminalSandbox {
+				state = "enabled"
+			}
+			backend := u.agent.ShellBackendSummary()
+			u.notifyMessage("info", "Terminal sandbox: "+state+" · Shell backend: "+backend+" · usage: /sandbox on|off · /shell <backend>")
 		default:
 			u.notifyMessage("error", "usage: /sandbox [on|off|status]")
+		}
+	case "/shell":
+		switch strings.ToLower(strings.TrimSpace(arg)) {
+		case "":
+			u.notifyMessage("info", "Shell backend: "+u.agent.ShellBackendSummary()+" · usage: /shell [auto|cmd|powershell|pwsh|bash] · ! opens an interactive shell")
+		case "auto", "cmd", "powershell", "pwsh", "bash":
+			if err := u.agent.SetShellBackend(strings.ToLower(strings.TrimSpace(arg))); err != nil {
+				u.notifyMessage("error", err.Error())
+			} else {
+				u.cfg = u.agent.Config()
+				u.notifyMessage("success", "Shell backend set to "+strings.ToLower(strings.TrimSpace(arg)))
+			}
+		default:
+			u.notifyMessage("error", "usage: /shell [auto|cmd|powershell|pwsh|bash]")
 		}
 	case "/permissions":
 		if arg != "" {
@@ -2945,11 +3148,11 @@ func (u *UI) command(raw string, ctx context.Context) {
 			return
 		}
 		u.overlay = &overlay{
-			title: "Permissions",
-			items: append([]string(nil), permissionModeNames...),
-			kind: "permissions",
+			title:  "Permissions",
+			items:  append([]string(nil), permissionModeNames...),
+			kind:   "permissions",
 			footer: "Enter apply · Esc close",
-			index: permissionIndex(u.agent.ApprovalMode()),
+			index:  permissionIndex(u.agent.ApprovalMode()),
 		}
 		if u.lineMode {
 			u.clearPrompt()
@@ -2975,8 +3178,6 @@ func (u *UI) command(raw string, ctx context.Context) {
 			u.showStatus = true
 		case "off", "disable":
 			u.showStatus = false
-		case "delete", "reset":
-			u.showStatus = true
 			u.notifyMessage("info", "Custom statusline commands are not configured in agy-open; restored the built-in status line.")
 		case "help":
 			u.notifyMessage("info", "/statusline [on|off|enable|disable|delete|reset|help]")
@@ -3000,18 +3201,7 @@ func (u *UI) command(raw string, ctx context.Context) {
 		u.openDirectory(".agents/hooks", "Hooks")
 	case "/mcp":
 		u.mcpCommand(arg, ctx)
-	case "/plugin", "/plugins":
-		fields := strings.Fields(arg)
-		if len(fields) == 0 || fields[0] == "list" {
-			u.openDirectory(".agents/plugins", "Plugins")
-		} else {
-			switch fields[0] {
-			case "install", "uninstall", "enable", "disable":
-				u.notifyMessage("warning", "Plugin command accepted, but the plugin manager is not implemented in this lightweight build.")
-			default:
-				u.notifyMessage("error", "usage: /plugin [install|uninstall|enable|disable|list] [name]")
-			}
-		}
+
 	case "/skills":
 		u.openSkills()
 	case "/tasks":
@@ -3019,23 +3209,20 @@ func (u *UI) command(raw string, ctx context.Context) {
 	case "/usage":
 		last, totals := u.agent.ProviderUsageSummary()
 		u.notifyMessage("info", strings.Join(formatUsageSummary(last, totals), "\n"))
-	case "/quota", "/credits":
-		u.notifyMessage("info", "Account quota status is provider-specific; /usage shows token counters reported by completed model responses.")
+
 	case "/feedback":
 		u.notifyMessage("info", "Feedback: https://github.com/AmrUser-48/agy-open/issues")
-	case "/rename":
-		if arg == "" {
-			u.notifyMessage("error", "usage: /rename <name>")
-		} else {
-			u.notifyMessage("success", "Conversation title: "+arg)
-		}
-	case "/fork", "/branch":
-		u.agent.Clear()
-		u.notifyMessage("success", "Started a new conversation context")
+
 	case "/teamwork", "/teamwork-preview":
 		mode := "run"
-		if cmd == "/teamwork-preview" { mode = "preview" }
-		if arg == "" { u.openTeamworkHome() } else { u.startTeamworkMode(ctx, mode, arg) }
+		if cmd == "/teamwork-preview" {
+			mode = "preview"
+		}
+		if arg == "" {
+			u.openTeamworkHome()
+		} else {
+			u.startTeamworkMode(ctx, mode, arg)
+		}
 	case "/teamwork-recover":
 		if arg == "" {
 			u.openTeamworkRecoveries()
@@ -3044,40 +3231,29 @@ func (u *UI) command(raw string, ctx context.Context) {
 		} else {
 			u.notifyMessage("success", "Worker snapshot validated and integrated.")
 		}
-	case "/boost", "/btw":
+	case "/boost":
 		if arg == "" {
 			u.notifyMessage("error", "usage: "+cmd+" <task>")
 		} else {
 			u.startAgent(ctx, arg)
 		}
-	case "/add-dir":
-		u.notifyMessage("warning", "Additional roots are not yet supported by the workspace security boundary.")
+
 	case "/context":
 		metrics := u.agent.LastRequestMetrics()
 		contextStatus := u.agent.ContextStatus()
 		items := formatContextSummary(contextStatus, metrics, u.agent.ContextChars(),
 			u.agent.SessionID(), u.agent.RoleName(), u.agent.Model())
 		u.overlay = &overlay{
-			title: "Context",
-			items: items,
-			kind: "info",
+			title:  "Context",
+			items:  items,
+			kind:   "info",
 			footer: "Esc close",
 		}
 		if u.lineMode {
 			u.clearPrompt()
 			u.renderLineOverlay()
 		}
-	case "/remote-control":
-		switch strings.ToLower(strings.TrimSpace(arg)) {
-		case "", "status":
-			u.notifyMessage("info", "Remote control is not configured in this standalone build.")
-		case "on", "off":
-			u.notifyMessage("warning", "Remote control is not available in agy-open.")
-		default:
-			u.notifyMessage("error", "usage: /remote-control [on|off]")
-		}
-	case "/voice", "/record":
-		u.notifyMessage("warning", "Voice input is unavailable in agy-open.")
+
 	case "/plan":
 		if arg == "" {
 			u.notifyMessage("error", "usage: /plan <task>")
@@ -3144,8 +3320,7 @@ func (u *UI) command(raw string, ctx context.Context) {
 				u.notifyMessage("success", "TUI color scheme: "+u.cfg.ColorScheme)
 			}
 		}
-		case "/browser":
-		u.lines = append(u.lines, message{"warning", cmd+" is not available in this lightweight build."})
+
 	default:
 		u.lines = append(u.lines, message{"error", "Unknown command: " + cmd})
 	}
@@ -3305,6 +3480,7 @@ func (u *UI) openKeybindings() {
 	bindings := config.EffectiveHotkeys(u.cfg)
 	labels := []struct{ action, label string }{
 		{"submit", "submit prompt"}, {"insertNewline", "insert newline"}, {"interrupt", "interrupt / exit"},
+		{"toggleDetails", "fold/unfold thought and tool output (Ctrl+O)"},
 		{"openShell", "open interactive shell"}, {"externalEditor", "open prompt in editor"},
 		{"paste", "paste from clipboard"}, {"complete", "autocomplete / accept model"},
 		{"toggleTrajectory", "toggle tool trajectory"}, {"showDiff", "show git diff"},
@@ -3326,7 +3502,9 @@ func (u *UI) openKeybindings() {
 	items := make([]string, 0, len(labels)+2)
 	for _, item := range labels {
 		key := bindings[item.action]
-		if key == "" { key = "(unbound)" }
+		if key == "" {
+			key = "(unbound)"
+		}
 		items = append(items, fmt.Sprintf("%-18s %s", key, item.label))
 	}
 	items = append(items, "Ctrl+M is the same terminal input event as Enter.")
@@ -3390,16 +3568,19 @@ func (u *UI) buildSettingsOverlay() *overlay {
 	groups := settingsGroupChildren("")
 	items := make([]string, 0, len(groups))
 	values := make([]string, 0, len(groups))
+	hints := make([]string, 0, len(groups))
 	for _, group := range groups {
 		items = append(items, group.title)
 		values = append(values, group.id)
+		hints = append(hints, group.title+" "+group.description)
 	}
 	return &overlay{
-		title:  "Configuration",
-		items:  items,
-		values: values,
-		kind:   "settings",
-		footer: "j/k or ↑/↓ move · Enter open · Esc close",
+		title:       "Configuration",
+		items:       items,
+		values:      values,
+		searchHints: hints,
+		kind:        "settings",
+		footer:      "j/k or ↑/↓ move · Enter open · / search · Esc close",
 	}
 }
 
@@ -3429,6 +3610,7 @@ func (u *UI) buildSettingsCategoryOverlay(id string) *overlay {
 	fields := config.Settings()
 	items := make([]string, 0, len(group.keys))
 	keys := make([]string, 0, len(group.keys))
+	hints := make([]string, 0, len(group.keys))
 	for _, key := range group.keys {
 		for _, field := range fields {
 			if field.Key != key {
@@ -3440,16 +3622,18 @@ func (u *UI) buildSettingsCategoryOverlay(id string) *overlay {
 			}
 			items = append(items, fmt.Sprintf("%-30s %s", field.Label, settingValueLabel(field, value)))
 			keys = append(keys, field.Key)
+			hints = append(hints, field.Key+" "+field.Label+" "+field.Description)
 			break
 		}
 	}
 	return &overlay{
-		title:      settingsGroupPath(id),
-		items:      items,
-		keys:       keys,
-		settingKey: id,
-		kind:       "settings-category",
-		footer:     "j/k or ↑/↓ move · Enter edit · Esc back",
+		title:       settingsGroupPath(id),
+		items:       items,
+		keys:        keys,
+		settingKey:  id,
+		searchHints: hints,
+		kind:        "settings-category",
+		footer:      "j/k or ↑/↓ move · Enter edit · / search · Esc back",
 	}
 }
 
@@ -3555,10 +3739,10 @@ func (u *UI) buildCredentialProvidersOverlay() *overlay {
 		values = append(values, option.id)
 	}
 	return &overlay{
-		title: "Configuration › Provider credentials",
-		items: items,
+		title:  "Configuration › Provider credentials",
+		items:  items,
 		values: values,
-		kind: "credential-providers",
+		kind:   "credential-providers",
 		footer: "j/k or ↑/↓ move · Enter manage · Esc back · OAuth: /login and /logout",
 	}
 }
@@ -3580,12 +3764,12 @@ func (u *UI) buildCredentialActionsOverlay(provider string) (*overlay, error) {
 		state = "environment · " + status.Environment
 	}
 	return &overlay{
-		title: "Configuration › Provider credentials › " + credentialProviderLabel(provider) + " · " + state,
-		items: []string{"Set or update API key", "Validate key via model catalogue", "Remove saved API key"},
-		values: []string{"set", "validate", "remove"},
+		title:      "Configuration › Provider credentials › " + credentialProviderLabel(provider) + " · " + state,
+		items:      []string{"Set or update API key", "Validate key via model catalogue", "Remove saved API key"},
+		values:     []string{"set", "validate", "remove"},
 		settingKey: provider,
-		kind: "credential-actions",
-		footer: "j/k or ↑/↓ move · Enter choose · Esc back",
+		kind:       "credential-actions",
+		footer:     "j/k or ↑/↓ move · Enter choose · Esc back",
 	}, nil
 }
 
@@ -3607,8 +3791,8 @@ func (u *UI) runCredentialAction(provider, action string, ctx context.Context) {
 		}
 		u.overlay = nil
 		u.configEdit = &settingEdit{
-			key: "credential:" + provider,
-			label: credentialProviderLabel(provider) + " API key",
+			key:    "credential:" + provider,
+			label:  credentialProviderLabel(provider) + " API key",
 			secret: true,
 			parent: parent,
 		}
@@ -3732,7 +3916,7 @@ func (u *UI) handleOverlay(ctx context.Context, key string) {
 	case "PDOWN", "CTRL-D":
 		o.index += max(1, u.visibleRows()/2)
 		if o.index >= len(o.items) {
-			o.index = len(o.items)-1
+			o.index = len(o.items) - 1
 		}
 	case "HOME", "RUNE:g":
 		o.index = 0
@@ -3798,7 +3982,7 @@ func (u *UI) changeOverlaySelection(ctx context.Context) {
 				u.lines = append(u.lines, message{"success", "TUI color scheme: " + u.cfg.ColorScheme})
 			}
 		}
-		case "resume":
+	case "resume":
 		id := o.items[o.index]
 		if o.index < len(o.values) && strings.TrimSpace(o.values[o.index]) != "" {
 			id = o.values[o.index]
@@ -3807,7 +3991,7 @@ func (u *UI) changeOverlaySelection(ctx context.Context) {
 			u.lines = append(u.lines, message{"error", err.Error()})
 		} else {
 			u.restoreChatHistory()
-			u.lines = append(u.lines, message{"success", "Resumed "+id})
+			u.lines = append(u.lines, message{"success", "Resumed " + id})
 			u.overlay = nil
 		}
 	case "teamwork-home":
@@ -3902,7 +4086,7 @@ func (u *UI) changeSetting(index int, ctx context.Context) {
 			return
 		}
 		u.restoreOverlay(parent)
-		case "enum":
+	case "enum":
 		u.openSettingChoices(field)
 	case "model":
 		u.fetchModels(ctx)
@@ -3997,7 +4181,11 @@ func (u *UI) finishSettingEdit(save bool) {
 			u.openCredentialProviders()
 		}
 		if u.lineMode {
-			if u.overlay != nil { u.renderLineOverlay() } else { u.printPrompt() }
+			if u.overlay != nil {
+				u.renderLineOverlay()
+			} else {
+				u.printPrompt()
+			}
 		} else {
 			u.render()
 		}
@@ -4022,14 +4210,22 @@ func (u *UI) finishSettingEdit(save bool) {
 	}
 	if strings.HasPrefix(edit.key, "teamwork:") {
 		mode := teamworkModeFromEdit(edit.key)
-		if save { u.startTeamworkMode(context.Background(), mode, value) } else { u.openTeamworkHome() }
+		if save {
+			u.startTeamworkMode(context.Background(), mode, value)
+		} else {
+			u.openTeamworkHome()
+		}
 		return
 	}
 
 	if save {
 		if err := u.applyConfigSetting(edit.key, value); err != nil {
 			u.termWrite(u.paint("error", err.Error()) + "\n")
-			if edit.parent != nil { u.restoreOverlay(edit.parent) } else { u.openSettings() }
+			if edit.parent != nil {
+				u.restoreOverlay(edit.parent)
+			} else {
+				u.openSettings()
+			}
 			u.renderLineOverlay()
 			return
 		}
@@ -4037,8 +4233,16 @@ func (u *UI) finishSettingEdit(save bool) {
 	} else {
 		u.termWrite(u.paint("dim", edit.label+" unchanged") + "\n")
 	}
-	if edit.parent != nil { u.restoreOverlay(edit.parent) } else { u.openSettings() }
-	if u.overlay != nil { u.renderLineOverlay() } else { u.printPrompt() }
+	if edit.parent != nil {
+		u.restoreOverlay(edit.parent)
+	} else {
+		u.openSettings()
+	}
+	if u.overlay != nil {
+		u.renderLineOverlay()
+	} else {
+		u.printPrompt()
+	}
 }
 
 func (u *UI) handleConfigEditKey(key string) {
@@ -4060,9 +4264,13 @@ func (u *UI) handleConfigEditKey(key string) {
 		u.finishSettingEdit(false)
 		return
 	case "LEFT", "CTRL-B":
-		if u.cursor > 0 { u.cursor-- }
+		if u.cursor > 0 {
+			u.cursor--
+		}
 	case "RIGHT", "CTRL-F":
-		if u.cursor < len(u.input) { u.cursor++ }
+		if u.cursor < len(u.input) {
+			u.cursor++
+		}
 	case "UP", "CTRL-P":
 		u.cursor = moveTextCursorVertical(u.input, u.cursor, -1)
 	case "DOWN", "CTRL-N":
@@ -4117,7 +4325,9 @@ func moveTextCursorVertical(input []rune, cursor, direction int) int {
 	}
 	column := cursor - lineStart
 	if direction < 0 {
-		if lineStart == 0 { return cursor }
+		if lineStart == 0 {
+			return cursor
+		}
 		prevEnd := lineStart - 1
 		prevStart := prevEnd
 		for prevStart > 0 && input[prevStart-1] != '\n' {
@@ -4129,7 +4339,9 @@ func moveTextCursorVertical(input []rune, cursor, direction int) int {
 	for lineEnd < len(input) && input[lineEnd] != '\n' {
 		lineEnd++
 	}
-	if lineEnd == len(input) { return cursor }
+	if lineEnd == len(input) {
+		return cursor
+	}
 	nextStart := lineEnd + 1
 	nextEnd := nextStart
 	for nextEnd < len(input) && input[nextEnd] != '\n' {
@@ -4176,23 +4388,41 @@ func (u *UI) renderLineOverlay() {
 	}
 	u.refreshTerminalSize()
 	visible := min(len(o.items), 12)
-	if visible < 1 { visible = 1 }
+	if visible < 1 {
+		visible = 1
+	}
 	maxVisible := max(1, u.termRows-6)
-	if visible > maxVisible { visible = maxVisible }
+	if visible > maxVisible {
+		visible = maxVisible
+	}
 	start := 0
-	if o.index >= visible { start = o.index-visible+1 }
-	if start+visible > len(o.items) { start = max(0, len(o.items)-visible) }
+	if o.index >= visible {
+		start = o.index - visible + 1
+	}
+	if start+visible > len(o.items) {
+		start = max(0, len(o.items)-visible)
+	}
 	var b strings.Builder
 	b.WriteString(u.col.bold + overlaySearchTitle(o) + u.col.reset + "\n")
 	for i := 0; i < visible; i++ {
-		idx := start+i
+		idx := start + i
 		prefix, style := "  ", ""
-		if idx == o.index { prefix, style = "› ", u.col.invert }
+		if idx == o.index {
+			prefix, style = "› ", u.col.invert
+		}
 		if o.kind == "models" && idx < len(o.values) && strings.EqualFold(o.values[idx], u.agent.Model()) {
-			if idx == o.index { prefix = "›✓ " } else { prefix = "✓ " }
+			if idx == o.index {
+				prefix = "›✓ "
+			} else {
+				prefix = "✓ "
+			}
 		}
 		if o.kind == "agents" && idx < len(o.values) && strings.EqualFold(o.values[idx], o.selected) {
-			if idx == o.index { prefix = "›✓ " } else { prefix = "✓ " }
+			if idx == o.index {
+				prefix = "›✓ "
+			} else {
+				prefix = "✓ "
+			}
 		}
 		b.WriteString(style + prefix + clipVisible(o.items[idx], max(1, u.termCols-6)) + u.col.reset + "\n")
 	}
@@ -4204,12 +4434,14 @@ func (u *UI) renderLineOverlay() {
 	u.streamMu.Lock()
 	defer u.streamMu.Unlock()
 	_, _ = os.Stdout.Write([]byte(b.String()))
-	u.lineOverlayRows = visible+2
+	u.lineOverlayRows = visible + 2
 }
 
 func (u *UI) handleLineOverlay(ctx context.Context, key string) {
 	o := u.overlay
-	if o == nil { return }
+	if o == nil {
+		return
+	}
 	if o.kind == "models" && key == "TAB" {
 		u.eraseLineOverlay()
 		u.changeLineOverlaySelection(ctx)
@@ -4233,29 +4465,60 @@ func (u *UI) handleLineOverlay(ctx context.Context, key string) {
 		if u.handleSchedulerEscape(o.kind) {
 			return
 		}
-		if o.kind == "generated-role" { u.pendingRole = nil }
+		if o.kind == "generated-role" {
+			u.pendingRole = nil
+		}
 		u.backOverlay()
-		if u.overlay != nil { u.renderLineOverlay() } else { u.printPrompt() }
+		if u.overlay != nil {
+			u.renderLineOverlay()
+		} else {
+			u.printPrompt()
+		}
 	case "UP", "RUNE:k":
-		if o.index > 0 { u.eraseLineOverlay(); o.index--; u.renderLineOverlay() }
+		if o.index > 0 {
+			u.eraseLineOverlay()
+			o.index--
+			u.renderLineOverlay()
+		}
 	case "DOWN", "RUNE:j":
-		if o.index+1 < len(o.items) { u.eraseLineOverlay(); o.index++; u.renderLineOverlay() }
+		if o.index+1 < len(o.items) {
+			u.eraseLineOverlay()
+			o.index++
+			u.renderLineOverlay()
+		}
 	case "PUP", "CTRL-U":
-		u.eraseLineOverlay(); o.index -= max(1, u.visibleRows()/2); if o.index < 0 { o.index = 0 }; u.renderLineOverlay()
+		u.eraseLineOverlay()
+		o.index -= max(1, u.visibleRows()/2)
+		if o.index < 0 {
+			o.index = 0
+		}
+		u.renderLineOverlay()
 	case "PDOWN", "CTRL-D":
-		u.eraseLineOverlay(); o.index += max(1, u.visibleRows()/2); if o.index >= len(o.items) { o.index = len(o.items)-1 }; u.renderLineOverlay()
+		u.eraseLineOverlay()
+		o.index += max(1, u.visibleRows()/2)
+		if o.index >= len(o.items) {
+			o.index = len(o.items) - 1
+		}
+		u.renderLineOverlay()
 	case "HOME", "RUNE:g":
-		u.eraseLineOverlay(); o.index = 0; u.renderLineOverlay()
+		u.eraseLineOverlay()
+		o.index = 0
+		u.renderLineOverlay()
 	case "END", "RUNE:G":
-		u.eraseLineOverlay(); o.index = max(0, len(o.items)-1); u.renderLineOverlay()
+		u.eraseLineOverlay()
+		o.index = max(0, len(o.items)-1)
+		u.renderLineOverlay()
 	case "ENTER":
-		u.eraseLineOverlay(); u.changeLineOverlaySelection(ctx)
+		u.eraseLineOverlay()
+		u.changeLineOverlaySelection(ctx)
 	}
 }
 
 func (u *UI) changeLineOverlaySelection(ctx context.Context) {
 	o := u.overlay
-	if o == nil || o.searchEmpty { return }
+	if o == nil || o.searchEmpty {
+		return
+	}
 	switch o.kind {
 	case "generated-role":
 		if o.index == 0 {
@@ -4306,7 +4569,11 @@ func (u *UI) changeLineOverlaySelection(ctx context.Context) {
 		u.overlay = nil
 		u.selectModel(value)
 		u.restoreOverlay(parent)
-		if u.overlay != nil { u.renderLineOverlay() } else { u.printPrompt() }
+		if u.overlay != nil {
+			u.renderLineOverlay()
+		} else {
+			u.printPrompt()
+		}
 	case "model-providers":
 		if o.index >= 0 && o.index < len(o.values) {
 			u.selectModelProvider(o.values[o.index], ctx)
@@ -4342,12 +4609,20 @@ func (u *UI) changeLineOverlaySelection(ctx context.Context) {
 		u.startSchedulerDraft()
 	case "settings", "settings-category":
 		u.selectSettingsOverlay(o.index, ctx)
-		if u.overlay != nil { u.renderLineOverlay() } else { u.printPrompt() }
+		if u.overlay != nil {
+			u.renderLineOverlay()
+		} else {
+			u.printPrompt()
+		}
 	case "credential-providers":
 		if o.index >= 0 && o.index < len(o.values) {
 			u.openCredentialActions(o.values[o.index])
 		}
-		if u.overlay != nil { u.renderLineOverlay() } else { u.printPrompt() }
+		if u.overlay != nil {
+			u.renderLineOverlay()
+		} else {
+			u.printPrompt()
+		}
 	case "credential-actions":
 		if o.index >= 0 && o.index < len(o.values) {
 			provider, action := o.settingKey, o.values[o.index]
@@ -4363,7 +4638,11 @@ func (u *UI) changeLineOverlaySelection(ctx context.Context) {
 				u.termWrite(u.paint("error", err.Error()) + "\n")
 			}
 			u.restoreOverlay(parent)
-			if u.overlay != nil { u.renderLineOverlay() } else { u.printPrompt() }
+			if u.overlay != nil {
+				u.renderLineOverlay()
+			} else {
+				u.printPrompt()
+			}
 		}
 	case "permissions":
 		mode, ok := permissionModeAt(o.index)
@@ -4387,12 +4666,23 @@ func (u *UI) changeLineOverlaySelection(ctx context.Context) {
 				u.notifyMessage("success", "TUI color scheme: "+u.cfg.ColorScheme)
 			}
 		}
-		case "resume":
-		if o.index >= len(o.values) { u.overlay=nil; u.printPrompt(); return }
+	case "resume":
+		if o.index >= len(o.values) {
+			u.overlay = nil
+			u.printPrompt()
+			return
+		}
 		id := o.values[o.index]
-		if err := u.agent.ResumeSession(id); err != nil { u.overlay=nil; u.termWrite(u.paint("error", err.Error())+"\n"); u.printPrompt(); return }
+		if err := u.agent.ResumeSession(id); err != nil {
+			u.overlay = nil
+			u.termWrite(u.paint("error", err.Error()) + "\n")
+			u.printPrompt()
+			return
+		}
 		u.restoreChatHistory()
-		u.overlay=nil; u.termWrite(u.paint("success", "Resumed "+id)+"\n"); u.printPrompt()
+		u.overlay = nil
+		u.termWrite(u.paint("success", "Resumed "+id) + "\n")
+		u.printPrompt()
 	}
 	// Some read-only or validation-failure paths intentionally keep the menu open.
 	// Enter erased the old line-mode rendering, so restore it instead of leaving a blank TUI.
@@ -4421,8 +4711,23 @@ func (u *UI) printResumeLine() {
 	u.printPrompt()
 }
 
+// modelCatalogCacheTTL bounds how often reopening the model picker re-fetches
+// the provider catalogue; within the window the loaded list is reused.
+const modelCatalogCacheTTL = 5 * time.Minute
+
 func (u *UI) fetchModels(ctx context.Context) {
 	if u.modelLoading {
+		return
+	}
+	// Reuse a recently loaded catalogue for the same provider instead of
+	// hitting the provider again on every picker open.
+	if len(u.modelOptions) > 0 &&
+		u.modelOptionsProvider == u.cfg.ModelProvider &&
+		!u.modelOptionsLoadedAt.IsZero() &&
+		time.Since(u.modelOptionsLoadedAt) < modelCatalogCacheTTL {
+		u.pendingOverlayParent = u.overlay
+		u.overlay = nil
+		u.handleEvent(uiEvent{kind: "models", models: u.modelOptions, ok: true})
 		return
 	}
 	u.pendingOverlayParent = u.overlay
@@ -4477,13 +4782,13 @@ func newAgentRoleOverlay(roles []agentRoleOption, active string) (*overlay, erro
 		}
 	}
 	return &overlay{
-		title: "Agent roles",
-		items: items,
-		values: values,
+		title:    "Agent roles",
+		items:    items,
+		values:   values,
 		selected: selected,
-		index: index,
-		kind: "agents",
-		footer: "↑/↓ select · Enter apply · Esc close",
+		index:    index,
+		kind:     "agents",
+		footer:   "↑/↓ select · Enter apply · Esc close",
 	}, nil
 }
 
@@ -4560,11 +4865,11 @@ func (u *UI) fetchSystemPrompts() {
 		return
 	}
 	u.overlay = &overlay{
-		title: "System prompts",
-		items: items,
+		title:  "System prompts",
+		items:  items,
 		values: values,
-		index: selected,
-		kind: "system-prompts",
+		index:  selected,
+		kind:   "system-prompts",
 		footer: "↑/↓ select · Enter apply · Esc close · Tab completes filenames",
 	}
 	if u.lineMode {
@@ -4641,8 +4946,8 @@ func filterModelEntriesWithTerms(items, values []string, metadata [][]string, qu
 
 func newModelPickerOverlay(models []gemini.ModelOption, filter string, configs ...config.Config) *overlay {
 	o := &overlay{
-		title: "Models",
-		kind: "models",
+		title:  "Models",
+		kind:   "models",
 		filter: strings.TrimSpace(filter),
 		footer: "type to filter · ↑/↓ move · w search mode · Enter select · ` providers · Esc back",
 	}
@@ -4843,13 +5148,17 @@ func (u *UI) handleModelPickerKey(key string) bool {
 			return true
 		}
 	case "RUNE:j":
-		if o.filter == "" && o.index+1 < len(o.items) {
-			o.index++
+		if o.filter == "" {
+			if o.index+1 < len(o.items) {
+				o.index++
+			}
 			return true
 		}
 	case "RUNE:k":
-		if o.filter == "" && o.index > 0 {
-			o.index--
+		if o.filter == "" {
+			if o.index > 0 {
+				o.index--
+			}
 			return true
 		}
 	case "BACKSPACE", "CTRL-H":
@@ -4862,8 +5171,8 @@ func (u *UI) handleModelPickerKey(key string) bool {
 		u.updateModelPickerFilter("")
 		return true
 	case "CTRL-W":
-		query := strings.TrimRight(o.filter, " 	")
-		if cut := strings.LastIndexAny(query, " 	"); cut >= 0 {
+		query := strings.TrimRight(o.filter, "  ")
+		if cut := strings.LastIndexAny(query, "         "); cut >= 0 {
 			query = query[:cut+1]
 		} else {
 			query = ""
@@ -4988,7 +5297,6 @@ func (u *UI) selectModel(name string) {
 	}
 }
 
-
 func (u *UI) openResume() {
 	entries, err := u.agent.SessionList(24)
 	if err != nil {
@@ -5038,7 +5346,7 @@ func (u *UI) showDiff() {
 	cmd := exec.Command("git", "-C", u.agent.WorkspaceRoot(), "diff", "--no-ext-diff")
 	b, err := cmd.CombinedOutput()
 	if err != nil {
-		u.lines = append(u.lines, message{"error", "git diff: "+err.Error()})
+		u.lines = append(u.lines, message{"error", "git diff: " + err.Error()})
 	}
 	s := strings.TrimSpace(string(b))
 	if s == "" {
@@ -5065,7 +5373,7 @@ func (u *UI) startShell(ctx context.Context, command string) {
 		u.working = true
 		u.status = "Waiting for approval"
 	} else {
-		u.lines = append(u.lines, message{"shell", "$ "+command})
+		u.lines = append(u.lines, message{"shell", "$ " + command})
 		u.working = true
 		u.status = "Waiting for approval"
 	}
@@ -5086,6 +5394,18 @@ func (u *UI) openPath(path string) {
 }
 
 func (u *UI) openShell() {
+	if backend := strings.TrimSpace(u.cfg.ShellBackend); runtime.GOOS == "windows" {
+		// Honor the configured/detected shell backend for interactive
+		// handoff; this stays strictly separate from tool execution.
+		resolved := tools.ResolveShellBackend(strings.TrimSpace(backend))
+		exe, err := tools.ShellBackendExecutable(resolved)
+		if err == nil {
+			u.suspendAndRun(exe, []string{}, "")
+			return
+		}
+		u.notifyMessage("warning", err.Error())
+		// Fall through to the legacy COMSPEC/$SHELL path.
+	}
 	shell := strings.TrimSpace(os.Getenv("SHELL"))
 	if shell == "" && runtime.GOOS == "windows" {
 		shell = strings.TrimSpace(os.Getenv("COMSPEC"))
@@ -5177,15 +5497,15 @@ inputDrained:
 		setEnhancedKeyboard(true)
 		u.applyTerminalMode()
 	} else if u.lineMode {
-		u.termWrite(u.paint("error", rawErr.Error())+"\n")
+		u.termWrite(u.paint("error", rawErr.Error()) + "\n")
 	} else {
 		u.lines = append(u.lines, message{"error", rawErr.Error()})
 	}
 	if err != nil {
 		if u.lineMode {
-			u.termWrite(u.paint("error", program+": "+err.Error())+"\n")
+			u.termWrite(u.paint("error", program+": "+err.Error()) + "\n")
 		} else {
-			u.lines = append(u.lines, message{"error", program+": "+err.Error()})
+			u.lines = append(u.lines, message{"error", program + ": " + err.Error()})
 		}
 	}
 	if editPath != "" {
@@ -5225,41 +5545,20 @@ func (u *UI) copyLast() {
 		u.lines = append(u.lines, message{"warning", "No response to copy"})
 		return
 	}
-	for _, argv := range [][]string{
-		{"wl-copy"},
-		{"xclip", "-selection", "clipboard"},
-		{"xsel", "--clipboard", "--input"},
-	} {
-		if _, err := exec.LookPath(argv[0]); err != nil {
-			continue
-		}
-		cmd := exec.Command(argv[0], argv[1:]...)
-		cmd.Stdin = strings.NewReader(text)
-		if err := cmd.Run(); err == nil {
-			u.lines = append(u.lines, message{"success", "Copied last response"})
-			return
-		}
+	if err := writeClipboard(text); err != nil {
+		u.notifyMessage("warning", err.Error())
+		return
 	}
-	u.lines = append(u.lines, message{"warning", "Clipboard utility not found"})
+	u.lines = append(u.lines, message{"success", "Copied last response"})
 }
 
 func (u *UI) paste() {
-	for _, argv := range [][]string{
-		{"wl-paste"},
-		{"xclip", "-selection", "clipboard", "-o"},
-		{"xsel", "--clipboard", "--output"},
-	} {
-		if _, err := exec.LookPath(argv[0]); err != nil {
-			continue
-		}
-		b, err := exec.Command(argv[0], argv[1:]...).Output()
-		if err != nil {
-			continue
-		}
-		u.insertPastedText(string(b))
+	text, err := readClipboard()
+	if err != nil {
+		u.notifyMessage("warning", err.Error())
 		return
 	}
-	u.notifyMessage("warning", "Clipboard utility not found")
+	u.insertPastedText(text)
 }
 
 func (u *UI) complete() {
@@ -5316,7 +5615,7 @@ func (u *UI) tryAcceptCompletion() bool {
 		return false
 	}
 	if u.completionIndex >= len(matches) {
-		u.completionIndex = len(matches)-1
+		u.completionIndex = len(matches) - 1
 	}
 	u.history.edit()
 	u.saveUndo()
@@ -5418,7 +5717,7 @@ func (u *UI) completionWindow() (matches []string, start, end int) {
 	if u.completionIndex < u.completionOffset {
 		u.completionOffset = u.completionIndex
 	} else if u.completionIndex >= u.completionOffset+visible {
-		u.completionOffset = u.completionIndex-visible+1
+		u.completionOffset = u.completionIndex - visible + 1
 	}
 	u.completionOffset = clamp(u.completionOffset, 0, maxOffset)
 	return matches, u.completionOffset, min(len(matches), u.completionOffset+visible)
@@ -5495,7 +5794,6 @@ func (u *UI) navigateHistory(direction int) {
 	u.completionActive = false
 }
 
-
 func (u *UI) saveUndo() {
 	s := string(u.input)
 	if len(u.undoStack) > 0 && u.undoStack[len(u.undoStack)-1] == s {
@@ -5548,6 +5846,13 @@ func (u *UI) deleteForward() {
 }
 
 func (u *UI) addBlock(title, text, kind string) {
+	if kind == "tool-output" {
+		if title != "" {
+			text = title + "\n" + text
+		}
+		u.lines = append(u.lines, message{kind, strings.TrimRight(text, "\n")})
+		return
+	}
 	if title != "" {
 		u.lines = append(u.lines, message{kind, title})
 	}
@@ -5592,6 +5897,10 @@ func editorName(cfg config.Config) string {
 	if e := os.Getenv("EDITOR"); e != "" {
 		return e
 	}
+	if runtime.GOOS == "windows" {
+		// Notepad exists on every Windows 7 installation; vi does not.
+		return "notepad.exe"
+	}
 	return "vi"
 }
 
@@ -5609,7 +5918,7 @@ func newColors(cfg config.Config) colors {
 	}
 
 	c := colors{
-		on: true,
+		on:  true,
 		dim: "\x1b[2m", toolOutput: "\x1b[38;5;240m", bold: "\x1b[1m",
 		cyan: "\x1b[36m", green: "\x1b[32m", yellow: "\x1b[33m",
 		red: "\x1b[31m", blue: "\x1b[34m", invert: "\x1b[7m", reset: "\x1b[0m",
@@ -5620,7 +5929,7 @@ func newColors(cfg config.Config) colors {
 		// SGR palette references defer all actual RGB values to the terminal
 		// profile. In particular, do not use 256-color or truecolor escapes.
 		c.terminalPalette = true
-		c.dim = "\x1b[90m"        // ANSI bright black (palette slot 8).
+		c.dim = "\x1b[90m" // ANSI bright black (palette slot 8).
 		c.toolOutput = "\x1b[90m"
 	case "tokyo-night", "tokyo night":
 		c.cyan = "\x1b[38;5;117m"
@@ -5674,6 +5983,13 @@ func newColors(cfg config.Config) colors {
 	return c
 }
 
+func lineModeForTerminal(goos, term string) bool {
+	if goos == "windows" {
+		return true // plain streaming line mode on Windows console (no fullscreen redraw flicker)
+	}
+	term = strings.ToLower(strings.TrimSpace(term))
+	return term == "" || term == "dumb"
+}
 
 func wantsAltScreen(lineMode bool, mode, term string) bool {
 	if lineMode {
@@ -5762,26 +6078,33 @@ func (u *UI) render() {
 
 	var b strings.Builder
 	b.Grow((rows + 8) * cols)
-	b.WriteString("\x1b[?2026h\x1b[H")
+	sepWidth := cols - 1
+	if sepWidth < 1 {
+		sepWidth = 1
+	}
+	b.WriteString("\x1b[?2026h\x1b[?25l\x1b[H")
 
 	// Header: useful identity only. Model/permission/account state lives in the
 	// status line when it is relevant instead of occupying the whole top bar.
-	b.WriteString("\x1b[2K" + u.col.bold + "agy-open" + u.col.reset)
+	b.WriteString(u.col.bold + "agy-open" + u.col.reset)
 	b.WriteString("  " + u.col.dim + shortPath(u.agent.WorkspaceRoot()) + u.col.reset)
-	b.WriteString("\r\n")
-	b.WriteString("\x1b[2K" + strings.Repeat("─", cols) + "\r\n")
+	b.WriteString("\x1b[K\r\n")
+	b.WriteString(strings.Repeat("─", sepWidth) + "\x1b[K\r\n")
 
 	for i := start; i < end; i++ {
-		b.WriteString("\x1b[2K")
 		b.WriteString(u.paint(all[i].kind, all[i].text))
-		b.WriteString("\r\n")
+		b.WriteString("\x1b[K\r\n")
 	}
 	for i := end; i < start+bodyRows; i++ {
-		b.WriteString("\x1b[2K\r\n")
+		b.WriteString("\x1b[K\r\n")
 	}
 
-	b.WriteString("\x1b[2K" + strings.Repeat("─", cols) + "\r\n")
-	hint := "Enter send · Tab complete · Alt+P actions · PgUp/PgDn or Shift+↑/↓ scroll · Ctrl+C cancel/exit · / commands"
+	b.WriteString(strings.Repeat("─", sepWidth) + "\x1b[K\r\n")
+	foldHint := "Ctrl+O unfold details"
+	if !u.detailsFolded {
+		foldHint = "Ctrl+O fold details"
+	}
+	hint := "Enter send · Tab complete · Alt+P actions · PgUp/PgDn or Shift+↑/↓ scroll · Ctrl+C cancel/exit · " + foldHint + " · / commands"
 	if u.approval != nil {
 		if u.approval.scheduled {
 			hint = fmt.Sprintf("SCHEDULED TASK APPROVAL: %s%s%s  ·  1 allow once / 4 deny once",
@@ -5799,17 +6122,16 @@ func (u *UI) render() {
 	} else if maxScroll > 0 {
 		hint += fmt.Sprintf(" · output %d%%", (u.scrollTop*100)/maxScroll)
 	}
-	b.WriteString("\x1b[2K" + u.paint("hint", clipVisible(hint, cols)) + "\r\n")
+	b.WriteString(u.paint("hint", clipVisible(hint, sepWidth)) + "\x1b[K\r\n")
 
 	layout := layoutPrompt(u.promptDisplayInput(), u.cursor, cols)
-	b.WriteString("\x1b[2K")
 	for i, line := range layout.lines {
 		if i > 0 {
 			b.WriteString("\r\n  ")
 		} else {
 			b.WriteString(u.col.bold + u.col.cyan + "› " + u.col.reset)
 		}
-		b.WriteString(u.paintPromptLine(line))
+		b.WriteString(u.paintPromptLine(line) + "\x1b[K")
 	}
 
 	if u.completionActive {
@@ -5830,9 +6152,15 @@ func (u *UI) render() {
 		b.WriteString(fmt.Sprintf("\x1b[%d;%dH", promptRow+layout.cursorRow, layout.cursorCol))
 	}
 	b.WriteString("\x1b[?25h\x1b[?2026l")
-	_, _ = os.Stdout.Write([]byte(b.String()))
+	frame := b.String()
+	if frame == u.prevFrame {
+		return
+	}
+	u.prevFrame = frame
+	_, _ = os.Stdout.Write([]byte(frame))
 }
 func (u *UI) renderPromptOnly(cols int) {
+	u.prevFrame = ""
 	if u.lineMode {
 		u.renderLinePrompt()
 		return
@@ -5855,19 +6183,13 @@ func (u *UI) renderPromptOnly(cols int) {
 
 	var b strings.Builder
 	b.Grow(totalRows*max(1, cols/2) + 128)
-	b.WriteString("\x1b[?2026h")
-	b.WriteString(fmt.Sprintf("\x1b[%d;1H", startRow))
-	for i := 0; i < totalRows; i++ {
-		b.WriteString("\x1b[2K")
-		if i+1 < totalRows {
-			b.WriteString("\r\n")
-		}
-	}
+	b.WriteString("\x1b[?2026h\x1b[?25l")
 	b.WriteString(fmt.Sprintf("\x1b[%d;1H", startRow))
 	u.appendPrompt(&b, cols)
+	b.WriteString("\x1b[J")
 	layout := layoutPrompt(u.promptDisplayInput(), u.cursor, cols)
 	b.WriteString(fmt.Sprintf("\x1b[%d;%dH", startRow+layout.cursorRow, layout.cursorCol))
-	b.WriteString("\x1b[?2026l")
+	b.WriteString("\x1b[?25h\x1b[?2026l")
 	_, _ = os.Stdout.Write([]byte(b.String()))
 }
 
@@ -5888,18 +6210,20 @@ func (u *UI) visualLines(cols int) []message {
 		u.visualCacheLastText == lastText &&
 		u.visualCacheLastKind == lastKind &&
 		u.visualCacheWorking == u.working &&
-		u.visualCacheStatus == u.status {
+		u.visualCacheStatus == u.status &&
+		u.visualCacheFolded == u.detailsFolded {
 		return u.visualCache
 	}
 
 	if u.visualCacheValid &&
 		u.visualCacheCols == cols &&
-		u.visualCacheLines == sourceLen {
+		u.visualCacheLines == sourceLen &&
+		u.visualCacheWorking == u.working &&
+		u.visualCacheStatus == u.status &&
+		u.visualCacheFolded == u.detailsFolded {
 		u.visualCache = u.visualCache[:u.visualCacheLastStart]
 		if sourceLen > 0 {
-			for _, wrapped := range renderedMessageLines(lastKind, lastText, cols, u.col) {
-				u.visualCache = append(u.visualCache, message{kind: lastKind, text: wrapped})
-			}
+			u.visualCache = append(u.visualCache, u.renderVisualMessage(lastKind, lastText, cols)...)
 		}
 	} else {
 		u.visualCache = u.visualCache[:0]
@@ -5908,22 +6232,38 @@ func (u *UI) visualLines(cols int) []message {
 			if i == sourceLen-1 {
 				u.visualCacheLastStart = len(u.visualCache)
 			}
-			for _, wrapped := range renderedMessageLines(line.kind, line.text, cols, u.col) {
-				u.visualCache = append(u.visualCache, message{kind: line.kind, text: wrapped})
-			}
+			u.visualCache = append(u.visualCache, u.renderVisualMessage(line.kind, line.text, cols)...)
 		}
 	}
-	if u.working {
-		u.visualCache = append(u.visualCache, message{kind: "working", text: "· " + runningText(u.status)})
-	}
+
 	u.visualCacheCols = cols
 	u.visualCacheLines = sourceLen
 	u.visualCacheLastText = lastText
 	u.visualCacheLastKind = lastKind
 	u.visualCacheWorking = u.working
 	u.visualCacheStatus = u.status
+	u.visualCacheFolded = u.detailsFolded
 	u.visualCacheValid = true
 	return u.visualCache
+}
+
+func (u *UI) renderVisualMessage(kind, text string, cols int) []message {
+	if u.detailsFolded && (kind == "tool-output" || kind == "thought-output") {
+		return []message{{kind: "dim", text: foldedDetailSummary(kind, text)}}
+	}
+	if kind == "user" {
+		text = "› " + text
+		cols -= 2
+		if cols < 1 {
+			cols = 1
+		}
+	}
+	wrapped := renderedMessageLines(kind, text, cols, u.col)
+	lines := make([]message, 0, len(wrapped))
+	for _, line := range wrapped {
+		lines = append(lines, message{kind: kind, text: line})
+	}
+	return lines
 }
 
 func (u *UI) promptRows(cols int) int {
@@ -6043,7 +6383,10 @@ func (u *UI) overlayFrame(cols int) string {
 		description := ""
 		if o.index >= 0 && o.index < len(o.keys) {
 			for _, field := range config.Settings() {
-				if field.Key == o.keys[o.index] { description = field.Description; break }
+				if field.Key == o.keys[o.index] {
+					description = field.Description
+					break
+				}
 			}
 		}
 		b.WriteString(fmt.Sprintf("\x1b[%d;%dH\x1b[2K%s%s%s", descRow, startCol,
@@ -6154,13 +6497,14 @@ func authLabel(provider string) string {
 	}
 	if auth.IsAPIKeyProvider(provider) {
 		labels := map[string]string{
-			"gemini-api": "Gemini Developer API",
-			"ai-studio": "Google AI Studio",
-			"gemini-live": "Gemini Live",
-			"openai-api": "OpenAI API",
+			"gemini-api":        "Gemini Developer API",
+			"ai-studio":         "Google AI Studio",
+			"gemini-live":       "Gemini Live",
+			"openai-api":        "OpenAI API",
 			"openai-compatible": "local OpenAI-compatible server",
-			"openrouter": "OpenRouter",
-		"nvidia": "NVIDIA API Catalog",
+			"openrouter":        "OpenRouter",
+			"nvidia":            "NVIDIA API Catalog",
+			"groq":              "Groq",
 		}
 		label := labels[provider]
 		status, err := auth.NewAPIKeyStore().Status(provider)
@@ -6259,9 +6603,18 @@ func stripANSI(s string) string {
 	for {
 		start := strings.Index(s, "\x1b[")
 		if start < 0 {
+			// Strip OSC sequences (BEL or ST terminated) so terminal title
+			// control never leaks into transcript text.
+			if osc := strings.Index(s, "\x1b]"); osc >= 0 {
+				if end := strings.IndexAny(s[osc:], "\x07\x1b"); end > 0 {
+					s = s[:osc] + s[osc+end+1:]
+					continue
+				}
+			}
 			return s
 		}
-		endRel := strings.IndexAny(s[start+2:], "ABCDEFGHJKSTfmnsu")
+		// Final bytes cover cursor/screen, mode, and VPA/CNL/CPL/CHA classes.
+		endRel := strings.IndexAny(s[start+2:], "ABCDEFGHJKSTdEFGhlfmnsu")
 		if endRel < 0 {
 			return s
 		}
@@ -6291,8 +6644,8 @@ func leaveAltScreen() {
 }
 
 type rawState struct {
-	saved string
-	windowsMode uint32
+	saved            string
+	windowsMode      uint32
 	windowsModeValid bool
 }
 
@@ -6305,7 +6658,9 @@ func (u *UI) isTerminalHandedOff() bool {
 func rawMode() (rawState, error) {
 	if runtime.GOOS == "windows" {
 		mode, err := windowsRawMode()
-		if err != nil { return rawState{}, err }
+		if err != nil {
+			return rawState{}, err
+		}
 		return rawState{windowsMode: mode, windowsModeValid: true}, nil
 	}
 	cmd := exec.Command("stty", "-g")
@@ -6350,7 +6705,7 @@ func readKey(r terminalRuneReader) (string, error) {
 		return "ENTER", nil
 	case '\n':
 		return "CTRL-J", nil
-	case '	':
+	case '\t':
 		return "TAB", nil
 	case 1:
 		return "CTRL-A", nil
@@ -6641,6 +6996,8 @@ func readEscape(r terminalRuneReader) (string, error) {
 		return "ALT-Y", nil
 	case 'o', 'O':
 		return "ALT-O", nil
+	case 'p', 'P':
+		return "ALT-P", nil
 	}
 	if ch != '[' {
 		return "ESC", nil

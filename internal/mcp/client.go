@@ -19,10 +19,12 @@ import (
 	"time"
 
 	"github.com/AmrUser-48/agy-open/internal/config"
+	"github.com/AmrUser-48/agy-open/internal/fsutil"
 )
 
 const (
 	CurrentProtocolVersion = "2026-07-28"
+	ProtocolClientVersion  = "8.3"
 	LegacyProtocolVersion  = "2025-11-25"
 	maxRPCLineBytes        = 16 << 20
 )
@@ -316,6 +318,7 @@ func startClient(server config.MCPServerConfig, root string) (*client, error) {
 	}
 	// MCP stdio reserves stdout for JSON-RPC. Server diagnostics belong on stderr.
 	cmd.Stderr = os.Stderr
+	fsutil.HideWindowProcess(cmd)
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start %q: %w", server.Command, err)
 	}
@@ -492,9 +495,9 @@ func (c *client) notification(method string, params map[string]any) error {
 
 func requestMeta() map[string]any {
 	return map[string]any{
-		"io.modelcontextprotocol/protocolVersion": CurrentProtocolVersion,
+		"io.modelcontextprotocol/protocolVersion":    CurrentProtocolVersion,
 		"io.modelcontextprotocol/clientCapabilities": map[string]any{},
-		"io.modelcontextprotocol/clientInfo": map[string]any{"name": "agy-open", "version": "0.8.7"},
+		"io.modelcontextprotocol/clientInfo":         map[string]any{"name": "agy-open", "version": ProtocolClientVersion},
 	}
 }
 
@@ -552,8 +555,8 @@ var legacyFallbackVersions = []string{
 func (c *client) initializeLegacy(ctx context.Context, version string) error {
 	result, err := c.request(ctx, "initialize", map[string]any{
 		"protocolVersion": version,
-		"capabilities": map[string]any{},
-		"clientInfo": map[string]any{"name": "agy-open", "version": "0.8.7"},
+		"capabilities":    map[string]any{},
+		"clientInfo":      map[string]any{"name": "agy-open", "version": ProtocolClientVersion},
 	})
 	if err != nil {
 		return fmt.Errorf("MCP discovery and legacy initialization failed: %w", err)
@@ -673,7 +676,7 @@ func (c *client) CallTool(ctx context.Context, name string, arguments map[string
 			Text string `json:"text"`
 		} `json:"content"`
 		StructuredContent any  `json:"structuredContent"`
-		IsError            bool `json:"isError"`
+		IsError           bool `json:"isError"`
 	}
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return "", fmt.Errorf("decode MCP tools/call result: %w", err)

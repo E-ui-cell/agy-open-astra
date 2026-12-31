@@ -48,23 +48,24 @@ func TestNormalizeApprovalMode(t *testing.T) {
 	}
 }
 
-
 func TestDeclarations(t *testing.T) {
 	groups := declarations()
-	if len(groups) != 9 {
-		t.Fatalf("expected 9 default tool groups, got %d", len(groups))
+	if len(groups) != 11 {
+		t.Fatalf("expected 11 default tool groups, got %d", len(groups))
 	}
 
 	want := map[string]bool{
-		"list_files":        true,
-		"read_file":         true,
-		"search":            true,
-		"write_file":        true,
-		"edit_file":         true,
-		"shell":             true,
-		"web_search":        true,
-		"web_fetch":         true,
-		"research":          true,
+		"list_files":    true,
+		"read_file":     true,
+		"read_graphics": true,
+		"read_video":    true,
+		"search":        true,
+		"write_file":    true,
+		"edit_file":     true,
+		"shell":         true,
+		"web_search":    true,
+		"web_fetch":     true,
+		"research":      true,
 	}
 	got := map[string]bool{}
 	for _, group := range groups {
@@ -108,9 +109,10 @@ func TestNormalizeConfigApprovalRules(t *testing.T) {
 func TestAddApprovalRulePersistsAndActivatesRule(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", home+"/xdg")
 	a := &Agent{
-		cfg: config.Config{ApprovalRules: []config.ApprovalRule{}},
+		cfg:   config.Config{ApprovalRules: []config.ApprovalRule{}},
 		tools: tools.New(t.TempDir(), "ask"),
 	}
 	if err := a.AddApprovalRule("shell", "grep"); err != nil {
@@ -137,17 +139,16 @@ func TestClearDropsConversationApprovalRules(t *testing.T) {
 	}
 }
 
-
 func TestUnrestrictedBypassesRoleToolAllowlistAndReadOnlyMode(t *testing.T) {
 	workspace := t.TempDir()
 	outside := t.TempDir()
 	outsideFile := filepath.Join(outside, "outside.txt")
 	a := &Agent{
 		tools: tools.New(workspace, "auto"),
-		cfg: config.Config{ModelProvider: "gemini", Model: "gemini-3.1-flash-lite", ModelSearchModes: map[string]string{"gemini/gemini-3.1-flash-lite": config.SearchModeTavily}},
+		cfg:   config.Config{ModelProvider: "gemini", Model: "gemini-3.1-flash-lite", ModelSearchModes: map[string]string{"gemini/gemini-3.1-flash-lite": config.SearchModeTavily}},
 		activeRole: roles.Definition{
-			Name: "reviewer",
-			AllowedTools: []string{"read_file"},
+			Name:           "reviewer",
+			AllowedTools:   []string{"read_file"},
 			PermissionMode: roles.PermissionReadOnly,
 		},
 		toolDefs: declarations(),
@@ -170,7 +171,6 @@ func TestUnrestrictedBypassesRoleToolAllowlistAndReadOnlyMode(t *testing.T) {
 		t.Fatalf("outside-workspace write missing: content=%q err=%v", content, err)
 	}
 }
-
 
 func TestWorkspaceWriteAdvertisesToolsForLegacyDefaultRole(t *testing.T) {
 	home := t.TempDir()
@@ -216,14 +216,13 @@ func TestWorkspaceWriteAdvertisesToolsForLegacyDefaultRole(t *testing.T) {
 
 func TestDisabledModeDoesNotAdvertiseRoleTools(t *testing.T) {
 	a := &Agent{
-		tools: tools.New(t.TempDir(), "disable"),
+		tools:    tools.New(t.TempDir(), "disable"),
 		toolDefs: declarations(),
 	}
 	if got := a.declarationsAsTools(); len(got) != 0 {
 		t.Fatalf("disabled mode advertised %d tool groups", len(got))
 	}
 }
-
 
 func TestRunLimitErrorReportsAgentRuntimeBudget(t *testing.T) {
 	runCtx, cancel := context.WithTimeout(context.Background(), 0)
@@ -256,6 +255,7 @@ func TestRunLimitErrorDoesNotRelabelOtherErrors(t *testing.T) {
 func TestSetMaxTurnsAllowsZero(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	a := &Agent{cfg: config.Config{MaxTurns: 100, ApprovalMode: "ask"}}
 	if err := a.SetMaxTurns(0); err != nil {
@@ -269,13 +269,12 @@ func TestSetMaxTurnsAllowsZero(t *testing.T) {
 	}
 }
 
-
 func TestRedactHistoryArgsPreservesValidJSONAndHidesSecrets(t *testing.T) {
 	args := map[string]any{
-		"command": "curl -H 'Authorization: Bearer bearer-secret-value'",
-		"api_key": "api-secret-value",
+		"command":       "curl -H 'Authorization: Bearer bearer-secret-value'",
+		"api_key":       "api-secret-value",
 		"refresh_token": "refresh-secret-value",
-		"note": "ghp_abcdefghijklmnopqrstuvwxyz123456",
+		"note":          "ghp_abcdefghijklmnopqrstuvwxyz123456",
 	}
 	got := redactHistoryArgs(args)
 	for _, secret := range []string{"bearer-secret-value", "api-secret-value", "refresh-secret-value", "ghp_abcdefghijklmnopqrstuvwxyz123456"} {
@@ -320,6 +319,7 @@ func TestLimitHistoryTextKeepsUTF8Valid(t *testing.T) {
 func TestApprovalDecisionsArePersistedWithRedactedTargets(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	history, err := session.New("none")
 	if err != nil {
@@ -327,7 +327,7 @@ func TestApprovalDecisionsArePersistedWithRedactedTargets(t *testing.T) {
 	}
 	defer history.Close()
 	a := &Agent{
-		tools: tools.New(t.TempDir(), "ask"),
+		tools:   tools.New(t.TempDir(), "ask"),
 		history: history,
 	}
 	a.SetConfirm(func(action, target string) tools.ApprovalDecision {
@@ -352,6 +352,7 @@ func TestApprovalDecisionsArePersistedWithRedactedTargets(t *testing.T) {
 func TestResumeEntryKeepsToolHistoryButExcludesItFromModelContext(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	history, err := session.New("none")
 	if err != nil {
@@ -374,8 +375,8 @@ func TestResumeEntryKeepsToolHistoryButExcludesItFromModelContext(t *testing.T) 
 	}
 	defer active.Close()
 	a := &Agent{
-		cfg: config.Config{MaxTurns: 100, SessionCompression: "none"},
-		tools: tools.New(t.TempDir(), "ask"),
+		cfg:     config.Config{MaxTurns: 100, SessionCompression: "none"},
+		tools:   tools.New(t.TempDir(), "ask"),
 		history: active,
 	}
 	if err := a.resumeEntry(session.Entry{ID: "history", Path: history.Path()}); err != nil {
@@ -390,10 +391,10 @@ func TestResumeEntryKeepsToolHistoryButExcludesItFromModelContext(t *testing.T) 
 	}
 }
 
-
 func TestResumeLastLoadsMostRecentPreviousSession(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	historyDir := filepath.Join(home, ".agy", "history")
 	if err := os.MkdirAll(historyDir, 0700); err != nil {
 		t.Fatal(err)
@@ -410,8 +411,8 @@ func TestResumeLastLoadsMostRecentPreviousSession(t *testing.T) {
 	}
 
 	a := &Agent{
-		cfg: config.Config{MaxTurns: 100, SessionCompression: "none"},
-		tools: tools.New(t.TempDir(), tools.ModeAsk),
+		cfg:     config.Config{MaxTurns: 100, SessionCompression: "none"},
+		tools:   tools.New(t.TempDir(), tools.ModeAsk),
 		history: session.Open(activePath, "none"),
 	}
 	if err := a.ResumeLast(); err != nil {
@@ -447,7 +448,7 @@ func TestReadOnlyModeOnlyAdvertisesReadTools(t *testing.T) {
 		}
 	}
 	want := map[string]bool{
-		"list_files": true, "read_file": true, "search": true,
+		"list_files": true, "read_file": true, "read_graphics": true, "read_video": true, "search": true,
 		"web_search": true, "web_fetch": true, "research": true,
 	}
 	if len(got) != len(want) {
@@ -462,9 +463,9 @@ func TestReadOnlyModeOnlyAdvertisesReadTools(t *testing.T) {
 
 func TestInvalidPermissionModeIsRejectedByAgent(t *testing.T) {
 	_, err := New(t.TempDir(), config.Config{
-		ModelProvider: "openai-compatible",
-		Model:         "test-model",
-		ApprovalMode:  "not-a-mode",
+		ModelProvider:      "openai-compatible",
+		Model:              "test-model",
+		ApprovalMode:       "not-a-mode",
 		SessionCompression: "none",
 	})
 	if err == nil || !strings.Contains(err.Error(), "invalid permission mode") {
@@ -472,10 +473,10 @@ func TestInvalidPermissionModeIsRejectedByAgent(t *testing.T) {
 	}
 }
 
-
 func TestDirectShellActivityPersistsCommandAndCorrelatesEvents(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	history, err := session.New("none")
 	if err != nil {
@@ -484,7 +485,7 @@ func TestDirectShellActivityPersistsCommandAndCorrelatesEvents(t *testing.T) {
 	defer history.Close()
 
 	a := &Agent{
-		tools: tools.New(t.TempDir(), "autopilot"),
+		tools:   tools.New(t.TempDir(), "autopilot"),
 		history: history,
 	}
 	var events []Event
@@ -518,7 +519,6 @@ func TestDirectShellActivityPersistsCommandAndCorrelatesEvents(t *testing.T) {
 		t.Fatalf("stored shell activity lost exact command: %#v", entries)
 	}
 }
-
 
 func TestTeamworkTaskFromPrompt(t *testing.T) {
 	tests := []struct {
@@ -582,12 +582,11 @@ func TestTeamworkPreviewTaskFromPrompt(t *testing.T) {
 	}
 }
 
-
 func TestSetRuntimeInstructionIsPerRunAndDoesNotChangeRoleOrSavedPrompt(t *testing.T) {
 	a := &Agent{
 		cfg: config.Config{SystemPrompt: "saved prompt", AgentRole: "default"},
 		activeRole: roles.Definition{
-			Name: "default",
+			Name:         "default",
 			Instructions: "default role instructions",
 			AllowedTools: []string{"read_file"},
 		},
@@ -610,7 +609,6 @@ func TestSetRuntimeInstructionIsPerRunAndDoesNotChangeRoleOrSavedPrompt(t *testi
 	}
 }
 
-
 func TestNormalizePermissionModeRejectsUnknownValues(t *testing.T) {
 	for _, mode := range []string{"disable", "read-only", "workspace-write", "ask", "autopilot", "unrestricted"} {
 		if got, err := normalizePermissionMode(mode); err != nil || got == "" {
@@ -625,29 +623,30 @@ func TestNormalizePermissionModeRejectsUnknownValues(t *testing.T) {
 func TestUpdateConfigRejectsInvalidPermissionModeWithoutChangingRuntime(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	root := t.TempDir()
 	cfg := config.Config{
-		ModelProvider: "openai-compatible",
-		ModelBaseURL: config.DefaultLocalModelBaseURL,
-		Model: "test-model",
-		MaxTurns: 100,
-		MaxToolCalls: 200,
-		MaxRunSeconds: 1800,
-		MaxWorkers: config.DefaultMaxWorkers,
-		ApprovalMode: "ask",
+		ModelProvider:      "openai-compatible",
+		ModelBaseURL:       config.DefaultLocalModelBaseURL,
+		Model:              "test-model",
+		MaxTurns:           100,
+		MaxToolCalls:       200,
+		MaxRunSeconds:      1800,
+		MaxWorkers:         config.DefaultMaxWorkers,
+		ApprovalMode:       "ask",
 		SessionCompression: "none",
-		Effort: "medium",
-		AgentRole: "default",
+		Effort:             "medium",
+		AgentRole:          "default",
 	}
 	defaultRole := roles.Definition{
-		Name: "default",
+		Name:         "default",
 		AllowedTools: []string{"list_files", "read_file", "search", "write_file", "edit_file", "shell", "web_search", "web_fetch"},
 	}
 	a := &Agent{
-		cfg: cfg,
-		tools: tools.New(root, "ask"),
-		activeRole: defaultRole,
+		cfg:             cfg,
+		tools:           tools.New(root, "ask"),
+		activeRole:      defaultRole,
 		roleDefinitions: []roles.Definition{defaultRole},
 	}
 	invalid := cfg
@@ -660,10 +659,10 @@ func TestUpdateConfigRejectsInvalidPermissionModeWithoutChangingRuntime(t *testi
 	}
 }
 
-
 func TestUpdateConfigCanSwitchProviderWithDefaultEffort(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 
 	cfg, err := config.Load()
@@ -699,7 +698,7 @@ func TestTeamWorkerAutopilotStillHonoursRoleToolAllowlist(t *testing.T) {
 	a := &Agent{
 		tools: tools.New(t.TempDir(), tools.ModeAuto),
 		activeRole: roles.Definition{
-			Name: "coder",
+			Name:         "coder",
 			AllowedTools: []string{"read_file", "write_file", "edit_file", "shell"},
 		},
 	}
@@ -716,12 +715,11 @@ func TestTeamWorkerAutopilotStillHonoursRoleToolAllowlist(t *testing.T) {
 	}
 }
 
-
 func TestChatMessagesRecoversLegacyShellCommand(t *testing.T) {
 	a := &Agent{chatMessages: []session.Message{{
 		Role: "tool", Kind: "tool_call", Tool: "shell",
 		Arguments: `{"command":"make -C kernel oldconfig"}`,
-		Output: "HOSTCC scripts/kconfig/conf.o", OK: true,
+		Output:    "HOSTCC scripts/kconfig/conf.o", OK: true,
 	}}}
 	messages := a.ChatMessages()
 	if len(messages) != 1 {
@@ -750,7 +748,6 @@ func TestNotifyNormalizesShellCommandForEveryEventConsumer(t *testing.T) {
 	}
 }
 
-
 func TestRunPromptRoutesExplicitTeamworkCommandToCoordinator(t *testing.T) {
 	a := &Agent{}
 	err := a.RunPrompt(context.Background(), "/teamwork", &strings.Builder{})
@@ -762,21 +759,34 @@ func TestRunPromptRoutesExplicitTeamworkCommandToCoordinator(t *testing.T) {
 func TestNativeGoogleProvidersUseSeparateClientsAndDefaultModels(t *testing.T) {
 	t.Setenv("GEMINI_LIVE_WS_URL", "")
 	aiClient, err := newModelClient("ai-studio", "", "", nil, nil, nil)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	ai, ok := aiClient.(*gemini.AIStudioClient)
-	if !ok { t.Fatalf("AI Studio provider client = %T", aiClient) }
-	if ai.ModelName() != "gemini-3.8-flash" { t.Fatalf("AI Studio default model = %q", ai.ModelName()) }
+	if !ok {
+		t.Fatalf("AI Studio provider client = %T", aiClient)
+	}
+	if ai.ModelName() != "gemini-3.8-flash" {
+		t.Fatalf("AI Studio default model = %q", ai.ModelName())
+	}
 
 	liveClient, err := newModelClient("gemini-live", "", "", nil, nil, nil)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	live, ok := liveClient.(*gemini.LiveClient)
-	if !ok { t.Fatalf("Gemini Live provider client = %T", liveClient) }
-	if live.ModelName() != "gemini-3.8-live" { t.Fatalf("Gemini Live default model = %q", live.ModelName()) }
+	if !ok {
+		t.Fatalf("Gemini Live provider client = %T", liveClient)
+	}
+	if live.ModelName() != "gemini-3.8-live" {
+		t.Fatalf("Gemini Live default model = %q", live.ModelName())
+	}
 }
 
 func TestSavingOpenRouterKeyRefreshesActiveModelClient(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	t.Setenv("AGY_OPENROUTER_API_KEY", "")
 
@@ -786,9 +796,9 @@ func TestSavingOpenRouterKeyRefreshesActiveModelClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent := &Agent{
-		cfg: config.Config{ModelProvider: "openrouter", Model: "openrouter/auto"},
+		cfg:     config.Config{ModelProvider: "openrouter", Model: "openrouter/auto"},
 		apiKeys: store,
-		model: client,
+		model:   client,
 	}
 
 	before, ok := agent.model.(*openaicompat.Client)
@@ -813,6 +823,7 @@ func TestSavingOpenRouterKeyRefreshesActiveModelClient(t *testing.T) {
 func TestLogoutRefreshesActiveOpenRouterClient(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	t.Setenv("AGY_OPENROUTER_API_KEY", "")
 
@@ -825,9 +836,9 @@ func TestLogoutRefreshesActiveOpenRouterClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent := &Agent{
-		cfg: config.Config{ModelProvider: "openrouter", Model: "openrouter/auto"},
+		cfg:     config.Config{ModelProvider: "openrouter", Model: "openrouter/auto"},
 		apiKeys: store,
-		model: client,
+		model:   client,
 	}
 	if err := agent.Logout(); err != nil {
 		t.Fatal(err)
@@ -841,6 +852,7 @@ func TestLogoutRefreshesActiveOpenRouterClient(t *testing.T) {
 func TestSavingOpenRouterKeyAllowsImmediateModelDiscovery(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	t.Setenv("AGY_OPENROUTER_API_KEY", "")
 
@@ -861,9 +873,9 @@ func TestSavingOpenRouterKeyAllowsImmediateModelDiscovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent := &Agent{
-		cfg: config.Config{ModelProvider: "openrouter", Model: "openrouter/auto"},
+		cfg:     config.Config{ModelProvider: "openrouter", Model: "openrouter/auto"},
 		apiKeys: store,
-		model: client,
+		model:   client,
 	}
 	if err := agent.SetProviderAPIKey("openrouter", "saved-in-tui-key"); err != nil {
 		t.Fatal(err)
@@ -890,6 +902,7 @@ func TestSavingOpenRouterKeyAllowsImmediateModelDiscovery(t *testing.T) {
 func TestRemovingOpenRouterKeyRefreshesActiveModelClient(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	t.Setenv("AGY_OPENROUTER_API_KEY", "")
 
@@ -902,9 +915,9 @@ func TestRemovingOpenRouterKeyRefreshesActiveModelClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent := &Agent{
-		cfg: config.Config{ModelProvider: "openrouter", Model: "openrouter/auto"},
+		cfg:     config.Config{ModelProvider: "openrouter", Model: "openrouter/auto"},
 		apiKeys: store,
-		model: client,
+		model:   client,
 	}
 	if err := agent.RemoveProviderAPIKey("openrouter"); err != nil {
 		t.Fatal(err)
@@ -918,6 +931,7 @@ func TestRemovingOpenRouterKeyRefreshesActiveModelClient(t *testing.T) {
 func TestSavingSharedGoogleKeyRefreshesActiveGoogleClient(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	for _, name := range []string{
 		"AGY_GEMINI_API_KEY", "AGY_AI_STUDIO_API_KEY", "AGY_GEMINI_LIVE_API_KEY",
@@ -932,9 +946,9 @@ func TestSavingSharedGoogleKeyRefreshesActiveGoogleClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent := &Agent{
-		cfg: config.Config{ModelProvider: "gemini-api", Model: "gemini-3.8-flash"},
+		cfg:     config.Config{ModelProvider: "gemini-api", Model: "gemini-3.8-flash"},
 		apiKeys: store,
-		model: client,
+		model:   client,
 	}
 	if err := agent.SetProviderAPIKey("google-api", "one-google-key"); err != nil {
 		t.Fatal(err)
@@ -990,6 +1004,7 @@ func TestNVIDIAProviderUsesDedicatedNamespacedClient(t *testing.T) {
 func TestAIStudioModelOutputStepsRestoreOnResume(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 
 	stored, err := session.New("none")
@@ -1016,9 +1031,9 @@ func TestAIStudioModelOutputStepsRestoreOnResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := &Agent{
-		cfg: config.Config{ModelProvider: "ai-studio", SessionCompression: "none"},
+		cfg:     config.Config{ModelProvider: "ai-studio", SessionCompression: "none"},
 		history: activeHistory,
-		tools: tools.New(t.TempDir(), "ask"),
+		tools:   tools.New(t.TempDir(), "ask"),
 	}
 	if err := a.resumeEntry(session.Entry{ID: "saved", Path: path}); err != nil {
 		t.Fatal(err)
@@ -1037,50 +1052,65 @@ func TestAIStudioModelOutputStepsRestoreOnResume(t *testing.T) {
 func TestAIStudioNativeStepsAndFunctionResultsRestoreOnResume(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 
 	stored, err := session.New("none")
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	rawCall := json.RawMessage(`{"type":"function_call","id":"call-1","name":"list_files","arguments":{"path":"."}}`)
 	rawOutput := json.RawMessage(`{"type":"model_output","content":[{"type":"text","text":"The files are listed."}]}`)
 	for _, message := range []session.Message{
-		{Role:"user",Content:"List the workspace."},
-		{Role:"model",Kind:"provider_steps",ProviderSteps:[]json.RawMessage{rawCall}},
-		{Role:"tool",Kind:"tool_call",Tool:"list_files",CallID:"call-1",Output:"file-a.txt",OK:true},
-		{Role:"model",Kind:"provider_steps",ProviderSteps:[]json.RawMessage{rawOutput}},
-		{Role:"model",Content:"The files are listed."},
+		{Role: "user", Content: "List the workspace."},
+		{Role: "model", Kind: "provider_steps", ProviderSteps: []json.RawMessage{rawCall}},
+		{Role: "tool", Kind: "tool_call", Tool: "list_files", CallID: "call-1", Output: "file-a.txt", OK: true},
+		{Role: "model", Kind: "provider_steps", ProviderSteps: []json.RawMessage{rawOutput}},
+		{Role: "model", Content: "The files are listed."},
 	} {
-		if err:=stored.Add(message); err!=nil { t.Fatal(err) }
+		if err := stored.Add(message); err != nil {
+			t.Fatal(err)
+		}
 	}
-	path:=stored.Path()
-	if err:=stored.Close(); err!=nil { t.Fatal(err) }
+	path := stored.Path()
+	if err := stored.Close(); err != nil {
+		t.Fatal(err)
+	}
 
-	activeHistory,err:=session.New("none")
-	if err!=nil { t.Fatal(err) }
-	a:=&Agent{
-		cfg:config.Config{ModelProvider:"ai-studio",SessionCompression:"none"},
-		history:activeHistory,
-		tools:tools.New(t.TempDir(),"ask"),
+	activeHistory, err := session.New("none")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err:=a.resumeEntry(session.Entry{ID:"saved",Path:path}); err!=nil { t.Fatal(err) }
+	a := &Agent{
+		cfg:     config.Config{ModelProvider: "ai-studio", SessionCompression: "none"},
+		history: activeHistory,
+		tools:   tools.New(t.TempDir(), "ask"),
+	}
+	if err := a.resumeEntry(session.Entry{ID: "saved", Path: path}); err != nil {
+		t.Fatal(err)
+	}
 	defer a.Close()
 
-	if len(a.messages)!=4 { t.Fatalf("restored provider messages = %d, want 4: %#v",len(a.messages),a.messages) }
-	if a.messages[0].Role!="user" || a.messages[0].Parts[0].Text!="List the workspace." {
-		t.Fatalf("first restored message = %#v",a.messages[0])
+	if len(a.messages) != 4 {
+		t.Fatalf("restored provider messages = %d, want 4: %#v", len(a.messages), a.messages)
 	}
-	if len(a.messages[1].NativeSteps)!=1 || !strings.Contains(string(a.messages[1].NativeSteps[0]),"call-1") {
-		t.Fatalf("restored AI Studio function-call steps = %#v",a.messages[1].NativeSteps)
+	if a.messages[0].Role != "user" || a.messages[0].Parts[0].Text != "List the workspace." {
+		t.Fatalf("first restored message = %#v", a.messages[0])
 	}
-	response:=a.messages[2].Parts[0].FunctionResponse
-	if response==nil || response.ID!="call-1" || response.Name!="list_files" || response.Response["output"]!="file-a.txt" {
-		t.Fatalf("restored AI Studio function result = %#v",a.messages[2])
+	if len(a.messages[1].NativeSteps) != 1 || !strings.Contains(string(a.messages[1].NativeSteps[0]), "call-1") {
+		t.Fatalf("restored AI Studio function-call steps = %#v", a.messages[1].NativeSteps)
 	}
-	if len(a.messages[3].NativeSteps)!=1 || string(a.messages[3].NativeSteps[0])!=string(rawOutput) {
-		t.Fatalf("restored final AI Studio step = %#v",a.messages[3].NativeSteps)
+	response := a.messages[2].Parts[0].FunctionResponse
+	if response == nil || response.ID != "call-1" || response.Name != "list_files" || response.Response["output"] != "file-a.txt" {
+		t.Fatalf("restored AI Studio function result = %#v", a.messages[2])
 	}
-	for _,message:=range a.chatMessages {
-		if message.Kind=="provider_steps" { t.Fatal("provider_steps should not appear in visible transcript") }
+	if len(a.messages[3].NativeSteps) != 1 || string(a.messages[3].NativeSteps[0]) != string(rawOutput) {
+		t.Fatalf("restored final AI Studio step = %#v", a.messages[3].NativeSteps)
+	}
+	for _, message := range a.chatMessages {
+		if message.Kind == "provider_steps" {
+			t.Fatal("provider_steps should not appear in visible transcript")
+		}
 	}
 }
 
@@ -1175,7 +1205,6 @@ func (m *delayedAgentModel) ListModelOptions(context.Context) ([]gemini.ModelOpt
 }
 func (m *delayedAgentModel) ListModels(context.Context) ([]string, error) { return nil, nil }
 
-
 func TestToolOutputStaysInRAMAndNeverEntersSessionFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "history.jsonl")
 	history := session.Open(path, "none")
@@ -1188,19 +1217,27 @@ func TestToolOutputStaysInRAMAndNeverEntersSessionFile(t *testing.T) {
 		OutputRef: "out-0123456789abcdef", OutputBytes: 21, OutputSHA256: strings.Repeat("a", 64),
 		OK: true,
 	}
-	if err := a.persistActivity(original); err != nil { t.Fatal(err) }
+	if err := a.persistActivity(original); err != nil {
+		t.Fatal(err)
+	}
 	inMemory := a.ChatMessages()
 	if len(inMemory) != 1 || inMemory[0].Output != original.Output || inMemory[0].OutputRef != original.OutputRef {
 		t.Fatalf("active-session transcript lost tool output: %#v", inMemory)
 	}
 	disk, err := session.LoadRecent(path, 0)
-	if err != nil { t.Fatal(err) }
-	if len(disk) != 1 { t.Fatalf("disk transcript entries = %d, want 1", len(disk)) }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(disk) != 1 {
+		t.Fatalf("disk transcript entries = %d, want 1", len(disk))
+	}
 	if disk[0].Output != "" || disk[0].OutputRef != "" || disk[0].OutputBytes != 0 || disk[0].OutputSHA256 != "" {
 		t.Fatalf("tool output metadata leaked into the session file: %#v", disk[0])
 	}
 	data, err := os.ReadFile(path)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if strings.Contains(string(data), "sensitive tool output") || strings.Contains(string(data), "out-0123456789abcdef") {
 		t.Fatalf("session file contains output bytes or ephemeral artifact ID: %s", data)
 	}
@@ -1213,20 +1250,28 @@ func TestToolOutputRetentionHonorsCombinedSessionMemoryBudget(t *testing.T) {
 	remaining := session.OutputArtifactSessionMemoryLimit - 1
 	for remaining > 0 {
 		chunk := remaining
-		if chunk > session.OutputArtifactMemoryLimit { chunk = session.OutputArtifactMemoryLimit }
-		if err := history.ReserveInlineOutput(chunk); err != nil { t.Fatal(err) }
+		if chunk > session.OutputArtifactMemoryLimit {
+			chunk = session.OutputArtifactMemoryLimit
+		}
+		if err := history.ReserveInlineOutput(chunk); err != nil {
+			t.Fatal(err)
+		}
 		remaining -= chunk
 	}
 	a := &Agent{history: history}
 	if err := a.persistActivity(session.Message{
 		Role: "tool", Kind: "tool_call", Tool: "read_file", Output: "must not be retained",
-	}); err != nil { t.Fatal(err) }
+	}); err != nil {
+		t.Fatal(err)
+	}
 	messages := a.ChatMessages()
 	if len(messages) != 1 || strings.Contains(messages[0].Output, "must not be retained") {
 		t.Fatalf("session memory limit did not reject inline tool output: %#v", messages)
 	}
 	disk, err := session.LoadRecent(path, 0)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(disk) != 1 || disk[0].Output != "" {
 		t.Fatalf("non-retained output reached disk: %#v", disk)
 	}
@@ -1236,19 +1281,31 @@ func TestClearReleasesInlineAndArtifactOutputMemory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "history.jsonl")
 	history := session.Open(path, "none")
 	defer history.Close()
-	if err := history.ReserveInlineOutput(1024); err != nil { t.Fatal(err) }
+	if err := history.ReserveInlineOutput(1024); err != nil {
+		t.Fatal(err)
+	}
 	artifact, err := history.SaveArtifact("shell", strings.Repeat("x", session.OutputArtifactInlineLimit+1))
-	if err != nil || artifact == nil { t.Fatalf("SaveArtifact = %#v, err=%v", artifact, err) }
+	if err != nil || artifact == nil {
+		t.Fatalf("SaveArtifact = %#v, err=%v", artifact, err)
+	}
 	a := &Agent{history: history}
 	a.chatMessages = []session.Message{{Role: "tool", Kind: "tool_call", Output: "inline output"}}
 	a.Clear()
-	if len(a.ChatMessages()) != 0 { t.Fatal("Clear retained in-memory tool messages") }
-	if history.HasArtifacts() { t.Fatal("Clear retained complete output artifacts") }
+	if len(a.ChatMessages()) != 0 {
+		t.Fatal("Clear retained in-memory tool messages")
+	}
+	if history.HasArtifacts() {
+		t.Fatal("Clear retained complete output artifacts")
+	}
 	remaining := session.OutputArtifactSessionMemoryLimit
 	for remaining > 0 {
 		chunk := remaining
-		if chunk > session.OutputArtifactMemoryLimit { chunk = session.OutputArtifactMemoryLimit }
-		if err := history.ReserveInlineOutput(chunk); err != nil { t.Fatalf("Clear did not release session memory budget: %v", err) }
+		if chunk > session.OutputArtifactMemoryLimit {
+			chunk = session.OutputArtifactMemoryLimit
+		}
+		if err := history.ReserveInlineOutput(chunk); err != nil {
+			t.Fatalf("Clear did not release session memory budget: %v", err)
+		}
 		remaining -= chunk
 	}
 }
@@ -1302,8 +1359,6 @@ func TestNewSessionCancelsAndWaitsForStaleRunBeforeReplacingHistory(t *testing.T
 	}
 }
 
-
-
 func TestNewSessionCancelsRunningShellBeforeAcceptingNextPrompt(t *testing.T) {
 	root := t.TempDir()
 	started := filepath.Join(root, "shell-started")
@@ -1322,7 +1377,9 @@ func TestNewSessionCancelsRunningShellBeforeAcceptingNextPrompt(t *testing.T) {
 	go func() { runDone <- a.RunContext(context.Background(), "run the long shell command", io.Discard) }()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if _, err := os.Stat(started); err == nil { break }
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	if _, err := os.Stat(started); err != nil {
@@ -1339,7 +1396,9 @@ func TestNewSessionCancelsRunningShellBeforeAcceptingNextPrompt(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("NewSession did not stop the active shell promptly")
 	}
-	if err := <-resetDone; err != nil { t.Fatalf("NewSession failed: %v", err) }
+	if err := <-resetDone; err != nil {
+		t.Fatalf("NewSession failed: %v", err)
+	}
 	if _, err := os.Stat(finished); !os.IsNotExist(err) {
 		t.Fatalf("shell continued after /clear: %v", err)
 	}
@@ -1419,17 +1478,15 @@ func newScriptedAgent(t *testing.T, approvalMode string, model *scriptedAgentMod
 	}
 	t.Cleanup(func() { _ = history.Close() })
 	return &Agent{
-		cfg: config.Config{ModelProvider: "openai-compatible", Model: "scripted-test-model", MaxTurns: 8, MaxToolCalls: 20, SessionCompression: "none"},
-		model: model,
-		tools: tools.New(t.TempDir(), approvalMode),
-		history: history,
-		effort: "low",
+		cfg:        config.Config{ModelProvider: "openai-compatible", Model: "scripted-test-model", MaxTurns: 8, MaxToolCalls: 20, SessionCompression: "none"},
+		model:      model,
+		tools:      tools.New(t.TempDir(), approvalMode),
+		history:    history,
+		effort:     "low",
 		activeRole: roles.Definition{Name: "default", AllowedTools: []string{"*"}},
-		toolDefs: declarations(),
+		toolDefs:   declarations(),
 	}
 }
-
-
 
 func TestExplicitNoToolsPromptAfterClearDoesNotExposeOrExecuteTools(t *testing.T) {
 	model := &scriptedAgentModel{responses: []gemini.Content{
@@ -1729,7 +1786,10 @@ func TestRunShellStoresCompleteOutputAsReadableSessionArtifact(t *testing.T) {
 	}
 	var memoryRecord *session.Message
 	for _, message := range a.ChatMessages() {
-		if message.Kind == "tool_call" && message.Tool == "shell" { copy := message; memoryRecord = &copy }
+		if message.Kind == "tool_call" && message.Tool == "shell" {
+			copy := message
+			memoryRecord = &copy
+		}
 	}
 	if memoryRecord == nil || memoryRecord.OutputRef != result.OutputRef ||
 		memoryRecord.OutputBytes != size || memoryRecord.OutputSHA256 != result.OutputSHA256 {
@@ -1739,10 +1799,10 @@ func TestRunShellStoresCompleteOutputAsReadableSessionArtifact(t *testing.T) {
 
 func TestTeamWorkerForcedReadOnlyHidesFileMutationTools(t *testing.T) {
 	a := &Agent{
-		tools: tools.New(t.TempDir(), tools.ModeAuto),
-		activeRole: roles.Definition{Name: "coder", AllowedTools: []string{"*"}},
-		toolDefs: declarations(),
-		forcedReadOnly: true,
+		tools:              tools.New(t.TempDir(), tools.ModeAuto),
+		activeRole:         roles.Definition{Name: "coder", AllowedTools: []string{"*"}},
+		toolDefs:           declarations(),
+		forcedReadOnly:     true,
 		blockFileMutations: true,
 	}
 	a.tools.TeamWorkerMode = true
@@ -1810,7 +1870,7 @@ func TestRunContextPreservesOneTimeDenyReplanningAndDistinctArguments(t *testing
 
 type scriptedLiveAgentModel struct {
 	*scriptedAgentModel
-	liveCalls    []gemini.FunctionCall
+	liveCalls     []gemini.FunctionCall
 	toolResponses []gemini.FunctionResponse
 }
 
@@ -2146,7 +2206,7 @@ func TestRunContextExecutesRepeatedReadFileCallsAndContinues(t *testing.T) {
 }
 
 func TestCompatibleModelEffortHandlesFixedAndUnknownCapabilities(t *testing.T) {
-	fixed := gemini.ModelOption{ReasoningKnown:true}
+	fixed := gemini.ModelOption{ReasoningKnown: true}
 	if got := compatibleModelEffort("medium", fixed); got != "default" {
 		t.Fatalf("fixed reasoning model effort = %q, want default", got)
 	}
@@ -2158,15 +2218,14 @@ func TestCompatibleModelEffortHandlesFixedAndUnknownCapabilities(t *testing.T) {
 		t.Fatalf("unknown model effort = %q, want unchanged medium", got)
 	}
 	restricted := gemini.ModelOption{
-		ReasoningKnown:true,
-		SupportedEfforts:[]string{"high"},
-		DefaultEffort:"high",
+		ReasoningKnown:   true,
+		SupportedEfforts: []string{"high"},
+		DefaultEffort:    "high",
 	}
 	if got := compatibleModelEffort("medium", restricted); got != "high" {
 		t.Fatalf("unsupported effort fallback = %q, want high", got)
 	}
 }
-
 
 func TestContextCompactionCutNeverSplitsFunctionCallFromResult(t *testing.T) {
 	messages := []gemini.Content{
@@ -2378,7 +2437,6 @@ func TestRunContextOtherProvidersDoNotUseOpenAIPreflight(t *testing.T) {
 	}
 }
 
-
 func newContextCompactionHeadroomAgent(t *testing.T, configuredHeadroom int) (*Agent, *scriptedAgentModel, int) {
 	t.Helper()
 	model := &scriptedAgentModel{responses: []gemini.Content{
@@ -2415,8 +2473,8 @@ func newContextCompactionHeadroomAgent(t *testing.T, configuredHeadroom int) (*A
 
 func TestMaybeCompactContextUsesSafetyAdjustedThreshold(t *testing.T) {
 	tests := []struct {
-		name      string
-		headroom  int
+		name     string
+		headroom int
 	}{
 		{name: "automatic headroom"},
 		{name: "explicit headroom", headroom: 256},
@@ -2482,7 +2540,6 @@ func TestMaybeCompactContextUsesSafetyAdjustedThreshold(t *testing.T) {
 		})
 	}
 }
-
 
 func TestRunContextOpenAIPreflightCompactsAndRecountsWithinSameTurn(t *testing.T) {
 	a, scripted, inputLimit := newContextCompactionHeadroomAgent(t, 256)
@@ -2595,7 +2652,6 @@ func TestRunContextOpenAIPreflightDoesNotCompactWithoutSafeBoundary(t *testing.T
 	}
 }
 
-
 func TestRunContextOpenAIPreflightCompactionPreservesToolPairAndNativeSteps(t *testing.T) {
 	a, scripted, inputLimit := newContextCompactionHeadroomAgent(t, 256)
 	callID := "call-retained-1"
@@ -2609,12 +2665,12 @@ func TestRunContextOpenAIPreflightCompactionPreservesToolPairAndNativeSteps(t *t
 	rawStep := json.RawMessage(`{"type":"function_call","id":"provider-call-1","name":"read_file","arguments":{"path":"README.md"}}`)
 	lastCallIndex := len(a.messages) - 2
 	a.messages[lastCallIndex] = gemini.Content{
-		Role: "model",
-		Parts: []gemini.Part{{FunctionCall: &call}},
+		Role:        "model",
+		Parts:       []gemini.Part{{FunctionCall: &call}},
 		NativeSteps: []json.RawMessage{rawStep},
 	}
 	a.messages[lastCallIndex+1] = gemini.Content{
-		Role: "user",
+		Role:  "user",
 		Parts: []gemini.Part{{FunctionResponse: &response}},
 	}
 	if err := a.history.Add(session.Message{
@@ -2708,7 +2764,6 @@ func TestRunContextOpenAIPreflightCompactionPreservesToolPairAndNativeSteps(t *t
 	}
 }
 
-
 type scriptedModelOptionsModel struct {
 	*scriptedAgentModel
 	options   []gemini.ModelOption
@@ -2754,9 +2809,9 @@ func TestModelCountTokensSupportUsesSelectedModelCatalogueAndCaches(t *testing.T
 			want: false, wantCause: "missing from the Gemini model catalogue",
 		},
 		{
-			name: "catalogue unavailable",
+			name:    "catalogue unavailable",
 			listErr: fmt.Errorf("catalogue unavailable"),
-			want: false, wantCause: "capability lookup failed",
+			want:    false, wantCause: "capability lookup failed",
 		},
 	}
 	for _, test := range tests {
@@ -2790,7 +2845,6 @@ func TestModelCountTokensSupportUsesSelectedModelCatalogueAndCaches(t *testing.T
 		})
 	}
 }
-
 
 type scriptedInputTokenEstimatorModel struct {
 	*scriptedAgentModel
@@ -3036,7 +3090,6 @@ func TestRunContextGeminiAPIApproximateOverflowAfterCompactionStillDispatches(t 
 		t.Fatalf("missing post-compaction approximate warning: %#v", events)
 	}
 }
-
 
 func TestMaybeCompactContextUsesCompletedWorkerAtSafetyBarrier(t *testing.T) {
 	a, model, inputLimit := newContextCompactionHeadroomAgent(t, 256)

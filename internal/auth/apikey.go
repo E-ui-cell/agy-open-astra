@@ -7,8 +7,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+
+	"github.com/AmrUser-48/agy-open/internal/fsutil"
 )
 
 const maxAPIKeyBytes = 64 * 1024
@@ -30,15 +33,15 @@ type APIKeyStatus struct {
 var apiKeyEnvironment = map[string][]string{
 	// google-api is the one shared saved credential for all three Google API
 	// transports. Provider-specific environment variables still take priority.
-	"google-api":       {"AGY_GOOGLE_API_KEY", "AGY_GEMINI_API_KEY", "AGY_AI_STUDIO_API_KEY", "AGY_GEMINI_LIVE_API_KEY", "GEMINI_LIVE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"},
-	"gemini-api":       {"AGY_GEMINI_API_KEY", "AGY_GOOGLE_API_KEY", "AGY_AI_STUDIO_API_KEY", "AGY_GEMINI_LIVE_API_KEY", "GEMINI_LIVE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"},
-	"ai-studio":        {"AGY_AI_STUDIO_API_KEY", "AGY_GOOGLE_API_KEY", "AGY_GEMINI_API_KEY", "AGY_GEMINI_LIVE_API_KEY", "GEMINI_LIVE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"},
-	"gemini-live":      {"AGY_GEMINI_LIVE_API_KEY", "GEMINI_LIVE_API_KEY", "AGY_GOOGLE_API_KEY", "AGY_GEMINI_API_KEY", "AGY_AI_STUDIO_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"},
-	"openai-api":       {"AGY_OPENAI_API_KEY", "OPENAI_API_KEY"},
-	"openai-compatible":{"AGY_LOCAL_API_KEY"},
-	"openrouter":       {"AGY_OPENROUTER_API_KEY", "OPENROUTER_API_KEY"},
-	"groq":             {"AGY_GROQ_API_KEY", "GROQ_API_KEY"},
-	"nvidia":           {"AGY_NVIDIA_API_KEY", "NVIDIA_API_KEY"},
+	"google-api":        {"AGY_GOOGLE_API_KEY", "AGY_GEMINI_API_KEY", "AGY_AI_STUDIO_API_KEY", "AGY_GEMINI_LIVE_API_KEY", "GEMINI_LIVE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"},
+	"gemini-api":        {"AGY_GEMINI_API_KEY", "AGY_GOOGLE_API_KEY", "AGY_AI_STUDIO_API_KEY", "AGY_GEMINI_LIVE_API_KEY", "GEMINI_LIVE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"},
+	"ai-studio":         {"AGY_AI_STUDIO_API_KEY", "AGY_GOOGLE_API_KEY", "AGY_GEMINI_API_KEY", "AGY_GEMINI_LIVE_API_KEY", "GEMINI_LIVE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"},
+	"gemini-live":       {"AGY_GEMINI_LIVE_API_KEY", "GEMINI_LIVE_API_KEY", "AGY_GOOGLE_API_KEY", "AGY_GEMINI_API_KEY", "AGY_AI_STUDIO_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"},
+	"openai-api":        {"AGY_OPENAI_API_KEY", "OPENAI_API_KEY"},
+	"openai-compatible": {"AGY_LOCAL_API_KEY"},
+	"openrouter":        {"AGY_OPENROUTER_API_KEY", "OPENROUTER_API_KEY"},
+	"groq":              {"AGY_GROQ_API_KEY", "GROQ_API_KEY"},
+	"nvidia":            {"AGY_NVIDIA_API_KEY", "NVIDIA_API_KEY"},
 }
 
 var googleAPIProviderIDs = []string{"gemini-api", "ai-studio", "gemini-live"}
@@ -117,7 +120,7 @@ func (s *APIKeyStore) readLocked() (map[string]string, string, error) {
 	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 		return nil, path, errors.New("API-key store must be a regular, non-symlink file")
 	}
-	if info.Mode().Perm()&0077 != 0 {
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
 		if err := os.Chmod(path, 0600); err != nil {
 			return nil, path, fmt.Errorf("secure API-key store permissions: %w", err)
 		}
@@ -260,36 +263,9 @@ func (s *APIKeyStore) writeLocked(path string, values map[string]string) error {
 	if err != nil {
 		return err
 	}
-	file, err := os.CreateTemp(dir, ".api-keys-*")
-	if err != nil {
-		return fmt.Errorf("create API-key store temporary file: %w", err)
-	}
-	tmp := file.Name()
-	ok := false
-	defer func() {
-		if !ok {
-			_ = os.Remove(tmp)
-		}
-	}()
-	if err := file.Chmod(0600); err != nil {
-		_ = file.Close()
-		return err
-	}
-	if _, err := file.Write(append(raw, '\n')); err != nil {
-		_ = file.Close()
-		return fmt.Errorf("write API-key store: %w", err)
-	}
-	if err := file.Sync(); err != nil {
-		_ = file.Close()
-		return fmt.Errorf("sync API-key store: %w", err)
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := fsutil.WriteFileAtomic(path, append(raw, '\n'), 0600); err != nil {
 		return fmt.Errorf("replace API-key store: %w", err)
 	}
-	ok = true
 	return nil
 }
 

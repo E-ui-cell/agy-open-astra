@@ -282,6 +282,7 @@ func TestModelProviderSwitcherOpensAndChangesProvider(t *testing.T) {
 func TestSelectModelArgPreservesManuallyTypedGeminiModelID(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
 

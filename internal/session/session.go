@@ -20,31 +20,31 @@ import (
 // Message stores transcript entries and optional structured tool activity.
 // Optional fields preserve compatibility with older JSONL conversation files.
 type Message struct {
-	Role       string    `json:"role"`
-	Content    string    `json:"content,omitempty"`
-	Kind       string    `json:"kind,omitempty"`
-	Tool       string    `json:"tool,omitempty"`
-	Target     string    `json:"target,omitempty"`
-	Command    string    `json:"command,omitempty"`
-	CallID     string    `json:"callId,omitempty"`
-	WorkerID   string    `json:"workerId,omitempty"`
-	WorkerRole string    `json:"workerRole,omitempty"`
-	WorkerTask string    `json:"workerTask,omitempty"`
-	WorkerStatus string  `json:"workerStatus,omitempty"`
-	WorkerSnapshot string `json:"workerSnapshot,omitempty"`
-	WorkerRepoRoot string `json:"workerRepoRoot,omitempty"`
-	WorkerScope string `json:"workerScope,omitempty"`
-	WorkerBaseline string `json:"workerBaseline,omitempty"`
-	Arguments  string    `json:"arguments,omitempty"`
-	Output      string    `json:"output,omitempty"`
-	OutputRef   string    `json:"outputRef,omitempty"`
-	OutputBytes int64     `json:"outputBytes,omitempty"`
-	OutputSHA256 string   `json:"outputSha256,omitempty"`
-	OK          bool      `json:"ok,omitempty"`
-	Decision    string    `json:"decision,omitempty"`
-	StartedAt  time.Time `json:"startedAt,omitempty"`
-	FinishedAt time.Time `json:"finishedAt,omitempty"`
-	DurationMS int64     `json:"durationMs,omitempty"`
+	Role           string    `json:"role"`
+	Content        string    `json:"content,omitempty"`
+	Kind           string    `json:"kind,omitempty"`
+	Tool           string    `json:"tool,omitempty"`
+	Target         string    `json:"target,omitempty"`
+	Command        string    `json:"command,omitempty"`
+	CallID         string    `json:"callId,omitempty"`
+	WorkerID       string    `json:"workerId,omitempty"`
+	WorkerRole     string    `json:"workerRole,omitempty"`
+	WorkerTask     string    `json:"workerTask,omitempty"`
+	WorkerStatus   string    `json:"workerStatus,omitempty"`
+	WorkerSnapshot string    `json:"workerSnapshot,omitempty"`
+	WorkerRepoRoot string    `json:"workerRepoRoot,omitempty"`
+	WorkerScope    string    `json:"workerScope,omitempty"`
+	WorkerBaseline string    `json:"workerBaseline,omitempty"`
+	Arguments      string    `json:"arguments,omitempty"`
+	Output         string    `json:"output,omitempty"`
+	OutputRef      string    `json:"outputRef,omitempty"`
+	OutputBytes    int64     `json:"outputBytes,omitempty"`
+	OutputSHA256   string    `json:"outputSha256,omitempty"`
+	OK             bool      `json:"ok,omitempty"`
+	Decision       string    `json:"decision,omitempty"`
+	StartedAt      time.Time `json:"startedAt,omitempty"`
+	FinishedAt     time.Time `json:"finishedAt,omitempty"`
+	DurationMS     int64     `json:"durationMs,omitempty"`
 	// ProviderSteps stores raw AI Studio Interactions steps for stateless replay.
 	// These internal records are omitted from the visible transcript.
 	ProviderSteps []json.RawMessage `json:"providerSteps,omitempty"`
@@ -53,8 +53,8 @@ type Message struct {
 	ProviderUsage *tokenusage.TokenUsage `json:"providerUsage,omitempty"`
 	// ContextSnapshot is a serialized active model-context view. Canonical
 	// transcript and tool activity records remain untouched around this marker.
-	ContextSnapshot []json.RawMessage `json:"contextSnapshot,omitempty"`
-	ContextSnapshotCount int `json:"contextSnapshotCount,omitempty"`
+	ContextSnapshot      []json.RawMessage `json:"contextSnapshot,omitempty"`
+	ContextSnapshotCount int               `json:"contextSnapshotCount,omitempty"`
 }
 
 // ShellCommand returns the exact shell command from current or legacy tool activity.
@@ -93,6 +93,7 @@ func (m *Message) NormalizeShellCommand() {
 }
 
 type Store struct {
+	mu          sync.Mutex
 	file        *os.File
 	writer      io.WriteCloser
 	flush       func() error
@@ -165,6 +166,8 @@ func (s *Store) initFile() error {
 }
 
 func (s *Store) Add(m Message) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err := s.initFile(); err != nil {
 		return err
 	}
@@ -193,8 +196,20 @@ func (s *Store) Add(m Message) error {
 	return nil
 }
 
-func (s *Store) Path() string { return s.path }
+func (s *Store) Path() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.path
+}
 func (s *Store) Close() error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.artifactMu.Lock()
 	s.artifacts = nil
 	s.artifactBytes = 0
@@ -230,27 +245,42 @@ type Entry struct {
 }
 
 func (s *Store) ID() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	name := filepath.Base(s.path)
 	name = strings.TrimSuffix(name, ".zst")
 	name = strings.TrimSuffix(name, ".gz")
 	name = strings.TrimSuffix(name, ".lzo")
-	return strings.TrimSuffix(name, filepath.Ext(name))
+	return strings.TrimSuffix(name, ".jsonl")
 }
 
 func Recent(limit int) ([]Entry, error) {
 	home, err := os.UserHomeDir()
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	dir := filepath.Join(home, ".agy", "history")
 	items, err := os.ReadDir(dir)
-	if os.IsNotExist(err) { return nil, nil }
-	if err != nil { return nil, err }
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
 	entries := make([]Entry, 0, len(items))
 	for _, item := range items {
-		if item.IsDir() { continue }
+		if item.IsDir() {
+			continue
+		}
 		name := item.Name()
 		p := filepath.Join(dir, name)
 		info, err := item.Info()
-		if err != nil || info.Size() == 0 { continue }
+		if err != nil || info.Size() == 0 {
+			continue
+		}
 		var id string
 		if strings.HasSuffix(name, ".jsonl.zst") || strings.HasSuffix(name, ".jsonl.lzo") {
 			id = strings.TrimSuffix(name, filepath.Ext(name))
@@ -271,15 +301,21 @@ func Recent(limit int) ([]Entry, error) {
 	sort.Slice(entries, func(i, j int) bool {
 		return entries[i].ID > entries[j].ID
 	})
-	if limit > 0 && len(entries) > limit { entries = entries[:limit] }
+	if limit > 0 && len(entries) > limit {
+		entries = entries[:limit]
+	}
 	return entries, nil
 }
 
 func Find(id string) (Entry, bool, error) {
 	entries, err := Recent(0)
-	if err != nil { return Entry{}, false, err }
+	if err != nil {
+		return Entry{}, false, err
+	}
 	for _, entry := range entries {
-		if entry.ID == id { return entry, true, nil }
+		if entry.ID == id {
+			return entry, true, nil
+		}
 	}
 	return Entry{}, false, nil
 }
@@ -393,7 +429,6 @@ func Open(path string, compression string) *Store {
 	return &Store{path: path, compression: compression, hasContent: true}
 }
 
-
 // LoadProviderUsage scans a complete session file without retaining the
 // transcript in memory. Legacy sessions without usage metadata return zero
 // totals. Corrupt/incomplete trailing records are handled like LoadRecent.
@@ -434,7 +469,7 @@ func LoadProviderUsage(path string) (*tokenusage.TokenUsage, tokenusage.Totals, 
 	decoder := json.NewDecoder(reader)
 	for {
 		var entry struct {
-			Kind          string                  `json:"kind"`
+			Kind          string                 `json:"kind"`
 			ProviderUsage *tokenusage.TokenUsage `json:"providerUsage"`
 		}
 		if err := decoder.Decode(&entry); err != nil {

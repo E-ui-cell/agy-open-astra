@@ -53,7 +53,7 @@ Choose reasoning effort:
 agy --effort high
 ```
 
-Supported values are `default`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`. For API providers, `default` leaves reasoning behavior to the selected model. Available overrides are model-specific; unsupported or undocumented settings are not sent.
+Supported values are `default`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`. For API providers, `default` leaves reasoning behavior to the selected model. Available overrides are model-specific; unsupported or undocumented settings are not sent. Some models (for example Qwen3/Qwen4 on the NVIDIA API Catalog, Nemotron Bolt, Gemma) expose only a thinking on/off switch instead of a graded enum: any non-`none` level enables thinking and `none` disables it.
 
 Use a different workspace:
 

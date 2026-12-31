@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 )
 
@@ -84,7 +85,7 @@ func handleServerRequest(ctx context.Context, output io.Writer, state *serverSta
 			"supportedVersions": append([]string{CurrentProtocolVersion}, legacyVersions...),
 			"capabilities": map[string]any{"tools": map[string]any{"listChanged": false}},
 			"_meta": map[string]any{"io.modelcontextprotocol/serverInfo": map[string]any{
-				"name": "agy-open", "version": "0.8.7",
+				"name": "agy-open", "version": ProtocolClientVersion,
 			}},
 		}
 		return writeRPCResult(output, request.ID, result)
@@ -107,7 +108,7 @@ func handleServerRequest(ctx context.Context, output io.Writer, state *serverSta
 		return writeRPCResult(output, request.ID, map[string]any{
 			"protocolVersion": selected,
 			"capabilities": map[string]any{"tools": map[string]any{"listChanged": false}},
-			"serverInfo": map[string]any{"name": "agy-open", "version": "0.8.7"},
+			"serverInfo": map[string]any{"name": "agy-open", "version": ProtocolClientVersion},
 		})
 	case "ping":
 		if !hasID {
@@ -135,11 +136,14 @@ func handleServerRequest(ctx context.Context, output io.Writer, state *serverSta
 				"name": tool.Name, "description": tool.Description, "inputSchema": schema,
 			})
 		}
+		sort.Slice(toolList, func(i, j int) bool {
+			return toolList[i]["name"].(string) < toolList[j]["name"].(string)
+		})
 		if state.legacy {
 			return writeRPCResult(output, request.ID, map[string]any{"tools": toolList})
 		}
 		return writeRPCResult(output, request.ID, map[string]any{
-			"resultType": "complete", "tools": toolList,
+			"resultType": "complete", "tools": toolList, "ttlMs": 0, "cacheScope": "private",
 		})
 	case "tools/call":
 		if !hasID {
@@ -222,3 +226,4 @@ func toolErrorText(err error) string {
 	}
 	return strings.TrimSpace(err.Error())
 }
+

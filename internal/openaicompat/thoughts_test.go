@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"context"
 	"github.com/AmrUser-48/agy-open/internal/gemini"
 )
 
@@ -53,7 +54,7 @@ func TestNVIDIAStreamingReasoningContentUsesThoughtVisibility(t *testing.T) {
 	client := &Client{Provider: "nvidia", Model: "nvidia/nemotron-3.5-bolt-e4b"}
 	for _, enabled := range []bool{false, true} {
 		var streamed strings.Builder
-		content, err := client.readStream(strings.NewReader(stream), func(value string) { streamed.WriteString(value) }, enabled)
+		content, err := client.readStream(context.Background(), strings.NewReader(stream), func(value string) { streamed.WriteString(value) }, enabled)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -106,7 +107,7 @@ func TestNVIDIAStreamReportsMaxTokenTruncation(t *testing.T) {
 	stream := `data: {"choices":[{"delta":{"content":"partial answer"},"finish_reason":"length"}]}` + "\n\n" +
 		"data: [DONE]\n\n"
 	client := &Client{Provider: "nvidia", Model: "nvidia/nemotron-3.5-lightning-30b-a3b"}
-	_, err := client.readStream(strings.NewReader(stream), nil, false)
+	_, err := client.readStream(context.Background(), strings.NewReader(stream), nil, false)
 	if err == nil || !strings.Contains(err.Error(), "reached max_tokens") {
 		t.Fatalf("readStream error = %v, want max_tokens truncation error", err)
 	}

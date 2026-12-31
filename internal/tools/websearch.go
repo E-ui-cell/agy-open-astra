@@ -12,13 +12,15 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/AmrUser-48/agy-open/internal/fsutil"
 )
 
 const (
 	maxWebResponseBytes = 2 << 20
 	maxWebResultCount   = 8
 	maxWebSnippetBytes  = 1600
-	maxWebExtractChars = 24000
+	maxWebExtractChars  = 24000
 )
 
 type WebResearch struct {
@@ -151,12 +153,12 @@ func (w *WebResearch) Fetch(ctx context.Context, sourceURL, query string, maxCha
 		maxChars = maxWebExtractChars
 	}
 	payload := map[string]any{
-		"urls":             sourceURL,
+		"urls":              sourceURL,
 		"chunks_per_source": 3,
-		"extract_depth":    "basic",
-		"format":           "markdown",
-		"timeout":          20,
-		"include_usage":    false,
+		"extract_depth":     "basic",
+		"format":            "markdown",
+		"timeout":           20,
+		"include_usage":     false,
 	}
 	if query = strings.TrimSpace(query); query != "" {
 		if len(query) > 400 {
@@ -184,7 +186,7 @@ func (w *WebResearch) Fetch(ctx context.Context, sourceURL, query string, maxCha
 	}
 	truncated := len(content) > maxChars
 	if truncated {
-		content = content[:maxChars]
+		content = fsutil.TruncateUTF8(content, maxChars)
 	}
 	var out strings.Builder
 	fmt.Fprintf(&out, "Source: %s\n", sourceURL)

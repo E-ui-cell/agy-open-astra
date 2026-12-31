@@ -15,18 +15,20 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/AmrUser-48/agy-open/internal/fsutil"
 )
 
 const (
-	maxDirectoryEntries  = 200
-	maxReadFileBytes     = 256 << 10
-	maxReadFileLines     = 1000
-	maxSearchFiles       = 2000
-	maxSearchFileBytes   = 256 << 10
-	maxSearchTotalBytes  = 16 << 20
-	maxSearchMatches     = 100
-	maxShellOutputBytes  = 64 << 10
-	shellCommandTimeout  = 30 * time.Minute
+	maxDirectoryEntries = 200
+	maxReadFileBytes    = 256 << 10
+	maxReadFileLines    = 1000
+	maxSearchFiles      = 2000
+	maxSearchFileBytes  = 256 << 10
+	maxSearchTotalBytes = 16 << 20
+	maxSearchMatches    = 100
+	maxShellOutputBytes = 64 << 10
+	shellCommandTimeout = 30 * time.Minute
 )
 
 var blockedTeamWorkerCommands = []*regexp.Regexp{
@@ -37,11 +39,14 @@ var blockedTeamWorkerCommands = []*regexp.Regexp{
 
 var blockedRunnerProcessCommands = []*regexp.Regexp{
 	regexp.MustCompile("(?i)(^|[;&|]\\s*)(sudo\\s+)?(\\S*/)?(kill|pkill|killall)\\b[^;&|]*(agy|agy-open|(^|\\s)1($|\\s))"),
+	regexp.MustCompile(`(?i)(^|[;&|]\s*)(taskkill|tskill|stop-process)\b[^;&|]*(agy|agy-open)`),
 }
 
 var confirmedSystemLifecycleCommands = []*regexp.Regexp{
 	regexp.MustCompile("(?i)(^|[;&|]\\s*)(sudo\\s+)?((\\S*/)?(systemctl|loginctl)\\s+)?(\\S*/)?(poweroff|reboot|shutdown|halt|suspend|hibernate)(\\s|$)"),
 	regexp.MustCompile("(?i)(^|[;&|]\\s*)(sudo\\s+)?(init\\s+[06]|telinit\\s+[06])(\\s|$)"),
+	// Windows lifecycle commands, including shutdown's /s /r /h switch forms.
+	regexp.MustCompile(`(?i)(^|[;&|]\s*)(shutdown(?:\.exe)?\s+/[srh]|stop-computer|restart-computer)\b`),
 }
 
 var explicitApprovalCommands = []*regexp.Regexp{
@@ -56,6 +61,11 @@ var explicitApprovalCommands = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\bsystemctl\s+(start|stop|restart|enable|disable|daemon-reload)\b`),
 	regexp.MustCompile(`(?i)\b(chmod|chown)\s+-R\b`),
 	regexp.MustCompile(`(?i)\brsync\b[^;&|]*--delete\b`),
+	// Windows destructive commands: file/directory removal, disk and registry
+	// mutation, and PowerShell Remove-Item variants.
+	regexp.MustCompile(`(?i)(^|[;&|]\s*)(del|erase|rd|rmdir|format(?:\.com)?|diskpart|reg\s+(add|delete))\b`),
+	regexp.MustCompile(`(?i)(^|[;&|]\s*)remove-item\b`),
+	regexp.MustCompile(`(?i)(^|[;&|]\s*)stop-process\b`),
 }
 
 // RequiresShellMutationApproval returns true unless the command is a known,
@@ -69,7 +79,7 @@ func RequiresShellMutationApproval(command string) bool {
 	if err != nil || len(args) == 0 {
 		return true
 	}
-	name := filepath.Base(args[0])
+	name := normalizeCommandBase(args[0])
 	switch name {
 	case "date":
 		for _, arg := range args[1:] {
@@ -215,15 +225,21 @@ func NormalizeApprovalMode(mode string) string {
 	}
 }
 
-
 type Result struct {
-	Output      string
-	OK          bool
-	ExitCode    int
-	HasExitCode bool
-	OutputRef   string
-	OutputBytes int64
+	Output       string
+	OK           bool
+	ExitCode     int
+	HasExitCode  bool
+	OutputRef    string
+	OutputBytes  int64
 	OutputSHA256 string
+	// ImageData/ImageMime carry a graphics payload read by read_graphics
+	// so the agent can attach it as an inline multimodal part.
+	ImageData []byte
+	ImageMime string
+	// Frames carries extracted video frames read by read_video; each frame is
+	// attached as an inline multimodal part.
+	Frames []ImageFrame
 }
 
 type ApprovalDecision int
@@ -241,20 +257,21 @@ type CommandApprovalRule struct {
 }
 
 type Workspace struct {
-	Root                   string
-	BoundaryRoot           string
-	ApprovalMode           string
-	AllowNonWorkspaceAccess bool
-	EnableTerminalSandbox  bool
+	Root                     string
+	BoundaryRoot             string
+	ApprovalMode             string
+	AllowNonWorkspaceAccess  bool
+	EnableTerminalSandbox    bool
 	EnforceWorkspaceBoundary bool
 	ReadOnlyWorkspace        bool
-	TeamWorkerMode         bool
-	PersistentAllowRules   []CommandApprovalRule
-	SessionAllowRules      []CommandApprovalRule
-	Confirm                func(action, target string) ApprovalDecision
-	ConfirmContext         func(context.Context, string, string) ApprovalDecision
-	responseApproved       atomic.Bool
-	responseDenied         atomic.Bool
+	TeamWorkerMode           bool
+	PersistentAllowRules     []CommandApprovalRule
+	SessionAllowRules        []CommandApprovalRule
+	ShellBackend             string
+	Confirm                  func(action, target string) ApprovalDecision
+	ConfirmContext           func(context.Context, string, string) ApprovalDecision
+	responseApproved         atomic.Bool
+	responseDenied           atomic.Bool
 }
 
 func New(root, approvalMode string) *Workspace {
@@ -305,7 +322,6 @@ func (w *Workspace) ResponseApproval() string {
 	return ""
 }
 
-
 // Authorize checks a structured tool operation. Read-only mode permits non-mutating
 // operations; ask mode requires approval for every operation unless response-scoped.
 func (w *Workspace) Authorize(action, target string, mutating bool) bool {
@@ -313,8 +329,12 @@ func (w *Workspace) Authorize(action, target string, mutating bool) bool {
 }
 
 func (w *Workspace) confirmApproval(ctx context.Context, action, target string) ApprovalDecision {
-	if ctx == nil { ctx = context.Background() }
-	if ctx.Err() != nil { return ApprovalDeny }
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return ApprovalDeny
+	}
 	var decision ApprovalDecision
 	if w.ConfirmContext != nil {
 		decision = w.ConfirmContext(ctx, action, target)
@@ -323,7 +343,9 @@ func (w *Workspace) confirmApproval(ctx context.Context, action, target string) 
 	} else {
 		return ApprovalDeny
 	}
-	if ctx.Err() != nil { return ApprovalDeny }
+	if ctx.Err() != nil {
+		return ApprovalDeny
+	}
 	return decision
 }
 
@@ -418,21 +440,23 @@ func (w *Workspace) safe(path string) (string, error) {
 	}
 
 	if w.EnforceWorkspaceBoundary || (NormalizeApprovalMode(w.ApprovalMode) != ModeAuto && !w.AllowNonWorkspaceAccess) {
-		rel, relErr := filepath.Rel(root, resolved)
-		if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		// Windows paths are case-insensitive; pathWithinRoot normalizes them
+		// before the containment check so C:\repo vs c:\repo cannot fail.
+		if !pathWithinRoot(root, resolved) {
 			return "", fmt.Errorf("path escapes workspace")
 		}
 	}
 	return resolved, nil
 }
 
-
 func (w *Workspace) ListFiles(path string) Result {
 	return w.ListFilesContext(context.Background(), path)
 }
 
 func (w *Workspace) ListFilesContext(ctx context.Context, path string) Result {
-	if ctx == nil { ctx = context.Background() }
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if !w.AuthorizeContext(ctx, "list_files", path, false) || ctx.Err() != nil {
 		return Result{Output: "PERMISSION_DENIED: list_files", OK: false}
 	}
@@ -466,7 +490,7 @@ func (w *Workspace) ListFilesContext(ctx context.Context, path string) Result {
 		if e.IsDir() {
 			kind = "d"
 		}
-		line := info.ModTime().Format("2006-01-02 15:04")+" "+kind+" "+e.Name()
+		line := info.ModTime().Format("2006-01-02 15:04") + " " + kind + " " + e.Name()
 		if !e.IsDir() {
 			line += fmt.Sprintf(" (%s)", humanSize(info.Size()))
 		}
@@ -511,7 +535,9 @@ func (w *Workspace) ReadFileLinesWithCapture(path string, startLine, maxLines in
 }
 
 func (w *Workspace) ReadFileLinesWithCaptureContext(ctx context.Context, path string, startLine, maxLines int, capture io.Writer) Result {
-	if ctx == nil { ctx = context.Background() }
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if !w.AuthorizeContext(ctx, "read_file", path, false) || ctx.Err() != nil {
 		return Result{Output: "PERMISSION_DENIED: read_file", OK: false}
 	}
@@ -611,7 +637,9 @@ func (w *Workspace) Search(pattern, path string) Result {
 }
 
 func (w *Workspace) SearchContext(ctx context.Context, pattern, path string) Result {
-	if ctx == nil { ctx = context.Background() }
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if !w.AuthorizeContext(ctx, "search", path, false) || ctx.Err() != nil {
 		return Result{Output: "PERMISSION_DENIED: search", OK: false}
 	}
@@ -708,52 +736,17 @@ func (w *Workspace) SearchContext(ctx context.Context, pattern, path string) Res
 }
 
 func (w *Workspace) EditFile(path, oldText, newText string, replaceAll bool) Result {
-	return w.EditFileContext(context.Background(), path, oldText, newText, replaceAll)
+	return w.EditFileContext(context.Background(), path, oldText, newText, "", replaceAll)
 }
 
-func (w *Workspace) EditFileContext(ctx context.Context, path, oldText, newText string, replaceAll bool) Result {
-	if ctx == nil { ctx = context.Background() }
+func (w *Workspace) EditFileContext(ctx context.Context, path, oldText, newText, expectedSHA256 string, replaceAll bool) Result {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if !w.AuthorizeContext(ctx, "edit_file", path, true) || ctx.Err() != nil {
 		return Result{Output: "PERMISSION_DENIED: edit_file", OK: false}
 	}
-	p, err := w.safe(path)
-	if err != nil {
-		return Result{Output: err.Error(), OK: false}
-	}
-	info, err := os.Stat(p)
-	if err != nil {
-		return Result{Output: err.Error(), OK: false}
-	}
-	data, err := os.ReadFile(p)
-	if err != nil {
-		return Result{Output: err.Error(), OK: false}
-	}
-	text := string(data)
-	count := strings.Count(text, oldText)
-	if count == 0 {
-		return Result{Output: "old text was not found", OK: false}
-	}
-	if !replaceAll && count != 1 {
-		return Result{Output: fmt.Sprintf("old text matched %d times; use replace_all=true to replace all", count), OK: false}
-	}
-	if replaceAll {
-		text = strings.ReplaceAll(text, oldText, newText)
-	} else {
-		text = strings.Replace(text, oldText, newText, 1)
-	}
-	if err := ctx.Err(); err != nil { return Result{Output: err.Error(), OK: false} }
-	if err := os.WriteFile(p, []byte(text), info.Mode().Perm()); err != nil {
-		return Result{Output: err.Error(), OK: false}
-	}
-	replaced := 1
-	if replaceAll {
-		replaced = count
-	}
-	suffix := ""
-	if replaced != 1 {
-		suffix = "s"
-	}
-	return Result{Output: fmt.Sprintf("edited %s (%d replacement%s)", rel(w.workspaceRoot(), p), replaced, suffix), OK: true}
+	return w.EditFileChecked(path, oldText, newText, expectedSHA256, replaceAll)
 }
 
 func (w *Workspace) WriteFile(path, content string) Result {
@@ -761,7 +754,9 @@ func (w *Workspace) WriteFile(path, content string) Result {
 }
 
 func (w *Workspace) WriteFileContext(ctx context.Context, path, content string) Result {
-	if ctx == nil { ctx = context.Background() }
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if !w.AuthorizeContext(ctx, "write_file", path, true) || ctx.Err() != nil {
 		return Result{Output: "PERMISSION_DENIED: write_file", OK: false}
 	}
@@ -769,12 +764,16 @@ func (w *Workspace) WriteFileContext(ctx context.Context, path, content string) 
 	if err != nil {
 		return Result{Output: err.Error(), OK: false}
 	}
-	if err := ctx.Err(); err != nil { return Result{Output: err.Error(), OK: false} }
+	if err := ctx.Err(); err != nil {
+		return Result{Output: err.Error(), OK: false}
+	}
 	if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
 		return Result{Output: err.Error(), OK: false}
 	}
-	if err := ctx.Err(); err != nil { return Result{Output: err.Error(), OK: false} }
-	if err := os.WriteFile(p, []byte(content), 0644); err != nil {
+	if err := ctx.Err(); err != nil {
+		return Result{Output: err.Error(), OK: false}
+	}
+	if err := fsutil.WriteFileAtomic(p, []byte(content), 0644); err != nil {
 		return Result{Output: err.Error(), OK: false}
 	}
 	return Result{Output: "wrote " + rel(w.workspaceRoot(), p), OK: true}
@@ -861,7 +860,7 @@ func (w *Workspace) ShellContextWithCapture(parent context.Context, command stri
 
 	ctx, cancel := context.WithTimeout(parent, shellCommandTimeout)
 	defer cancel()
-	var cmd *exec.Cmd
+	var makeCmd func() (*exec.Cmd, error)
 	if w.EnableTerminalSandbox {
 		if runtime.GOOS == "windows" {
 			return Result{Output: "terminal sandbox via bubblewrap is not supported on Windows; disable the terminal sandbox or use a Linux environment", OK: false}
@@ -871,17 +870,22 @@ func (w *Workspace) ShellContextWithCapture(parent context.Context, command stri
 			return Result{Output: "terminal sandbox is enabled but bubblewrap (bwrap) is not installed", OK: false}
 		}
 		args := w.bubblewrapArgs("/bin/sh", "-c", command)
-		cmd = exec.CommandContext(ctx, bwrap, args...)
-		if w.ReadOnlyWorkspace {
-			cmd.Env = terminalSandboxEnvironment("/tmp")
-		} else {
-			cmd.Env = terminalSandboxEnvironment()
+		makeCmd = func() (*exec.Cmd, error) {
+			cmd := exec.CommandContext(ctx, bwrap, args...)
+			if w.ReadOnlyWorkspace {
+				cmd.Env = terminalSandboxEnvironment("/tmp")
+			} else {
+				cmd.Env = terminalSandboxEnvironment()
+			}
+			return cmd, nil
 		}
 	} else {
-		cmd = newShellCommand(ctx, command, w.workspaceRoot())
+		workDir := w.workspaceRoot()
+		makeCmd = func() (*exec.Cmd, error) {
+			return newShellCommand(ctx, w.ShellBackend, command, workDir)
+		}
 	}
-	isolateNonInteractiveCommand(cmd)
-	return w.collectBoundedCommand(cmd, ctx, capture)
+	return w.collectBoundedCommand(makeCmd, ctx, capture)
 }
 
 func (w *Workspace) bubblewrapArgs(program string, args ...string) []string {
@@ -928,33 +932,44 @@ func (w *Workspace) bubblewrapArgs(program string, args ...string) []string {
 	return append(bwrapArgs, args...)
 }
 
-func (w *Workspace) collectBoundedCommand(cmd *exec.Cmd, ctx context.Context, capture io.Writer) Result {
+func (w *Workspace) collectBoundedCommand(makeCmd func() (*exec.Cmd, error), ctx context.Context, capture io.Writer) Result {
 	var output boundedOutput
 	output.limit = maxShellOutputBytes
 	var combined io.Writer = &output
 	if capture != nil {
 		combined = io.MultiWriter(&output, capture)
 	}
-	cmd.Stdout = combined
-	cmd.Stderr = combined
-	if err := cmd.Start(); err != nil {
+	cmd, tracked, err := startTrackedCommand(func() (*exec.Cmd, error) {
+		cmd, err := makeCmd()
+		if err != nil {
+			return nil, err
+		}
+		cmd.Stdout = combined
+		cmd.Stderr = combined
+		isolateNonInteractiveCommand(cmd)
+		return cmd, nil
+	})
+	if err != nil {
 		return Result{Output: err.Error(), OK: false}
 	}
+	defer tracked.Close()
 
 	// CommandContext stops watching when the direct process exits. Keep a
 	// request-scoped watcher alive through Wait so inherited pipes held by a
-	// background descendant can still be cancelled as one process group.
+	// background descendant can still be cancelled as one process group
+	// (Linux) or one Job Object tree (Windows).
 	watchStop := make(chan struct{})
 	watchDone := make(chan struct{})
 	go func() {
 		defer close(watchDone)
 		select {
 		case <-ctx.Done():
+			tracked.KillTree()
 			_ = killNonInteractiveCommand(cmd)
 		case <-watchStop:
 		}
 	}()
-	err := cmd.Wait()
+	err = cmd.Wait()
 	close(watchStop)
 	<-watchDone
 	out := strings.TrimSpace(output.String())
@@ -993,11 +1008,14 @@ func (w *Workspace) restrictedShell(ctx context.Context, command string) Result 
 	if len(args) == 0 {
 		return Result{Output: "empty command", OK: false}
 	}
-	name := args[0]
-	if filepath.Base(name) != name {
-		return Result{Output: "PERMISSION_DENIED: executable paths are not allowed in workspace mode", OK: false}
+	rawName := args[0]
+	if err := isPlatformBlockedProcess(rawName); err != nil {
+		return Result{Output: "PERMISSION_DENIED: " + err.Error(), OK: false}
 	}
-	if !workspaceCommands[name] {
+	// Classify and execute aliases (including mixed-case .exe spellings)
+	// identically, but check the raw name above so executable paths stay blocked.
+	name := normalizeCommandBase(rawName)
+	if !platformWorkspaceCommands[name] {
 		return Result{Output: "PERMISSION_DENIED: workspace mode allows only basic read commands, git and gh; sudo and arbitrary shell commands are disabled", OK: false}
 	}
 	if err := validateWorkspaceCommand(name, args[1:]); err != nil {
@@ -1015,14 +1033,14 @@ func (w *Workspace) restrictedShell(ctx context.Context, command string) Result 
 		}
 	}
 
-	executable, err := restrictedExecutable(name)
+	executable, err := platformExecutable(normalizeCommandBase(name))
 	if err != nil {
 		return Result{Output: err.Error(), OK: false}
 	}
 	commandArgs := args[1:]
 	if name == "git" {
 		gitArgs := []string{
-			"-c", "core.hooksPath=/dev/null",
+			"-c", "core.hooksPath=" + platformNullDevice(),
 			"-c", "core.fsmonitor=false",
 			"-c", "core.pager=cat",
 			"-c", "core.editor=/bin/false",
@@ -1032,7 +1050,7 @@ func (w *Workspace) restrictedShell(ctx context.Context, command string) Result 
 		}
 		commandArgs = append(gitArgs, commandArgs...)
 	}
-	var cmd *exec.Cmd
+	var makeCmd func() (*exec.Cmd, error)
 	if w.EnableTerminalSandbox {
 		if runtime.GOOS == "windows" {
 			return Result{Output: "terminal sandbox via bubblewrap is not supported on Windows; disable the terminal sandbox or use a Linux environment", OK: false}
@@ -1041,19 +1059,25 @@ func (w *Workspace) restrictedShell(ctx context.Context, command string) Result 
 		if err != nil {
 			return Result{Output: "terminal sandbox is enabled but bubblewrap (bwrap) is not installed", OK: false}
 		}
-		cmd = exec.CommandContext(ctx, bwrap, w.bubblewrapArgs(executable, commandArgs...)...)
-		if w.ReadOnlyWorkspace {
-			cmd.Env = terminalSandboxEnvironment("/tmp")
-		} else {
-			cmd.Env = terminalSandboxEnvironment()
+		bwrapArgs := w.bubblewrapArgs(executable, commandArgs...)
+		makeCmd = func() (*exec.Cmd, error) {
+			cmd := exec.CommandContext(ctx, bwrap, bwrapArgs...)
+			if w.ReadOnlyWorkspace {
+				cmd.Env = terminalSandboxEnvironment("/tmp")
+			} else {
+				cmd.Env = terminalSandboxEnvironment()
+			}
+			return cmd, nil
 		}
 	} else {
-		cmd = exec.CommandContext(ctx, executable, commandArgs...)
-		cmd.Dir = w.Root
-		cmd.Env = commandEnvironment(true)
+		makeCmd = func() (*exec.Cmd, error) {
+			cmd := exec.CommandContext(ctx, executable, commandArgs...)
+			cmd.Dir = w.Root
+			cmd.Env = platformCommandEnvironment(true)
+			return cmd, nil
+		}
 	}
-	isolateNonInteractiveCommand(cmd)
-	return w.collectBoundedCommand(cmd, ctx, nil)
+	return w.collectBoundedCommand(makeCmd, ctx, nil)
 }
 
 var workspaceCommands = map[string]bool{
@@ -1083,6 +1107,7 @@ var workspaceGHCommands = map[string]bool{
 }
 
 func validateWorkspaceCommand(name string, args []string) error {
+	name = normalizeCommandBase(name)
 	switch name {
 	case "date":
 		for _, arg := range args {
@@ -1502,4 +1527,17 @@ func trim(s string) string {
 		return s[:240]
 	}
 	return s
+}
+
+// ShellBackendSummary describes the effective shell backend for status and
+// help displays, including whether it came from ancestry auto-detection.
+func (w *Workspace) ShellBackendSummary() string {
+	configured := strings.ToLower(strings.TrimSpace(w.ShellBackend))
+	if configured == "" {
+		configured = "auto"
+	}
+	if configured != "auto" {
+		return configured
+	}
+	return "auto (" + ResolveShellBackend(configured) + ")"
 }
