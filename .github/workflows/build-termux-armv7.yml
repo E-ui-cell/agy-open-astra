@@ -2,6 +2,12 @@ name: Build Termux ARMv7 + ARM64 (Android/NDK)
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Create a GitHub prerelease with this tag (leave empty = build artifacts only)"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -97,3 +103,50 @@ jobs:
             dist/agy-termux-arm64.sha256
           if-no-files-found: error
           retention-days: 30
+
+  release:
+    name: Publish GitHub prerelease
+    needs: [build, build-arm64]
+    if: ${{ inputs.release_tag != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: agy-termux-*
+          path: dist
+          merge-multiple: true
+
+      - name: Create GitHub prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          ls -la dist
+          SHA256SUMS="$(cat dist/agy-termux-arm64.sha256 dist/agy-termux-armeabi-v7a.sha256)"
+          cat > release-notes.md <<EOF
+          Alpha test release of agy for Android/Termux.
+
+          Binaries (built with the Android NDK, GOOS=android):
+          - \`agy-termux-arm64\` — arm64 (modern phones)
+          - \`agy-termux-armeabi-v7a\` — armeabi-v7a (old 32-bit devices)
+
+          Usage in Termux: download, \`chmod +x agy-termux-arm64\`, run \`./agy-termux-arm64\`, then \`agy login gemini\`.
+
+          SHA-256:
+          $SHA256SUMS
+
+          Built in workflow run: $RUN_URL
+          EOF
+          gh release create "$RELEASE_TAG" \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --title "$RELEASE_TAG — Termux Android alpha" \
+            --prerelease \
+            --notes-file release-notes.md \
+            dist/agy-termux-arm64 dist/agy-termux-arm64.sha256 \
+            dist/agy-termux-armeabi-v7a dist/agy-termux-armeabi-v7a.sha256
+          gh release view "$RELEASE_TAG" --repo "${{ github.repository }}"
