@@ -10,10 +10,10 @@ import (
 
 func TestNVIDIARateLimiterWaitsForSlidingWindowExpiry(t *testing.T) {
 	limiter := &NVIDIARateLimiter{
-		rpm: 1,
+		rpm:     1,
 		changed: make(chan struct{}),
 		entries: []nvidiaWindowEntry{{
-			at: time.Now().Add(-nvidiaRateWindow + 40*time.Millisecond),
+			at:     time.Now().Add(-nvidiaRateWindow + 40*time.Millisecond),
 			tokens: 1,
 		}},
 	}
@@ -43,7 +43,7 @@ func TestNVIDIARateLimiterRejectsOversizeTPMWithoutPanicking(t *testing.T) {
 
 func TestNVIDIARateLimiterQueueIsBounded(t *testing.T) {
 	limiter := &NVIDIARateLimiter{
-		rpm: 1,
+		rpm:     1,
 		changed: make(chan struct{}),
 		entries: []nvidiaWindowEntry{{at: time.Now(), tokens: 1}},
 	}
@@ -103,12 +103,11 @@ func TestNVIDIARateLimiterAppliesSharedRetryPause(t *testing.T) {
 	}
 }
 
-
 func TestNVIDIARateLimiterSpacesAdmissionsAtConfiguredRPM(t *testing.T) {
 	next := time.Now().Add(40 * time.Millisecond)
 	limiter := &NVIDIARateLimiter{
-		rpm: 60,
-		changed: make(chan struct{}),
+		rpm:           60,
+		changed:       make(chan struct{}),
 		nextRequestAt: next,
 	}
 	started := time.Now()
@@ -132,8 +131,8 @@ func TestNVIDIARateLimiterSpacesAdmissionsAtConfiguredRPM(t *testing.T) {
 func TestNVIDIARateLimiterRecomputesSpacingWhenRPMChanges(t *testing.T) {
 	last := time.Now().Add(-100 * time.Millisecond)
 	limiter := &NVIDIARateLimiter{
-		rpm: 60,
-		changed: make(chan struct{}),
+		rpm:           60,
+		changed:       make(chan struct{}),
 		lastRequestAt: last,
 	}
 	if err := limiter.SetLimits(20, 0); err != nil {
@@ -164,7 +163,6 @@ func TestNVIDIARetryAfterOverridesLocalBackoffMaximum(t *testing.T) {
 		t.Fatalf("Retry-After delay = %v, want at least 8s despite 1s local max", got)
 	}
 }
-
 
 func TestGroqRetryDelayHonorsProviderRetryHints(t *testing.T) {
 	now := time.Now()

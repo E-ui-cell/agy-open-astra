@@ -6,7 +6,7 @@ import (
 )
 
 func TestTeamworkCommandOpensInteractiveWorkspace(t *testing.T) {
-	u := &UI{lineMode:true, termCols:80, termRows:24}
+	u := &UI{lineMode: true, termCols: 80, termRows: 24}
 	u.command("/teamwork", context.Background())
 	if u.overlay == nil || u.overlay.kind != "teamwork-home" {
 		t.Fatalf("teamwork command opened %#v, want teamwork workspace", u.overlay)

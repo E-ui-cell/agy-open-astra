@@ -105,7 +105,7 @@ func TestSchedulerWizardCreatesDirectProgramTask(t *testing.T) {
 		t.Fatalf("interval presets = %#v", u.overlay)
 	}
 	u.selectSchedulerDuration(5) // 1 hour
-	u.selectSchedulerAction(1) // direct program
+	u.selectSchedulerAction(1)   // direct program
 	u.handleSchedulerInput("program", "./scripts/kernel-check.sh")
 	u.handleSchedulerInput("args", "--verify\n--verbose")
 	u.handleSchedulerInput("dir", "build")
@@ -137,7 +137,7 @@ func TestSchedulerWizardBlankNameUsesGeneratedName(t *testing.T) {
 	u, tasks := newSchedulerTestUI(t)
 	u.schedulerDraft = &scheduleDraft{
 		Trigger: scheduler.Trigger{Type: scheduler.TriggerAfter, After: time.Minute},
-		Action: scheduler.Action{Type: scheduler.ActionLLM, Prompt: "Check the compiler output"},
+		Action:  scheduler.Action{Type: scheduler.ActionLLM, Prompt: "Check the compiler output"},
 	}
 	u.handleSchedulerInput("task-name", "")
 	if u.overlay == nil || u.overlay.kind != "scheduler-review" {

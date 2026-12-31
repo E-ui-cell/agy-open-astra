@@ -201,3 +201,15 @@ func cloneSysProcAttr(src *syscall.SysProcAttr) *syscall.SysProcAttr {
 	copied := *src
 	return &copied
 }
+
+// hideCommandLine prevents a console window from flashing when ffmpeg or
+// ffprobe is launched from a GUI or classic-console parent.
+func hideCommandLine(cmd *exec.Cmd) {
+	if cmd == nil {
+		return
+	}
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.HideWindow = true
+}

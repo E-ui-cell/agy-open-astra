@@ -2,4 +2,4 @@
 
 package tui
 
-func installWindowsConsoleOutput() (func(), error) { return func(){}, nil }
+func installWindowsConsoleOutput() (func(), error) { return func() {}, nil }

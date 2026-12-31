@@ -103,7 +103,6 @@ func TestActiveContextRevisionTracksResumeAndCompactionEpochs(t *testing.T) {
 	})
 }
 
-
 func TestActiveContextSnapshotsRemainStableDuringConcurrentAppends(t *testing.T) {
 	a := newScriptedAgent(t, tools.ModeReadOnly, &scriptedAgentModel{})
 	const writers = 4
@@ -115,7 +114,7 @@ func TestActiveContextSnapshotsRemainStableDuringConcurrentAppends(t *testing.T)
 			defer wg.Done()
 			for index := 0; index < appends; index++ {
 				a.appendActiveContext(gemini.Content{
-					Role: "user",
+					Role:  "user",
 					Parts: []gemini.Part{{Text: fmt.Sprintf("writer-%d-row-%d", writer, index)}},
 				})
 				snapshot, _, _ := a.activeContextSnapshot()

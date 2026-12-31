@@ -44,7 +44,6 @@ func TestPromptHistoryEditingDetachesCursor(t *testing.T) {
 	}
 }
 
-
 func TestPromptNavigationSeparatesMultilineCursorFromHistory(t *testing.T) {
 	draft := "first line\nsecond line"
 	history := newPromptHistory([]string{"older command", "newer command"})

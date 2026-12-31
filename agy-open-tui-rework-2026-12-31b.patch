@@ -1,0 +1,275 @@
+diff --git a/30-12-2026-review.md b/30-12-2026-review.md
+index 1f79317..e3777e9 100644
+--- a/30-12-2026-review.md
++++ b/30-12-2026-review.md
+@@ -33,7 +33,7 @@ Statuses describe the tree at `d579f62` and the state after this pass.
+ | P0-1 thoughts chunk-by-chunk; pre-tool text lost | **Broken** | **Fixed** | `handleEvent` no longer flushes on `thought`; `appendStreamText` flushes the thought first; `commitStreamText` freezes streamed text before any new row. Tests: `TestThoughtDeltasGroupIntoOneBlock`, `TestThoughtFlushesBeforeStreamedAnswerText`, `TestStreamedTextSurvivesFollowingEvent`. |
+ | P0-1 JSON parsing | **Incomplete** | **Fixed** | Added OpenRouter `reasoning_details` and streaming `<think>...</think>` extraction in `internal/openaicompat`. Fixture tests: `TestReadStreamSplitsEmbeddedThinkBlocks`, `TestDecodeCompletionReadsReasoningDetails`. |
+ | Thoughts vs verbose settings | **Broken** | **Fixed** | New `verboseThoughts` setting for OpenRouter/Groq/local endpoints; catalog, `/verbose thoughts`, web sidebar, and agent gating all wired. Tests: `TestVerboseThoughtsSettingRoundTrip`, `TestCatalogExposesVerboseThoughts`. |
+-| P0-2 retained-screen render scroll/wrap/leak | **Broken** | **Fixed** | Frames are built as physical rows and flushed with a row diff: unchanged rows are not touched at all, and changed rows are overwritten in place without erase-line. This follows the cell-buffer/dirty-draw model used by `github.com/gdamore/tcell` (study only; no dependency added). Frames use the physical terminal size; ANSI-aware cell wrapping/clipping; exact overlay borders; retained settings/credential editors; prompt-only redraws also overwrite padded rows in place. Tests: `TestRenderFrameStaysInsideTerminal`, `TestCompletionDoesNotScrollFrame`, `TestOverlayFrameHasUniformWidth`, `TestStreamingRedrawWritesOnlyChangedRows`. |
++| P0-2 retained-screen render scroll/wrap/leak | **Broken** | **Fixed** | Frames are built as physical rows and flushed with a row diff: unchanged rows are not touched at all, and changed rows are overwritten in place without erase-line. This follows the cell-buffer/dirty-draw model used by `github.com/gdamore/tcell` (study only; no dependency added). Rows stop one column short of the terminal edge because classic conhost auto-wraps when the last cell is written, which scrolled the screen and duplicated the prompt. Modal menus are spliced into the same frame instead of clearing the screen. Frames use the physical terminal size; ANSI-aware cell wrapping/clipping; exact overlay borders; retained settings/credential editors; prompt-only redraws also overwrite padded rows in place. Tests: `TestRenderFrameStaysInsideTerminal`, `TestCompletionDoesNotScrollFrame`, `TestOverlayFrameHasUniformWidth`, `TestStreamingRedrawWritesOnlyChangedRows`. |
+ | P0-3 classic-console CSI/SGR/large writes | **Broken** | **Fixed (source + cross-build)** | Private `>`/`<`/`=` CSI is ignored; SGR state tracks fg/bg/bold/reverse independently; `WriteConsoleW` is chunked surrogate-safely; explicit `0` params are preserved; synchronized-update frames are buffered and flushed in one tight loop because classic conhost ignores DECSET 2026. Tests run on Linux through pure helpers. Windows 7 manual check still required. |
+ | P0-4 ALT-S shell handoff | **Broken** | **Fixed** | `readEscape` decodes every `Alt+letter`. Round-trip test: `TestAltSLanguageRoundTrip`. |
+ | Model list vi keys | **Broken** | **Fixed** | `j`/`k` are consumed at the top/bottom boundary instead of falling through to the live filter and silently entering search mode. Test: `TestModelPickerViKeysDoNotEnterSearchAtBoundaries`. |
+diff --git a/go.mod b/go.mod
+index bdc3b38..c52a9bd 100755
+--- a/go.mod
++++ b/go.mod
+@@ -8,7 +8,6 @@ require (
+ 	github.com/klauspost/compress v1.17.9
+ 	golang.org/x/oauth2 v0.24.0
+ 	golang.org/x/sys v0.28.0
+-	golang.org/x/term v0.27.0
+ )
+ 
+ require cloud.google.com/go/compute/metadata v0.3.0 // indirect
+diff --git a/internal/tui/frame_layout_test.go b/internal/tui/frame_layout_test.go
+index 433ec02..dc838d0 100644
+--- a/internal/tui/frame_layout_test.go
++++ b/internal/tui/frame_layout_test.go
+@@ -66,8 +66,10 @@ func TestRenderFrameStaysInsideTerminal(t *testing.T) {
+ 			t.Fatalf("%dx%d: frame emitted %d newlines, want at most %d", cols, rows, got, rows-1)
+ 		}
+ 		for i, row := range frameRowsFromOutput(out) {
+-			if width := displayCellWidth(stripANSI(row)); width > cols {
+-				t.Fatalf("%dx%d: row %d is %d cells wide: %q", cols, rows, i, width, stripANSI(row))
++			// The final column stays untouched: classic conhost auto-wraps
++			// when it is written, scrolling the screen and duplicating rows.
++			if width := displayCellWidth(stripANSI(row)); width > cols-1 {
++				t.Fatalf("%dx%d: row %d is %d cells wide, want at most %d: %q", cols, rows, i, width, cols-1, stripANSI(row))
+ 			}
+ 		}
+ 	}
+@@ -97,18 +99,15 @@ func TestOverlayFrameHasUniformWidth(t *testing.T) {
+ 		footer: "type to filter · Esc close",
+ 		index:  0,
+ 	}
+-	out := u.overlayFrame(40, 12)
+-	width := min(82, 38)
+-	for i, segment := range strings.Split(out, "\x1b[") {
+-		if strings.TrimSpace(segment) == "" {
+-			continue
+-		}
+-		// Drop the leading cursor-position parameters.
+-		if idx := strings.IndexAny(segment, "H"); idx >= 0 {
+-			segment = segment[idx+1:]
+-		}
+-		if got := displayCellWidth(stripANSI(segment)); got != width {
+-			t.Fatalf("overlay row %d width = %d, want %d: %q", i, got, width, stripANSI(segment))
++	rows, start := u.overlayRows(40, 12)
++	if start < 1 {
++		t.Fatalf("overlay start row = %d, want >= 1", start)
++	}
++	// Rows are full-width physical rows with the final column left unused.
++	const want = 39
++	for i, row := range rows {
++		if got := displayCellWidth(stripANSI(row)); got != want {
++			t.Fatalf("overlay row %d width = %d, want %d: %q", i, got, want, stripANSI(row))
+ 		}
+ 	}
+ }
+@@ -162,3 +161,44 @@ func TestStreamingRedrawWritesOnlyChangedRows(t *testing.T) {
+ 		t.Fatalf("streaming redraw emitted %d rows, want at most 4 changed rows", got)
+ 	}
+ }
++
++// Opening or moving a menu must be a normal row diff, not a full-screen clear.
++func TestOverlayDoesNotClearScreenOnEveryFrame(t *testing.T) {
++	u := &UI{termCols: 80, termRows: 24}
++	u.lines = []message{{kind: "agent", text: "hello"}}
++	first := captureRender(t, u.render)
++	if !strings.Contains(first, "\x1b[2J") {
++		t.Fatal("initial frame should clear the screen once")
++	}
++	u.overlay = &overlay{kind: "settings", title: "Configuration", items: []string{"first", "second"}, footer: "Esc close"}
++	second := captureRender(t, u.render)
++	if strings.Contains(second, "\x1b[2J") {
++		t.Fatal("opening a menu cleared the whole screen")
++	}
++	u.overlay.index = 1
++	third := captureRender(t, u.render)
++	if strings.Contains(third, "\x1b[2J") {
++		t.Fatal("moving in a menu cleared the whole screen")
++	}
++}
++
++// Typing must overwrite the prompt row in place. Newlines or last-column
++// writes make classic conhost scroll, which duplicated the prompt on every key.
++func TestPromptOnlyRedrawStaysInPlace(t *testing.T) {
++	u := &UI{termCols: 20, termRows: 6}
++	u.input = []rune("abc")
++	u.cursor = 3
++	out := captureRender(t, func() { u.renderPromptOnly(20) })
++	if strings.Contains(out, "\r\n") || strings.Contains(out, "\n") {
++		t.Fatalf("prompt redraw emitted a newline: %q", out)
++	}
++	rows := frameRowsFromOutput(out)
++	if len(rows) == 0 {
++		t.Fatalf("prompt redraw emitted no rows: %q", out)
++	}
++	for i, row := range rows {
++		if width := displayCellWidth(stripANSI(row)); width > 19 {
++			t.Fatalf("prompt row %d is %d cells wide, want at most 19: %q", i, width, stripANSI(row))
++		}
++	}
++}
+diff --git a/internal/tui/render_test.go b/internal/tui/render_test.go
+index d996ddd..bc4eccd 100755
+--- a/internal/tui/render_test.go
++++ b/internal/tui/render_test.go
+@@ -47,7 +47,8 @@ func TestFullscreenOverlayRendersMenuFooterOnlyOnce(t *testing.T) {
+ 		col:      colors{dim: "[dim]", bold: "[bold]", invert: "[invert]", reset: "[reset]"},
+ 		termRows: 24,
+ 	}
+-	frame := u.overlayFrame(80, 24)
++	rows, _ := u.overlayRows(80, 24)
++	frame := strings.Join(rows, "\n")
+ 	if got := strings.Count(frame, footer); got != 1 {
+ 		t.Fatalf("overlay footer appears %d times, want once: %q", got, frame)
+ 	}
+diff --git a/internal/tui/tui.go b/internal/tui/tui.go
+index d878ce3..865d7f9 100755
+--- a/internal/tui/tui.go
++++ b/internal/tui/tui.go
+@@ -6301,17 +6301,20 @@ func (u *UI) render() {
+ 		}
+ 	}
+ 
+-	// A modal overlay is drawn after the frame with absolute positioning; force a
+-	// full repaint while it is open so its rows cannot be skipped by the diff.
+-	u.flushFrame(frame, cols, rows, u.overlay != nil)
+-
+-	promptStartRow := rows - promptRows - completionRows + 1
++	// A modal overlay is spliced into the same frame, so menus diff like any
++	// other row change and never trigger a full-screen clear.
+ 	if u.overlay != nil {
+-		_, _ = os.Stdout.WriteString(u.overlayFrame(cols, rows))
+-		// Overlay pixels are not part of the diffed frame. Invalidate it so the
+-		// next frame repaints the rows the box covered after it closes.
+-		u.lastFrame = nil
++		if overlay, overlayStart := u.overlayRows(cols, rows); overlayStart > 0 {
++			for i, row := range overlay {
++				if idx := overlayStart - 1 + i; idx >= 0 && idx < len(frame) {
++					frame[idx] = padFrameRow(row, cols)
++				}
++			}
++		}
+ 	}
++	u.flushFrame(frame, cols, rows, false)
++
++	promptStartRow := rows - promptRows - completionRows + 1
+ 	_, _ = fmt.Fprintf(os.Stdout, "\x1b[%d;%dH\x1b[?25h", promptStartRow+layout.cursorRow, layout.cursorCol)
+ }
+ 
+@@ -6319,12 +6322,19 @@ func (u *UI) render() {
+ // with spaces lets a changed row overwrite stale content in a single write,
+ // with no erase-line pass.
+ func padFrameRow(row string, cols int) string {
++	// Leave the final column untouched. Writing into the last cell triggers
++	// delayed auto-wrap on classic Windows consoles, which scrolls the whole
++	// screen and duplicates the prompt row on every keystroke.
++	limit := cols - 1
++	if limit < 1 {
++		limit = 1
++	}
+ 	width := ansiCellWidth(row)
+-	if width > cols {
+-		return clipCellsANSI(row, cols)
++	if width > limit {
++		return clipCellsANSI(row, limit)
+ 	}
+-	if width < cols {
+-		return row + strings.Repeat(" ", cols-width)
++	if width < limit {
++		return row + strings.Repeat(" ", limit-width)
+ 	}
+ 	return row
+ }
+@@ -6649,10 +6659,14 @@ func (u *UI) appendPrompt(b *strings.Builder, cols, completionItems int) {
+ 	}
+ }
+ 
+-func (u *UI) overlayFrame(cols, rows int) string {
++// overlayRows returns the modal box as full-width physical rows plus its
++// 1-based start row. The retained-screen renderer splices these rows into the
++// frame, so opening or moving a menu is a normal row diff instead of a full
++// screen clear.
++func (u *UI) overlayRows(cols, rows int) ([]string, int) {
+ 	o := u.overlay
+ 	if o == nil {
+-		return ""
++		return nil, 0
+ 	}
+ 	if cols < 8 {
+ 		cols = 8
+@@ -6666,8 +6680,6 @@ func (u *UI) overlayFrame(cols, rows int) string {
+ 	}
+ 	visibleItems := min(len(o.items), 12)
+ 	height := visibleItems + 5
+-	// Keep the box inside the physical viewport; the old code used the raw
+-	// terminal row count and could draw past the bottom edge.
+ 	startRow := (rows-height)/2 + 1
+ 	if startRow < 1 {
+ 		startRow = 1
+@@ -6688,16 +6700,21 @@ func (u *UI) overlayFrame(cols, rows int) string {
+ 		}
+ 		return clipped
+ 	}
+-	row := func(r int, left, body, right, style string) string {
+-		return fmt.Sprintf("\x1b[%d;%dH%s%s%s%s%s%s", r, startCol, style, left, pad(body), right, u.col.reset, "")
++	fullRow := func(box string) string {
++		gapLeft := startCol - 1
++		gapRight := cols - 1 - (gapLeft + width)
++		if gapRight < 0 {
++			gapRight = 0
++		}
++		return strings.Repeat(" ", gapLeft) + box + strings.Repeat(" ", gapRight)
++	}
++	boxRow := func(left, body, right, style string) string {
++		return fullRow(style + left + pad(body) + right + u.col.reset)
+ 	}
+ 
+-	var b strings.Builder
+-	b.Grow((height + 2) * (width + 12))
+-	b.WriteString(fmt.Sprintf("\x1b[%d;%dH%s", startRow, startCol, u.col.bold))
+-	b.WriteString("┌" + strings.Repeat("─", inner) + "┐" + u.col.reset)
+-	title := " " + overlaySearchTitle(o)
+-	b.WriteString(row(startRow+1, "│", title, "│", u.col.bold))
++	out := make([]string, 0, height+1)
++	out = append(out, fullRow(u.col.bold+"┌"+strings.Repeat("─", inner)+"┐"+u.col.reset))
++	out = append(out, boxRow("│", " "+overlaySearchTitle(o), "│", u.col.bold))
+ 
+ 	start := o.index - 5
+ 	if start < 0 {
+@@ -6726,10 +6743,9 @@ func (u *UI) overlayFrame(cols, rows int) string {
+ 		if idx == o.index {
+ 			style = u.col.invert
+ 		}
+-		b.WriteString(row(startRow+2+i, "│", prefix+o.items[idx], "│", style))
++		out = append(out, boxRow("│", prefix+o.items[idx], "│", style))
+ 	}
+ 
+-	descRow := startRow + 2 + visibleItems
+ 	description := ""
+ 	if o.kind == "settings-category" && len(o.keys) > 0 && o.index >= 0 && o.index < len(o.keys) {
+ 		for _, field := range config.Settings() {
+@@ -6739,15 +6755,10 @@ func (u *UI) overlayFrame(cols, rows int) string {
+ 			}
+ 		}
+ 	}
+-	b.WriteString(row(descRow, "│", description, "│", u.col.dim))
+-
+-	footerRow := descRow + 1
+-	b.WriteString(row(footerRow, "│", overlaySearchFooter(o), "│", u.col.bold))
+-
+-	bottom := footerRow + 1
+-	b.WriteString(fmt.Sprintf("\x1b[%d;%dH%s", bottom, startCol, u.col.bold))
+-	b.WriteString("└" + strings.Repeat("─", inner) + "┘" + u.col.reset)
+-	return b.String()
++	out = append(out, boxRow("│", description, "│", u.col.dim))
++	out = append(out, boxRow("│", overlaySearchFooter(o), "│", u.col.bold))
++	out = append(out, fullRow(u.col.bold+"└"+strings.Repeat("─", inner)+"┘"+u.col.reset))
++	return out, startRow
+ }
+ 
+ func settingDescription(index int) string {

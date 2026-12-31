@@ -149,7 +149,7 @@ func TestReadOnlyRoleCannotAllowWriteTools(t *testing.T) {
 func TestRoleExecutionOverridesAndWorkspaceScopeValidate(t *testing.T) {
 	role := Definition{
 		Name: "scoped", Description: "Scoped worker", Instructions: "Inspect only assigned files.",
-		AllowedTools: []string{"list_files", "read_file", "search", "write_file", "edit_file"},
+		AllowedTools:   []string{"list_files", "read_file", "search", "write_file", "edit_file"},
 		PermissionMode: PermissionInherit, Model: "local-coder", Effort: "high",
 		WorkspaceSubdir: "internal/agent", MaxConcurrent: 1, MaxTurns: 40,
 		MaxToolCalls: 80, MaxRunSeconds: 600, MaxOutputBytes: 8192,
@@ -246,7 +246,6 @@ func TestNoToolsRoleHasEmptyAllowlist(t *testing.T) {
 	}
 }
 
-
 func TestTeamworkRolesHaveBoundedCapabilities(t *testing.T) {
 	got := Defaults()
 	for _, name := range []string{"planner", "reviewer", "researcher"} {
@@ -275,14 +274,13 @@ func TestTeamworkRolesHaveBoundedCapabilities(t *testing.T) {
 	}
 }
 
-
 func TestSaveCreatesPrivateRoleWithoutOverwriting(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", root)
 	role := Definition{
 		Name: "log-auditor", Description: "Audits application logs.",
-		Instructions: "Inspect configured logs and report actionable errors.",
-		AllowedTools: []string{"list_files", "read_file", "search"},
+		Instructions:   "Inspect configured logs and report actionable errors.",
+		AllowedTools:   []string{"list_files", "read_file", "search"},
 		PermissionMode: PermissionReadOnly,
 	}
 	if err := Save(role); err != nil {
@@ -336,7 +334,6 @@ func TestSaveRejectsUnsafeOrIncompleteGeneratedRole(t *testing.T) {
 		t.Fatalf("Save incomplete role error = %v", err)
 	}
 }
-
 
 func TestResearcherDefaultsToAntigravityGoogleGrounding(t *testing.T) {
 	researcher, ok := Find(Defaults(), "researcher")
@@ -412,7 +409,6 @@ func TestRoleProviderAndSearchModeValidation(t *testing.T) {
 		t.Fatal("unsupported role search mode was accepted")
 	}
 }
-
 
 func TestLoadUpgradesUnmodifiedBuiltinAllowlistForResearchTool(t *testing.T) {
 	root := t.TempDir()

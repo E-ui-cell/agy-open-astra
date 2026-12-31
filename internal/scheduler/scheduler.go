@@ -34,10 +34,10 @@ const (
 	StatusPaused  = "paused"
 	StatusIdle    = "idle"
 
-	stateVersion = 1
-	maxStateSize = 4 << 20
+	stateVersion  = 1
+	maxStateSize  = 4 << 20
 	maxOutputSize = 8 << 10
-	maxJobs = 32
+	maxJobs       = 32
 )
 
 var ErrNotFound = errors.New("scheduled task not found")
@@ -62,19 +62,19 @@ type Action struct {
 }
 
 type Job struct {
-	ID           string     `json:"id"`
-	Name         string     `json:"name"`
-	Trigger      Trigger    `json:"trigger"`
-	Action       Action     `json:"action"`
-	Enabled      bool       `json:"enabled"`
-	CreatedAt    time.Time  `json:"createdAt"`
-	NextRun      time.Time  `json:"nextRun,omitempty"`
-	LastRun      time.Time  `json:"lastRun,omitempty"`
-	LastStatus   string     `json:"lastStatus,omitempty"`
-	LastError    string     `json:"lastError,omitempty"`
-	LastExitCode *int       `json:"lastExitCode,omitempty"`
-	RunCount     int        `json:"runCount"`
-	LastOutput   string     `json:"lastOutput,omitempty"`
+	ID           string    `json:"id"`
+	Name         string    `json:"name"`
+	Trigger      Trigger   `json:"trigger"`
+	Action       Action    `json:"action"`
+	Enabled      bool      `json:"enabled"`
+	CreatedAt    time.Time `json:"createdAt"`
+	NextRun      time.Time `json:"nextRun,omitempty"`
+	LastRun      time.Time `json:"lastRun,omitempty"`
+	LastStatus   string    `json:"lastStatus,omitempty"`
+	LastError    string    `json:"lastError,omitempty"`
+	LastExitCode *int      `json:"lastExitCode,omitempty"`
+	RunCount     int       `json:"runCount"`
+	LastOutput   string    `json:"lastOutput,omitempty"`
 }
 
 type LLMRunner func(context.Context, string) (string, error)
@@ -92,18 +92,18 @@ type queuedRun struct {
 }
 
 type Scheduler struct {
-	mu        sync.Mutex
-	path      string
-	workspace string
-	llm       LLMRunner
+	mu              sync.Mutex
+	path            string
+	workspace       string
+	llm             LLMRunner
 	approvalHandler func(_ context.Context, action, target string) bool
-	jobs      map[string]Job
-	pending   []queuedRun
-	queued    map[string]bool
-	running   bool
-	cancel    context.CancelFunc
-	done      chan struct{}
-	wake      chan struct{}
+	jobs            map[string]Job
+	pending         []queuedRun
+	queued          map[string]bool
+	running         bool
+	cancel          context.CancelFunc
+	done            chan struct{}
+	wake            chan struct{}
 }
 
 func DefaultPath() (string, error) {
@@ -331,8 +331,12 @@ func (s *Scheduler) List() []Job {
 	}
 	sort.Slice(jobs, func(i, j int) bool {
 		if !jobs[i].NextRun.Equal(jobs[j].NextRun) {
-			if jobs[i].NextRun.IsZero() { return false }
-			if jobs[j].NextRun.IsZero() { return true }
+			if jobs[i].NextRun.IsZero() {
+				return false
+			}
+			if jobs[j].NextRun.IsZero() {
+				return true
+			}
 			return jobs[i].NextRun.Before(jobs[j].NextRun)
 		}
 		return jobs[i].CreatedAt.Before(jobs[j].CreatedAt)
@@ -359,17 +363,23 @@ func (s *Scheduler) setEnabled(id string, enabled bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	job, ok := s.jobs[strings.TrimSpace(id)]
-	if !ok { return ErrNotFound }
+	if !ok {
+		return ErrNotFound
+	}
 	job.Enabled = enabled
 	if enabled {
-		if job.LastStatus == StatusPaused { job.LastStatus = StatusIdle }
+		if job.LastStatus == StatusPaused {
+			job.LastStatus = StatusIdle
+		}
 	} else {
 		job.LastStatus = StatusPaused
 	}
 	s.jobs[job.ID] = job
 	s.removePendingLocked(job.ID)
 	delete(s.queued, job.ID)
-	if err := s.persistLocked(); err != nil { return err }
+	if err := s.persistLocked(); err != nil {
+		return err
+	}
 	s.signalLocked()
 	return nil
 }
@@ -378,11 +388,15 @@ func (s *Scheduler) Delete(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	id = strings.TrimSpace(id)
-	if _, ok := s.jobs[id]; !ok { return ErrNotFound }
+	if _, ok := s.jobs[id]; !ok {
+		return ErrNotFound
+	}
 	delete(s.jobs, id)
 	s.removePendingLocked(id)
 	delete(s.queued, id)
-	if err := s.persistLocked(); err != nil { return err }
+	if err := s.persistLocked(); err != nil {
+		return err
+	}
 	s.signalLocked()
 	return nil
 }
@@ -391,10 +405,16 @@ func (s *Scheduler) RunNow(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	id = strings.TrimSpace(id)
-	if _, ok := s.jobs[id]; !ok { return ErrNotFound }
-	if s.queued[id] { return nil }
+	if _, ok := s.jobs[id]; !ok {
+		return ErrNotFound
+	}
+	if s.queued[id] {
+		return nil
+	}
 	s.enqueueLocked(queuedRun{ID: id, Force: true})
-	if err := s.persistLocked(); err != nil { return err }
+	if err := s.persistLocked(); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -499,12 +519,18 @@ func (s *Scheduler) enqueueDueLocked(now time.Time) {
 		s.enqueueLocked(queuedRun{ID: id, Event: "time"})
 		changed = true
 	}
-	if changed { _ = s.persistLocked() }
+	if changed {
+		_ = s.persistLocked()
+	}
 }
 
 func (s *Scheduler) enqueueLocked(run queuedRun) {
-	if s.queued[run.ID] { return }
-	if _, ok := s.jobs[run.ID]; !ok { return }
+	if s.queued[run.ID] {
+		return
+	}
+	if _, ok := s.jobs[run.ID]; !ok {
+		return
+	}
 	s.queued[run.ID] = true
 	s.pending = append(s.pending, run)
 	job := s.jobs[run.ID]
@@ -514,7 +540,9 @@ func (s *Scheduler) enqueueLocked(run queuedRun) {
 }
 
 func (s *Scheduler) popQueuedLocked() (queuedRun, bool) {
-	if len(s.pending) == 0 { return queuedRun{}, false }
+	if len(s.pending) == 0 {
+		return queuedRun{}, false
+	}
 	run := s.pending[0]
 	s.pending = s.pending[1:]
 	return run, true
@@ -523,13 +551,18 @@ func (s *Scheduler) popQueuedLocked() (queuedRun, bool) {
 func (s *Scheduler) removePendingLocked(id string) {
 	filtered := s.pending[:0]
 	for _, run := range s.pending {
-		if run.ID != id { filtered = append(filtered, run) }
+		if run.ID != id {
+			filtered = append(filtered, run)
+		}
 	}
 	s.pending = filtered
 }
 
 func (s *Scheduler) signalLocked() {
-	select { case s.wake <- struct{}{}: default: }
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
 }
 
 func (s *Scheduler) PublishEvent(name, payload string) int {
@@ -569,7 +602,9 @@ func (s *Scheduler) NotifyProcessExit(process string, exitCode int) int {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.running { return 0 }
+	if !s.running {
+		return 0
+	}
 	count := 0
 	for id, job := range s.jobs {
 		if !job.Enabled || job.Trigger.Type != TriggerExitCode || s.queued[id] {
@@ -584,7 +619,9 @@ func (s *Scheduler) NotifyProcessExit(process string, exitCode int) int {
 		s.enqueueLocked(queuedRun{ID: id, Event: "process.exit", Payload: fmt.Sprintf("process=%s exit_code=%d", process, exitCode)})
 		count++
 	}
-	if count > 0 { _ = s.persistLocked() }
+	if count > 0 {
+		_ = s.persistLocked()
+	}
 	return count
 }
 
@@ -713,7 +750,9 @@ func (s *Scheduler) execute(parent context.Context, run queuedRun) {
 }
 func (s *Scheduler) runProgram(parent context.Context, job Job) (string, int, error) {
 	dir, err := s.resolveWorkDir(job.Action.Dir)
-	if err != nil { return "", -1, err }
+	if err != nil {
+		return "", -1, err
+	}
 	command := strings.TrimSpace(job.Action.Command)
 	if strings.ContainsRune(command, os.PathSeparator) && !filepath.IsAbs(command) {
 		command = filepath.Join(dir, command)
@@ -738,32 +777,47 @@ func (s *Scheduler) runProgram(parent context.Context, job Job) (string, int, er
 
 func (s *Scheduler) resolveWorkDir(dir string) (string, error) {
 	root, err := filepath.EvalSymlinks(s.workspace)
-	if err != nil { return "", fmt.Errorf("resolve workspace: %w", err) }
+	if err != nil {
+		return "", fmt.Errorf("resolve workspace: %w", err)
+	}
 	target := root
 	if strings.TrimSpace(dir) != "" {
 		target = dir
-		if !filepath.IsAbs(target) { target = filepath.Join(root, target) }
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(root, target)
+		}
 	}
 	target, err = filepath.Abs(target)
-	if err != nil { return "", err }
+	if err != nil {
+		return "", err
+	}
 	target, err = filepath.EvalSymlinks(target)
-	if err != nil { return "", fmt.Errorf("resolve program working directory: %w", err) }
+	if err != nil {
+		return "", fmt.Errorf("resolve program working directory: %w", err)
+	}
 	rel, err := filepath.Rel(root, target)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
 		return "", fmt.Errorf("program working directory must stay inside the AGY workspace")
 	}
 	info, err := os.Stat(target)
-	if err != nil { return "", err }
-	if !info.IsDir() { return "", fmt.Errorf("program working directory is not a directory") }
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("program working directory is not a directory")
+	}
 	return target, nil
 }
 
-type limitedBuffer struct { data []byte }
+type limitedBuffer struct{ data []byte }
+
 func (b *limitedBuffer) Write(p []byte) (int, error) {
 	n := len(p)
 	remaining := maxOutputSize - len(b.data)
 	if remaining > 0 {
-		if len(p) > remaining { p = p[:remaining] }
+		if len(p) > remaining {
+			p = p[:remaining]
+		}
 		b.data = append(b.data, p...)
 	}
 	return n, nil
@@ -771,7 +825,9 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 func (b *limitedBuffer) String() string { return string(b.data) }
 
 func trimOutput(value string) string {
-	if len(value) <= maxOutputSize { return value }
+	if len(value) <= maxOutputSize {
+		return value
+	}
 	return value[:maxOutputSize] + "\n[output truncated]"
 }
 
@@ -796,19 +852,42 @@ func (s *Scheduler) persistLocked() error {
 	}
 	sort.Slice(jobs, func(i, j int) bool { return jobs[i].ID < jobs[j].ID })
 	data, err := json.MarshalIndent(stateFile{Version: stateVersion, Jobs: jobs}, "", "  ")
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	dir := filepath.Dir(s.path)
-	if err := os.MkdirAll(dir, 0700); err != nil { return err }
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
 	file, err := os.CreateTemp(dir, ".schedule-*.tmp")
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	name := file.Name()
 	ok := false
-	defer func() { if !ok { _ = os.Remove(name) } }()
-	if err := file.Chmod(0600); err != nil { _ = file.Close(); return err }
-	if _, err := file.Write(append(data, '\n')); err != nil { _ = file.Close(); return err }
-	if err := file.Sync(); err != nil { _ = file.Close(); return err }
-	if err := file.Close(); err != nil { return err }
-	if err := os.Rename(name, s.path); err != nil { return err }
+	defer func() {
+		if !ok {
+			_ = os.Remove(name)
+		}
+	}()
+	if err := file.Chmod(0600); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if _, err := file.Write(append(data, '\n')); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(name, s.path); err != nil {
+		return err
+	}
 	ok = true
 	if dirFile, err := os.Open(dir); err == nil {
 		_ = dirFile.Sync()

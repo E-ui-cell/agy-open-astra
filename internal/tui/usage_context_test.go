@@ -51,7 +51,7 @@ func TestFormatContextSummaryShowsReservedBudgetAndActiveSchemas(t *testing.T) {
 	status := agent.ContextStatus{
 		WindowTokens: 8192, WindowSource: "configured override",
 		OutputReserveTokens: 1024, SafetyHeadroomTokens: 128, InputBudgetTokens: 7040,
-		LastInputTokens: usageContextInt64Ptr(6000),
+		LastInputTokens:   usageContextInt64Ptr(6000),
 		LastUsageProvider: "groq", LastUsageModel: "qwen/qwen3.8-27b",
 		LastUsageSource: "chat.completion.usage", RemainingTokens: 1040,
 		ActiveMessages: 12, Compactions: 2, SummaryActive: true,

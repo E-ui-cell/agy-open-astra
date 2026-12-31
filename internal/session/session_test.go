@@ -11,9 +11,9 @@ import (
 
 func TestLoadProviderUsageAggregatesAllCompressionModes(t *testing.T) {
 	for _, test := range []struct {
-		name string
+		name        string
 		compression string
-		extension string
+		extension   string
 	}{
 		{"plain JSONL", "none", ".jsonl"},
 		{"gzip JSONL", "gzip", ".jsonl.gz"},
@@ -78,7 +78,6 @@ func TestLoadProviderUsageAggregatesAllCompressionModes(t *testing.T) {
 
 func usageInt64(value int64) *int64 { return &value }
 
-
 func TestLoadActiveContextUsesLatestSnapshotAndOnlySubsequentEvents(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "active.jsonl")
 	store := Open(path, "none")
@@ -111,8 +110,10 @@ func TestLoadActiveContextUsesLatestSnapshotAndOnlySubsequentEvents(t *testing.T
 		t.Fatalf("active snapshot = %#v", snapshot)
 	}
 	var active struct {
-		Role string `json:"role"`
-		Parts []struct { Text string `json:"text"` } `json:"parts"`
+		Role  string `json:"role"`
+		Parts []struct {
+			Text string `json:"text"`
+		} `json:"parts"`
 	}
 	if err := json.Unmarshal(snapshot.ContextSnapshot[0], &active); err != nil {
 		t.Fatal(err)
@@ -166,7 +167,6 @@ func TestLoadActiveContextWithoutSnapshotDoesNotDuplicateHistory(t *testing.T) {
 		t.Fatalf("snapshot/tail = %#v / %#v", snapshot, tail)
 	}
 }
-
 
 func TestLoadActiveContextDoesNotTruncatePostSnapshotCallResultPairs(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "snapshot.jsonl")

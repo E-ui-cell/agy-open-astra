@@ -393,6 +393,13 @@ type UI struct {
 	visualCacheStatus    string
 	visualCacheFolded    bool
 	visualCacheValid     bool
+
+	// lastFrame is the previous physical frame, used for row-diff writes.
+	// Windows 7 classic console has no synchronized updates: clearing each
+	// row before rewriting it produces a visible blank flash while streaming.
+	lastFrame     []string
+	lastFrameCols int
+	lastFrameRows int
 }
 
 func New(a *agent.Agent, schedulers ...*scheduler.Scheduler) *UI {
@@ -539,8 +546,10 @@ func (u *UI) Run(ctx context.Context) error {
 		_ = inputReader.Close()
 		u.inputReader = nil
 	}()
-	setBracketedPaste(true)
-	setEnhancedKeyboard(true)
+	if !u.lineMode {
+		setBracketedPaste(true)
+		setEnhancedKeyboard(true)
+	}
 	u.refreshTerminalSize()
 	u.lineMode = lineModeForTerminal(runtime.GOOS, os.Getenv("TERM"))
 	u.applyTerminalMode()
@@ -748,6 +757,9 @@ func (u *UI) handleKey(ctx context.Context, key string) {
 	}
 	if u.configEdit != nil {
 		u.handleConfigEditKey(key)
+		if !u.lineMode {
+			u.render()
+		}
 		return
 	}
 	if u.approval != nil {
@@ -1649,13 +1661,35 @@ func (u *UI) flushThoughtBlock() {
 		}
 		return
 	}
-	u.lines = append(u.lines,
-		message{"thought-heading", "Thought summary"},
-		message{"thought-output", text},
-	)
+	if u.detailsFolded {
+		// Folded mode must produce exactly one row; a separate heading row
+		// would keep an always-visible label above the fold summary.
+		u.lines = append(u.lines, message{"thought-output", text})
+	} else {
+		u.lines = append(u.lines,
+			message{"thought-heading", "Thought summary"},
+			message{"thought-output", text},
+		)
+	}
 	u.visualCacheValid = false
 }
 
+// commitStreamText freezes the active answer stream into a transcript row.
+// visualLines reads the accumulated u.streamText only while the last row is an
+// agent-stream row, so appending any other row would silently blank the text.
+func (u *UI) commitStreamText() {
+	if u.lineMode || len(u.lines) == 0 || u.lines[len(u.lines)-1].kind != "agent-stream" {
+		return
+	}
+	u.lines[len(u.lines)-1].text = strings.Clone(u.streamText.String())
+	u.lines[len(u.lines)-1].kind = "agent"
+	u.streamText.Reset()
+	u.visualCacheValid = false
+}
+
+// appendStreamText writes one answer-text chunk. A buffered thought summary is
+// flushed first so reasoning always renders before the answer it precedes,
+// including when answer chunks arrive through streamNotify instead of u.events.
 func (u *UI) appendStreamText(text string) {
 	if u.interrupting || text == "" {
 		return
@@ -1664,6 +1698,7 @@ func (u *UI) appendStreamText(text string) {
 	if mode == "off" {
 		return
 	}
+	u.flushThoughtBlock()
 	if u.lineMode {
 		u.streamMu.Lock()
 		defer u.streamMu.Unlock()
@@ -1747,7 +1782,15 @@ func (u *UI) handleEvent(ev uiEvent) {
 	}
 	if ev.kind != "text_delta" {
 		u.flushQueuedStreamDeltas()
+	}
+	// Thought deltas are buffered, not rendered: flushing on every thought event
+	// printed each provider delta as its own block. Only a non-thought event
+	// closes the thought block.
+	if ev.kind != "thought" {
 		u.flushThoughtBlock()
+	}
+	if ev.kind != "text_delta" && ev.kind != "done" {
+		u.commitStreamText()
 	}
 	u.streamMu.Lock()
 	if u.terminalHandoff {
@@ -1787,8 +1830,11 @@ func (u *UI) handleEvent(ev uiEvent) {
 	case "thought":
 		// Provider thought summaries stream as deltas; they are buffered and
 		// rendered as one dimmed block when the turn moves on, never mixed into
-		// the answer stream, and are excluded from model history.
+		// the answer stream, and are excluded from model history. Return without
+		// invalidating the visual cache so a long reasoning stream does not
+		// trigger a full-screen redraw per delta.
 		u.bufferThoughtDelta(ev.output)
+		return
 	case "tool_start":
 		u.status = "Running " + toolDisplayName(ev.tool)
 		kind := "tool"
@@ -1963,7 +2009,7 @@ func (u *UI) handleLineEvent(ev uiEvent) {
 		if u.cfg.VerboseTools {
 			if output := rawToolOutput(ev.output); output != "" {
 				if u.detailsFolded {
-					u.termWrite(u.paint("dim", foldedDetailSummary("tool-output", output))+"\n")
+					u.termWrite(u.paint("dim", foldedDetailSummary("tool-output", output)) + "\n")
 				} else {
 					u.termWrite(u.paint("tool-output", output))
 					if !strings.HasSuffix(output, "\n") {
@@ -1999,7 +2045,7 @@ func (u *UI) handleLineEvent(ev uiEvent) {
 			u.termWrite(u.paint("dim", "  ↳ worker summary") + "\n")
 			output := u.formatToolOutput(ev.output)
 			if u.detailsFolded {
-				u.termWrite(u.paint("dim", foldedDetailSummary("tool-output", output))+"\n")
+				u.termWrite(u.paint("dim", foldedDetailSummary("tool-output", output)) + "\n")
 			} else {
 				u.termWrite(u.paint("dim", output) + "\n")
 			}
@@ -2166,28 +2212,38 @@ func (u *UI) clearPrompt() {
 }
 
 func (u *UI) erasePromptLocked() {
+	var b strings.Builder
+	u.erasePromptSequenceLocked(&b)
+	_, _ = os.Stdout.Write([]byte(b.String()))
+}
+
+// erasePromptSequenceLocked appends the escape sequence that clears the
+// previously rendered prompt rows to b without writing to the terminal. Callers
+// combine it with the new prompt frame so the terminal never shows the cleared
+// intermediate state (the source of visible flicker on slow emulators).
+func (u *UI) erasePromptSequenceLocked(b *strings.Builder) {
 	rows := u.promptRowsRendered
 	if rows <= 0 {
-		fmt.Print("\r\x1b[2K")
+		b.WriteString("\r\x1b[2K")
 	} else {
 		cursorRow := clamp(u.promptCursorRow, 0, rows-1)
 		if down := rows - cursorRow - 1; down > 0 {
-			fmt.Printf("\x1b[%dB", down)
+			fmt.Fprintf(b, "\x1b[%dB", down)
 		}
-		fmt.Print("\r")
+		b.WriteString("\r")
 		if rows > 1 {
-			fmt.Printf("\x1b[%dA", rows-1)
+			fmt.Fprintf(b, "\x1b[%dA", rows-1)
 		}
 		for i := 0; i < rows; i++ {
-			fmt.Print("\r\x1b[2K")
+			b.WriteString("\r\x1b[2K")
 			if i+1 < rows {
-				fmt.Print("\x1b[1B")
+				b.WriteString("\x1b[1B")
 			}
 		}
 		if rows > 1 {
-			fmt.Printf("\x1b[%dA", rows-1)
+			fmt.Fprintf(b, "\x1b[%dA", rows-1)
 		}
-		fmt.Print("\r")
+		b.WriteString("\r")
 	}
 	u.promptRowsRendered = 0
 	u.promptCursorRow = 0
@@ -2274,7 +2330,15 @@ func (u *UI) printPrompt() {
 	u.spinnerVisible = false
 	u.streamMu.Lock()
 	defer u.streamMu.Unlock()
-	u.erasePromptLocked()
+
+	var b strings.Builder
+	// Synchronized update: terminals that support DECSET 2026 (Termux, most
+	// modern emulators) hold the previous frame until the marker closes, so the
+	// erase + reprint below is perceived as one atomic redraw instead of a
+	// visible blank flash. Terminals without support ignore the marker and see
+	// a single buffered write instead of dozens of partial ones.
+	b.WriteString("\x1b[?2026h")
+	u.erasePromptSequenceLocked(&b)
 
 	cols, _ := u.terminalSize()
 	layout := layoutPrompt(u.promptDisplayInput(), u.cursor, cols)
@@ -2287,20 +2351,20 @@ func (u *UI) printPrompt() {
 	lineWidths := make([]int, 0, len(layout.lines))
 	for i, line := range layout.lines {
 		if i > 0 {
-			fmt.Print("\r\n")
+			b.WriteString("\r\n")
 		}
-		fmt.Print("\x1b[2K")
+		b.WriteString("\x1b[2K")
 		prefix := "  "
 		if i == 0 {
 			prefix = "› "
 		}
-		fmt.Print(u.col.bold + u.col.cyan + prefix + u.col.reset + u.paintPromptLine(line))
+		b.WriteString(u.col.bold + u.col.cyan + prefix + u.col.reset + u.paintPromptLine(line))
 		lineWidth := displayCellWidth(prefix) + promptLineCellWidth(line)
 		if i == 0 && modelHint != "" {
 			modelWidth := displayCellWidth(modelHint)
 			padding := promptModelHintPadding(cols, lineWidth, modelWidth)
 			if padding >= 2 {
-				fmt.Print(strings.Repeat(" ", padding) + u.col.dim + modelHint + u.col.reset)
+				b.WriteString(strings.Repeat(" ", padding) + u.col.dim + modelHint + u.col.reset)
 				lineWidth += padding + modelWidth
 			}
 		}
@@ -2311,10 +2375,8 @@ func (u *UI) printPrompt() {
 		matches := u.completionMatches()
 		maxSuggestionRows := max(0, u.termRows-len(layout.lines)-2)
 		if len(matches) > 0 && maxSuggestionRows >= 2 {
-			var suggestions strings.Builder
-			visible, completionWidths := u.appendCompletionSuggestions(&suggestions, "commands", cols)
+			visible, completionWidths := u.appendCompletionSuggestions(&b, "commands", cols, -1, true)
 			if visible > 0 {
-				fmt.Print(suggestions.String())
 				lineWidths = append(lineWidths, completionWidths...)
 			}
 		}
@@ -2327,9 +2389,11 @@ func (u *UI) printPrompt() {
 		u.promptLineWidths, u.promptCursorLine, u.promptCursorColumn, cols,
 	)
 	if down := u.promptRowsRendered - u.promptCursorRow - 1; down > 0 {
-		fmt.Printf("\x1b[%dA", down)
+		fmt.Fprintf(&b, "\x1b[%dA", down)
 	}
-	fmt.Printf("\r\x1b[%dC", max(0, layout.cursorCol-1))
+	fmt.Fprintf(&b, "\r\x1b[%dC", max(0, layout.cursorCol-1))
+	b.WriteString("\x1b[?2026l")
+	_, _ = os.Stdout.Write([]byte(b.String()))
 }
 
 func (u *UI) renderLinePrompt() {
@@ -2962,17 +3026,19 @@ func (u *UI) command(raw string, ctx context.Context) {
 			}
 			u.notifyMessage("info", "Verbose output: tools "+state(u.cfg.VerboseTools)+
 				" · NVIDIA thoughts "+state(u.cfg.VerboseNVIDIA)+
-				" · Gemini thoughts "+state(u.cfg.VerboseGemini))
+				" · Gemini thoughts "+state(u.cfg.VerboseGemini)+
+				" · OpenAI-compatible thoughts "+state(u.cfg.VerboseThoughts))
 			break
 		}
 		if len(args) == 1 {
 			switch args[0] {
-			case "tools", "nvidia", "gemini":
+			case "tools", "nvidia", "gemini", "thoughts":
 				target = args[0]
 				state := "off"
 				if (target == "tools" && u.cfg.VerboseTools) ||
 					(target == "nvidia" && u.cfg.VerboseNVIDIA) ||
-					(target == "gemini" && u.cfg.VerboseGemini) {
+					(target == "gemini" && u.cfg.VerboseGemini) ||
+					(target == "thoughts" && u.cfg.VerboseThoughts) {
 					state = "on"
 				}
 				u.notifyMessage("info", "Verbose "+target+": "+state+" · usage: /verbose "+target+" on|off")
@@ -2981,20 +3047,22 @@ func (u *UI) command(raw string, ctx context.Context) {
 				target = "gemini"
 				if u.cfg.ModelProvider == "nvidia" {
 					target = "nvidia"
+				} else if u.cfg.ModelProvider == "openrouter" || u.cfg.ModelProvider == "groq" || u.cfg.ModelProvider == "openai-compatible" {
+					target = "thoughts"
 				} else if u.cfg.ModelProvider != "gemini" && u.cfg.ModelProvider != "gemini-api" &&
 					u.cfg.ModelProvider != "ai-studio" && u.cfg.ModelProvider != "gemini-live" {
-					u.notifyMessage("error", "select a Gemini or NVIDIA model before using /verbose on|off; use /verbose tools on|off for tool results")
+					u.notifyMessage("error", "select a Gemini, NVIDIA, OpenRouter, Groq, or local model before using /verbose on|off; use /verbose tools on|off for tool results")
 					break
 				}
 				value = args[0]
 			default:
-				u.notifyMessage("error", "usage: /verbose [tools|nvidia|gemini] [on|off|status]")
+				u.notifyMessage("error", "usage: /verbose [tools|nvidia|gemini|thoughts] [on|off|status]")
 			}
-		} else if len(args) == 2 && (args[0] == "tools" || args[0] == "nvidia" || args[0] == "gemini") &&
+		} else if len(args) == 2 && (args[0] == "tools" || args[0] == "nvidia" || args[0] == "gemini" || args[0] == "thoughts") &&
 			(args[1] == "on" || args[1] == "off" || args[1] == "enable" || args[1] == "disable") {
 			target, value = args[0], args[1]
 		} else {
-			u.notifyMessage("error", "usage: /verbose [tools|nvidia|gemini] [on|off|status]")
+			u.notifyMessage("error", "usage: /verbose [tools|nvidia|gemini|thoughts] [on|off|status]")
 			break
 		}
 		if target == "" || value == "" {
@@ -3072,14 +3140,11 @@ func (u *UI) command(raw string, ctx context.Context) {
 			u.openPath(arg)
 		}
 	case "/login":
-		if u.lineMode {
-			u.clearPrompt()
-		}
-		if err := u.agent.Login(ctx); err != nil {
-			u.notifyMessage("error", err.Error())
-		} else {
-			u.notifyMessage("success", "Signed in to "+u.cfg.ModelProvider)
-		}
+		// OAuth login reads the authorization code from stdin. The TUI key loop
+		// owns stdin, so pause it and restore the terminal mode for the login.
+		u.suspendAndCall("login", "", func() error {
+			return u.agent.Login(ctx)
+		})
 	case "/logout":
 		if err := u.agent.Logout(); err != nil {
 			u.notifyMessage("error", err.Error())
@@ -3790,9 +3855,9 @@ func (u *UI) runCredentialAction(provider, action string, ctx context.Context) {
 		u.input = nil
 		u.cursor = 0
 		u.completionActive = false
-		u.termWrite("\n" + u.col.bold + "Set " + credentialProviderLabel(provider) + " API key" + u.col.reset + "\n")
-		u.termWrite(u.col.dim + "Input is hidden · Enter save · Esc cancel · Ctrl+V paste" + u.col.reset + "\n")
 		if u.lineMode {
+			u.termWrite("\n" + u.col.bold + "Set " + credentialProviderLabel(provider) + " API key" + u.col.reset + "\n")
+			u.termWrite(u.col.dim + "Input is hidden · Enter save · Esc cancel · Ctrl+V paste" + u.col.reset + "\n")
 			u.renderLinePrompt()
 		} else {
 			u.render()
@@ -4089,8 +4154,7 @@ func (u *UI) changeSetting(index int, ctx context.Context) {
 }
 
 func (u *UI) applyConfigSetting(key, value string) error {
-	next := u.cfg
-	next.SafetySettings = append([]config.SafetySetting(nil), u.cfg.SafetySettings...)
+	next := u.cfg.Clone()
 	if err := config.SetSetting(&next, key, value); err != nil {
 		return err
 	}
@@ -4130,12 +4194,16 @@ func (u *UI) beginSettingEdit(field config.Setting) {
 	u.input = []rune(value)
 	u.cursor = len(u.input)
 	u.completionActive = false
-	u.termWrite("\n" + u.col.bold + "Edit " + field.Label + u.col.reset + "\n")
-	if description := strings.TrimSpace(field.Description); description != "" {
-		u.termWrite(u.col.dim + description + u.col.reset + "\n")
+	if u.lineMode {
+		u.termWrite("\n" + u.col.bold + "Edit " + field.Label + u.col.reset + "\n")
+		if description := strings.TrimSpace(field.Description); description != "" {
+			u.termWrite(u.col.dim + description + u.col.reset + "\n")
+		}
+		u.termWrite(u.col.dim + "Enter save · Shift+Enter newline · Esc cancel · Ctrl+V paste" + u.col.reset + "\n")
+		u.renderLinePrompt()
+		return
 	}
-	u.termWrite(u.col.dim + "Enter save · Shift+Enter newline · Esc cancel · Ctrl+V paste" + u.col.reset + "\n")
-	u.renderLinePrompt()
+	u.render()
 }
 
 func (u *UI) finishSettingEdit(save bool) {
@@ -4208,28 +4276,36 @@ func (u *UI) finishSettingEdit(save bool) {
 
 	if save {
 		if err := u.applyConfigSetting(edit.key, value); err != nil {
-			u.termWrite(u.paint("error", err.Error()) + "\n")
+			u.notifyMessage("error", err.Error())
 			if edit.parent != nil {
 				u.restoreOverlay(edit.parent)
 			} else {
 				u.openSettings()
 			}
-			u.renderLineOverlay()
+			if u.lineMode {
+				u.renderLineOverlay()
+			} else {
+				u.render()
+			}
 			return
 		}
-		u.termWrite(u.paint("success", edit.label+" saved") + "\n")
+		u.notifyMessage("success", edit.label+" saved")
 	} else {
-		u.termWrite(u.paint("dim", edit.label+" unchanged") + "\n")
+		u.notifyMessage("info", edit.label+" unchanged")
 	}
 	if edit.parent != nil {
 		u.restoreOverlay(edit.parent)
 	} else {
 		u.openSettings()
 	}
-	if u.overlay != nil {
-		u.renderLineOverlay()
+	if u.lineMode {
+		if u.overlay != nil {
+			u.renderLineOverlay()
+		} else {
+			u.printPrompt()
+		}
 	} else {
-		u.printPrompt()
+		u.render()
 	}
 }
 
@@ -4353,22 +4429,30 @@ func (u *UI) printHelpLine() {
 }
 
 func (u *UI) eraseLineOverlay() {
-	if u.lineOverlayRows <= 0 {
+	rows := u.lineOverlayRows
+	if rows <= 0 {
 		return
 	}
-	u.streamMu.Lock()
-	defer u.streamMu.Unlock()
-	fmt.Printf("\x1b[%dA", u.lineOverlayRows)
-	for i := 0; i < u.lineOverlayRows; i++ {
-		fmt.Print("\r\x1b[2K")
-		if i+1 < u.lineOverlayRows {
-			fmt.Print("\x1b[1B")
+	var b strings.Builder
+	b.WriteString("\x1b[?2026h")
+	fmt.Fprintf(&b, "\x1b[%dA", rows)
+	for i := 0; i < rows; i++ {
+		b.WriteString("\r\x1b[2K")
+		if i+1 < rows {
+			b.WriteString("\x1b[1B")
 		}
 	}
-	fmt.Printf("\x1b[%dA", max(0, u.lineOverlayRows-1))
+	// A one-row overlay must not emit ESC[0A: that moves the cursor up one
+	// extra row and makes the next prompt overwrite transcript output.
+	if rows > 1 {
+		fmt.Fprintf(&b, "\x1b[%dA", rows-1)
+	}
+	b.WriteString("\r\x1b[?2026l")
+	u.streamMu.Lock()
+	defer u.streamMu.Unlock()
+	_, _ = os.Stdout.WriteString(b.String())
 	u.lineOverlayRows = 0
 }
-
 func (u *UI) renderLineOverlay() {
 	o := u.overlay
 	if o == nil {
@@ -5136,13 +5220,19 @@ func (u *UI) handleModelPickerKey(key string) bool {
 			return true
 		}
 	case "RUNE:j":
-		if o.filter == "" && o.index+1 < len(o.items) {
-			o.index++
+		// Consume vi movement even at the list boundary. Falling through used
+		// to append "j" to the empty filter, silently entering search mode.
+		if o.filter == "" {
+			if o.index+1 < len(o.items) {
+				o.index++
+			}
 			return true
 		}
 	case "RUNE:k":
-		if o.filter == "" && o.index > 0 {
-			o.index--
+		if o.filter == "" {
+			if o.index > 0 {
+				o.index--
+			}
 			return true
 		}
 	case "BACKSPACE", "CTRL-H":
@@ -5155,8 +5245,8 @@ func (u *UI) handleModelPickerKey(key string) bool {
 		u.updateModelPickerFilter("")
 		return true
 	case "CTRL-W":
-		query := strings.TrimRight(o.filter, "  ")
-		if cut := strings.LastIndexAny(query, "         "); cut >= 0 {
+		query := strings.TrimRight(o.filter, " \t")
+		if cut := strings.LastIndexAny(query, " \t"); cut >= 0 {
 			query = query[:cut+1]
 		} else {
 			query = ""
@@ -5430,6 +5520,18 @@ func (u *UI) openEditor() {
 }
 
 func (u *UI) suspendAndRun(program string, args []string, editPath string) {
+	u.suspendAndCall(program, editPath, func() error {
+		cmd := exec.Command(program, args...)
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+		return runTerminalCommand(cmd)
+	})
+}
+
+// suspendAndCall pauses terminal input, restores the caller's terminal mode,
+// runs fn with the terminal, and then rebuilds the retained-screen UI. It is
+// shared by the shell handoff, the external editor, and OAuth login so none of
+// them fights the TUI key loop for stdin.
+func (u *UI) suspendAndCall(label, editPath string, fn func() error) {
 	pausedInput := false
 	if u.inputReader != nil {
 		if err := u.inputReader.Pause(); err != nil {
@@ -5467,9 +5569,7 @@ inputDrained:
 	if u.altScreenActive {
 		leaveAltScreen()
 	}
-	cmd := exec.Command(program, args...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	err := runTerminalCommand(cmd)
+	err := fn()
 	if u.altScreenActive {
 		enterAltScreen()
 	}
@@ -5477,8 +5577,10 @@ inputDrained:
 	next, rawErr := rawMode()
 	if rawErr == nil {
 		u.raw = next
-		setBracketedPaste(true)
-		setEnhancedKeyboard(true)
+		if !u.lineMode {
+			setBracketedPaste(true)
+			setEnhancedKeyboard(true)
+		}
 		u.applyTerminalMode()
 	} else if u.lineMode {
 		u.termWrite(u.paint("error", rawErr.Error()) + "\n")
@@ -5487,9 +5589,9 @@ inputDrained:
 	}
 	if err != nil {
 		if u.lineMode {
-			u.termWrite(u.paint("error", program+": "+err.Error()) + "\n")
+			u.termWrite(u.paint("error", label+": "+err.Error()) + "\n")
 		} else {
-			u.lines = append(u.lines, message{"error", program + ": " + err.Error()})
+			u.lines = append(u.lines, message{"error", label + ": " + err.Error()})
 		}
 	}
 	if editPath != "" {
@@ -5513,14 +5615,11 @@ inputDrained:
 		if u.overlay != nil || (wasWorking && !u.working) {
 			return
 		}
-		if u.working {
-			u.printSpinner()
-		} else {
-			u.printPrompt()
-		}
-	} else {
-		u.render()
+		u.printPrompt()
+		return
 	}
+	u.visualCacheValid = false
+	u.render()
 }
 
 func (u *UI) copyLast() {
@@ -5661,8 +5760,11 @@ func (u *UI) completionVisibleRows() int {
 		return 0
 	}
 	cols, rows := u.terminalSize()
-	if cols < 40 {
-		cols = 40
+	if cols < 1 {
+		cols = 80
+	}
+	if rows < 1 {
+		rows = 24
 	}
 	promptRows := u.promptRows(cols)
 
@@ -5676,13 +5778,11 @@ func (u *UI) completionVisibleRows() int {
 	}
 
 	// Reserve two transcript rows plus the header, separators, hint and prompt.
-	if rows < 12 {
-		rows = 12
-	}
+	// The physical row count is authoritative: clamping it up made the popup
+	// taller than a small terminal and forced the whole frame to scroll.
 	visible := rows - 4 - promptRows - 4
 	return min(len(matches), max(0, visible))
 }
-
 func (u *UI) completionWindow() (matches []string, start, end int) {
 	matches = u.completionMatches()
 	if len(matches) == 0 {
@@ -5707,15 +5807,20 @@ func (u *UI) completionWindow() (matches []string, start, end int) {
 	return matches, u.completionOffset, min(len(matches), u.completionOffset+visible)
 }
 
-func (u *UI) appendCompletionSuggestions(b *strings.Builder, title string, cols int) (int, []int) {
+// completionFrameRows returns the popup's header and visible item rows as
+// painted strings. The retained-screen renderer places them in the frame; the
+// line-mode prompt writes them after the prompt.
+func (u *UI) completionFrameRows(title string, cols, maxItems int) []string {
 	matches, start, end := u.completionWindow()
+	if maxItems >= 0 && end > start+maxItems {
+		end = start + maxItems
+	}
 	if end <= start {
-		return 0, nil
+		return nil
 	}
 	ctx := u.completionTokenContext()
 	header := fmt.Sprintf("%s (%d-%d/%d)", title, start+1, end, len(matches))
-	lineWidths := []int{displayCellWidth(header)}
-	b.WriteString("\r\n" + u.col.dim + header + u.col.reset + "\r\n")
+	rows := []string{u.col.dim + header + u.col.reset}
 	for i := start; i < end; i++ {
 		prefix, style := "  ", ""
 		if i == u.completionIndex {
@@ -5729,12 +5834,29 @@ func (u *UI) appendCompletionSuggestions(b *strings.Builder, title string, cols 
 		if desc := commandDescription[matches[i]]; desc != "" {
 			line += "  " + desc
 		}
-		rendered := clipVisible(line, max(1, cols-2))
-		lineWidths = append(lineWidths, displayCellWidth(rendered))
-		b.WriteString("\x1b[2K" + style + rendered + u.col.reset + "\r\n")
+		rows = append(rows, style+clipCellsANSI(line, max(1, cols-2))+u.col.reset)
 	}
-	lineWidths = append(lineWidths, 0)
-	return end - start, lineWidths
+	return rows
+}
+
+func (u *UI) appendCompletionSuggestions(b *strings.Builder, title string, cols, maxItems int, trailingNewline bool) (int, []int) {
+	rows := u.completionFrameRows(title, cols, maxItems)
+	if len(rows) == 0 {
+		return 0, nil
+	}
+	lineWidths := make([]int, 0, len(rows))
+	for _, row := range rows {
+		// Leading newlines keep the frame inside its computed row budget: a
+		// trailing newline moved the cursor one row past the last item and
+		// scrolled the whole screen on every redraw while completion was open.
+		b.WriteString("\r\n\x1b[2K" + row)
+		lineWidths = append(lineWidths, displayCellWidth(row))
+	}
+	if trailingNewline {
+		b.WriteString("\r\n")
+		lineWidths = append(lineWidths, 0)
+	}
+	return len(rows) - 1, lineWidths
 }
 
 func (u *UI) handlePromptNavigation(key string) {
@@ -5855,6 +5977,7 @@ func (u *UI) persistConfig() {
 	u.trajectory = u.cfg.Trajectory
 	u.mouseMode = u.cfg.MouseMode
 	u.col = newColors(u.cfg)
+	u.visualCacheValid = false
 	u.applyTerminalMode()
 	if u.ticker != nil {
 		u.ticker.Reset(u.animationSpeed())
@@ -6029,24 +6152,80 @@ func (u *UI) animationSpeed() time.Duration {
 	}
 }
 
+// workspaceHeader returns the short workspace path for the header, or an empty
+// string when no agent is attached.
+func (u *UI) workspaceHeader() string {
+	if u.agent == nil {
+		return ""
+	}
+	return shortPath(u.agent.WorkspaceRoot())
+}
+
+// workingStatusDetail builds the model/permission/account detail for the
+// status line while a request is running. Fields that need an agent are
+// omitted when the UI renders without one.
+func (u *UI) workingStatusDetail() string {
+	parts := make([]string, 0, 3)
+	if u.agent != nil {
+		parts = append(parts, "model "+u.agent.Model())
+		parts = append(parts, permissionLabel(u.agent.ApprovalMode()))
+	}
+	parts = append(parts, authLabel(u.cfg.ModelProvider))
+	return strings.Join(parts, "  ·  ")
+}
+
 func (u *UI) render() {
 	if u.lineMode {
 		u.renderLinePrompt()
 		return
 	}
-	cols, rows := u.terminalSize()
-	if cols < 40 {
-		cols = 40
+	if u.configEdit != nil {
+		u.renderConfigEdit()
+		return
 	}
-	if rows < 12 {
-		rows = 12
+	cols, rows := u.terminalSize()
+	// Never lay out a frame larger than the physical terminal: the old
+	// clamp-up to 40x12 forced wrapping and scrolling on narrow Termux
+	// portrait screens and small Windows 7 console windows.
+	if cols < 1 {
+		cols = 80
+	}
+	if rows < 1 {
+		rows = 24
 	}
 
-	promptRows := u.promptRows(cols)
+	layout := layoutPrompt(u.promptDisplayInput(), u.cursor, cols)
+	promptRows := len(layout.lines)
+	// Keep the prompt inside the rows left after the fixed chrome (header,
+	// divider, divider, hint). On a very short terminal the prompt is trimmed
+	// from the top so the cursor row stays visible.
+	maxPromptRows := rows - 4
+	if maxPromptRows < 1 {
+		maxPromptRows = 1
+	}
+	if promptRows > maxPromptRows {
+		delta := promptRows - maxPromptRows
+		layout.lines = layout.lines[delta:]
+		layout.cursorRow -= delta
+		if layout.cursorRow < 0 {
+			layout.cursorRow = 0
+		}
+		promptRows = maxPromptRows
+	}
 	completionRows := u.completionRows()
+	if maxCompletionRows := rows - 4 - promptRows; completionRows > maxCompletionRows {
+		completionRows = maxCompletionRows
+	}
+	if completionRows < 0 {
+		completionRows = 0
+	}
+	completionItems := completionRows - 1
+	if completionItems < 0 {
+		completionItems = 0
+	}
 	bodyRows := rows - 4 - promptRows - completionRows
-	if bodyRows < 1 {
-		bodyRows = 1
+	if bodyRows < 0 {
+		bodyRows = 0
 	}
 
 	all := u.visualLines(cols)
@@ -6060,27 +6239,30 @@ func (u *UI) render() {
 	start := u.scrollTop
 	end := min(len(all), start+bodyRows)
 
-	var b strings.Builder
-	b.Grow((rows + 8) * cols)
-	b.WriteString("\x1b[?2026h\x1b[H")
+	frame := make([]string, 0, rows)
+	addRow := func(text string) {
+		frame = append(frame, padFrameRow(text, cols))
+	}
 
 	// Header: useful identity only. Model/permission/account state lives in the
 	// status line when it is relevant instead of occupying the whole top bar.
-	b.WriteString("\x1b[2K" + u.col.bold + "agy-open" + u.col.reset)
-	b.WriteString("  " + u.col.dim + shortPath(u.agent.WorkspaceRoot()) + u.col.reset)
-	b.WriteString("\r\n")
-	b.WriteString("\x1b[2K" + strings.Repeat("─", cols) + "\r\n")
+	// The agent can be absent while the UI renders standalone events (tests,
+	// embedders), so every agent lookup here must stay nil-safe.
+	header := u.col.bold + "agy-open" + u.col.reset
+	if workspace := u.workspaceHeader(); workspace != "" {
+		header += "  " + u.col.dim + clipCellsANSI(workspace, max(0, cols-11)) + u.col.reset
+	}
+	addRow(header)
+	addRow(strings.Repeat("─", max(0, cols-1)))
 
 	for i := start; i < end; i++ {
-		b.WriteString("\x1b[2K")
-		b.WriteString(u.paint(all[i].kind, all[i].text))
-		b.WriteString("\r\n")
+		addRow(u.paint(all[i].kind, clipCellsANSI(all[i].text, cols)))
 	}
 	for i := end; i < start+bodyRows; i++ {
-		b.WriteString("\x1b[2K\r\n")
+		addRow("")
 	}
 
-	b.WriteString("\x1b[2K" + strings.Repeat("─", cols) + "\r\n")
+	addRow(strings.Repeat("─", max(0, cols-1)))
 	foldHint := "Ctrl+O unfold details"
 	if !u.detailsFolded {
 		foldHint = "Ctrl+O fold details"
@@ -6095,84 +6277,246 @@ func (u *UI) render() {
 				u.col.bold, u.approval.action, u.col.reset)
 		}
 	} else if u.working && u.showStatus {
-		hint = fmt.Sprintf("%s%s%s  ·  model %s  ·  %s  ·  %s",
+		hint = fmt.Sprintf("%s%s%s  ·  %s",
 			u.col.cyan, runningText(u.status), u.col.reset,
-			u.agent.Model(), permissionLabel(u.agent.ApprovalMode()), authLabel(u.cfg.ModelProvider))
+			u.workingStatusDetail())
 	} else if u.completionActive {
 		hint = "↑/↓ select · PgUp/PgDn page · Home/End first/last · Enter/Tab accept · Esc close"
 	} else if maxScroll > 0 {
 		hint += fmt.Sprintf(" · output %d%%", (u.scrollTop*100)/maxScroll)
 	}
-	b.WriteString("\x1b[2K" + u.paint("hint", clipVisible(hint, cols)) + "\r\n")
+	addRow(u.paint("hint", clipCellsANSI(hint, cols)))
 
-	layout := layoutPrompt(u.promptDisplayInput(), u.cursor, cols)
-	b.WriteString("\x1b[2K")
 	for i, line := range layout.lines {
-		if i > 0 {
-			b.WriteString("\r\n  ")
+		if i == 0 {
+			addRow(u.col.bold + u.col.cyan + "› " + u.col.reset + u.paintPromptLine(line))
 		} else {
-			b.WriteString(u.col.bold + u.col.cyan + "› " + u.col.reset)
+			addRow("  " + u.paintPromptLine(line))
 		}
-		b.WriteString(u.paintPromptLine(line))
 	}
 
 	if u.completionActive {
-		_, _ = u.appendCompletionSuggestions(&b, "suggestions", cols)
+		for _, row := range u.completionFrameRows("suggestions", cols, completionItems) {
+			addRow(row)
+		}
 	}
+
+	// A modal overlay is spliced into the same frame, so menus diff like any
+	// other row change and never trigger a full-screen clear.
+	if u.overlay != nil {
+		if overlay, overlayStart := u.overlayRows(cols, rows); overlayStart > 0 {
+			for i, row := range overlay {
+				if idx := overlayStart - 1 + i; idx >= 0 && idx < len(frame) {
+					frame[idx] = padFrameRow(row, cols)
+				}
+			}
+		}
+	}
+	u.flushFrame(frame, cols, rows, false)
 
 	promptStartRow := rows - promptRows - completionRows + 1
-	layoutCursor := layoutPrompt(u.promptDisplayInput(), u.cursor, cols)
-	b.WriteString(fmt.Sprintf("\x1b[%d;%dH", promptStartRow+layoutCursor.cursorRow, layoutCursor.cursorCol))
-
-	if u.overlay != nil {
-		b.WriteString(u.overlayFrame(cols))
-		promptRow := rows - u.promptRows(cols) - u.completionRows() + 1
-		if promptRow < 1 {
-			promptRow = 1
-		}
-		layout := layoutPrompt(u.promptDisplayInput(), u.cursor, cols)
-		b.WriteString(fmt.Sprintf("\x1b[%d;%dH", promptRow+layout.cursorRow, layout.cursorCol))
-	}
-	b.WriteString("\x1b[?25h\x1b[?2026l")
-	_, _ = os.Stdout.Write([]byte(b.String()))
+	_, _ = fmt.Fprintf(os.Stdout, "\x1b[%d;%dH\x1b[?25h", promptStartRow+layout.cursorRow, layout.cursorCol)
 }
+
+// padFrameRow makes one painted row exactly cols terminal cells wide. Padding
+// with spaces lets a changed row overwrite stale content in a single write,
+// with no erase-line pass.
+func padFrameRow(row string, cols int) string {
+	// Leave the final column untouched. Writing into the last cell triggers
+	// delayed auto-wrap on classic Windows consoles, which scrolls the whole
+	// screen and duplicates the prompt row on every keystroke.
+	limit := cols - 1
+	if limit < 1 {
+		limit = 1
+	}
+	width := ansiCellWidth(row)
+	if width > limit {
+		return clipCellsANSI(row, limit)
+	}
+	if width < limit {
+		return row + strings.Repeat(" ", limit-width)
+	}
+	return row
+}
+
+// flushFrame writes only rows that changed since the previous frame. Classic
+// Windows conhost ignores DECSET 2026 and shows every erase as a blank flash;
+// writing complete padded rows in place avoids erasing unchanged rows at all.
+func (u *UI) flushFrame(frame []string, cols, rows int, fullRepaint bool) {
+	var b strings.Builder
+	b.Grow(len(frame)*(cols+16) + 64)
+	b.WriteString("\x1b[?2026h\x1b[?25l")
+	if fullRepaint || len(u.lastFrame) != len(frame) || u.lastFrameCols != cols || u.lastFrameRows != rows {
+		b.WriteString("\x1b[2J\x1b[H")
+		for i, row := range frame {
+			fmt.Fprintf(&b, "\x1b[%d;1H%s", i+1, row)
+		}
+	} else {
+		for i, row := range frame {
+			if i < len(u.lastFrame) && u.lastFrame[i] == row {
+				continue
+			}
+			fmt.Fprintf(&b, "\x1b[%d;1H%s", i+1, row)
+		}
+	}
+	b.WriteString("\x1b[?2026l")
+	_, _ = os.Stdout.WriteString(b.String())
+	u.lastFrame = append(u.lastFrame[:0], frame...)
+	u.lastFrameCols = cols
+	u.lastFrameRows = rows
+}
+
+// renderConfigEdit draws the setting/credential editor as a retained-screen
+// frame. The editor previously reused the line-mode prompt writer, which
+// corrupted the full-screen transcript and leaked raw prompt rows.
+func (u *UI) renderConfigEdit() {
+	edit := u.configEdit
+	if edit == nil {
+		u.render()
+		return
+	}
+	cols, rows := u.terminalSize()
+	if cols < 1 {
+		cols = 80
+	}
+	if rows < 1 {
+		rows = 24
+	}
+	layout := layoutPrompt(u.input, u.cursor, max(1, cols-2))
+	promptRows := len(layout.lines)
+	maxPromptRows := rows - 6
+	if maxPromptRows < 1 {
+		maxPromptRows = 1
+	}
+	if promptRows > maxPromptRows {
+		delta := promptRows - maxPromptRows
+		layout.lines = layout.lines[delta:]
+		layout.cursorRow -= delta
+		if layout.cursorRow < 0 {
+			layout.cursorRow = 0
+		}
+		promptRows = maxPromptRows
+	}
+	bodyRows := rows - 4 - promptRows
+	if bodyRows < 0 {
+		bodyRows = 0
+	}
+
+	frame := make([]string, 0, rows)
+	addRow := func(text string) { frame = append(frame, padFrameRow(text, cols)) }
+	addRow(u.col.bold + "Edit " + clipCellsANSI(edit.label, max(0, cols-6)) + u.col.reset)
+	addRow(strings.Repeat("─", max(0, cols-1)))
+
+	hint := strings.TrimSpace(edit.hint)
+	if hint == "" {
+		hint = "Enter save · Shift+Enter newline · Esc cancel · Ctrl+V paste"
+	}
+	descLines := wrapText(hint, max(1, cols-2))
+	for i := 0; i < bodyRows; i++ {
+		if i < len(descLines) {
+			addRow(u.paint("dim", clipCellsANSI(descLines[i], cols)))
+		} else {
+			addRow("")
+		}
+	}
+	addRow(strings.Repeat("─", max(0, cols-1)))
+	addRow(u.paint("hint", clipCellsANSI("Enter save · Shift+Enter newline · Esc cancel · Ctrl+V paste", cols)))
+	for i, line := range layout.lines {
+		prefix := "  "
+		if i == 0 {
+			prefix = u.col.bold + u.col.cyan + "› " + u.col.reset
+		}
+		if edit.secret {
+			addRow(prefix + strings.Repeat("*", len([]rune(line))))
+		} else {
+			addRow(prefix + u.paintPromptLine(line))
+		}
+	}
+
+	u.flushFrame(frame, cols, rows, false)
+	startRow := rows - promptRows + 1
+	_, _ = fmt.Fprintf(os.Stdout, "\x1b[%d;%dH\x1b[?25h", startRow+layout.cursorRow, layout.cursorCol)
+}
+
 func (u *UI) renderPromptOnly(cols int) {
 	if u.lineMode {
 		u.renderLinePrompt()
 		return
 	}
 	rows := u.termRows
-	if rows < 12 {
-		rows = 12
+	if rows < 1 {
+		rows = 24
 	}
-	if cols < 40 {
-		cols = 40
+	if cols < 1 {
+		cols = 80
 	}
 
-	promptRows := u.promptRows(cols)
+	layout := layoutPrompt(u.promptDisplayInput(), u.cursor, cols)
+	promptRows := len(layout.lines)
+	maxPromptRows := rows - 2
+	if maxPromptRows < 1 {
+		maxPromptRows = 1
+	}
+	if promptRows > maxPromptRows {
+		delta := promptRows - maxPromptRows
+		layout.lines = layout.lines[delta:]
+		layout.cursorRow -= delta
+		if layout.cursorRow < 0 {
+			layout.cursorRow = 0
+		}
+		promptRows = maxPromptRows
+	}
 	completionRows := u.completionRows()
+	if maxCompletionRows := rows - 2 - promptRows; completionRows > maxCompletionRows {
+		completionRows = maxCompletionRows
+	}
+	if completionRows < 0 {
+		completionRows = 0
+	}
+	completionItems := completionRows - 1
+	if completionItems < 0 {
+		completionItems = 0
+	}
 	totalRows := promptRows + completionRows
 	if totalRows < 1 {
 		totalRows = 1
 	}
 	startRow := rows - totalRows + 1
 
-	var b strings.Builder
-	b.Grow(totalRows*max(1, cols/2) + 128)
-	b.WriteString("\x1b[?2026h")
-	b.WriteString(fmt.Sprintf("\x1b[%d;1H", startRow))
-	for i := 0; i < totalRows; i++ {
-		b.WriteString("\x1b[2K")
-		if i+1 < totalRows {
-			b.WriteString("\r\n")
+	// Overwrite the whole previous prompt area with padded rows. Erasing rows
+	// first made classic conhost flash on every keystroke.
+	painted := make([]string, totalRows)
+	for i, line := range layout.lines {
+		prefix := "  "
+		if i == 0 {
+			prefix = u.col.bold + u.col.cyan + "› " + u.col.reset
+		}
+		painted[i] = prefix + u.paintPromptLine(line)
+	}
+	if u.completionActive {
+		for i, row := range u.completionFrameRows("suggestions", cols, completionItems) {
+			if promptRows+i < len(painted) {
+				painted[promptRows+i] = row
+			}
 		}
 	}
-	b.WriteString(fmt.Sprintf("\x1b[%d;1H", startRow))
-	u.appendPrompt(&b, cols)
-	layout := layoutPrompt(u.promptDisplayInput(), u.cursor, cols)
-	b.WriteString(fmt.Sprintf("\x1b[%d;%dH", startRow+layout.cursorRow, layout.cursorCol))
+
+	var b strings.Builder
+	b.Grow((totalRows + 2) * (cols + 16))
+	b.WriteString("\x1b[?2026h\x1b[?25l")
+	// Cover every row from the prompt start to the bottom so a shorter prompt
+	// cannot leave stale rows behind, and never write past the last row.
+	writeRows := rows - startRow + 1
+	for i := 0; i < writeRows; i++ {
+		row := ""
+		if i < len(painted) {
+			row = painted[i]
+		}
+		fmt.Fprintf(&b, "\x1b[%d;1H%s", startRow+i, padFrameRow(row, cols))
+	}
+	fmt.Fprintf(&b, "\x1b[%d;%dH\x1b[?25h", startRow+layout.cursorRow, layout.cursorCol)
 	b.WriteString("\x1b[?2026l")
-	_, _ = os.Stdout.Write([]byte(b.String()))
+	_, _ = os.Stdout.WriteString(b.String())
 }
 
 func (u *UI) visualLines(cols int) []message {
@@ -6245,7 +6589,11 @@ func (u *UI) renderVisualMessage(kind, text string, cols int) []message {
 	wrapped := renderedMessageLines(kind, text, cols, u.col)
 	lines := make([]message, 0, len(wrapped))
 	for _, line := range wrapped {
-		lines = append(lines, message{kind: kind, text: line})
+		// Markdown highlighting emits its own SGR sequences, so wrapping has to
+		// count terminal cells and keep those sequences attached to their text.
+		for _, row := range wrapANSILine(line, cols) {
+			lines = append(lines, message{kind: kind, text: row})
+		}
 	}
 	return lines
 }
@@ -6259,9 +6607,10 @@ func (u *UI) completionRows() int {
 	if visible == 0 {
 		return 0
 	}
-	return 2 + visible
+	// One header row plus the visible items. The old extra row existed only
+	// because the popup ended with a newline, which scrolled the frame.
+	return 1 + visible
 }
-
 func (u *UI) scrollOutput(delta int) {
 	cols, rows := u.terminalSize()
 	if cols < 40 {
@@ -6295,7 +6644,7 @@ func (u *UI) visibleRows() int {
 	return max(1, body)
 }
 
-func (u *UI) appendPrompt(b *strings.Builder, cols int) {
+func (u *UI) appendPrompt(b *strings.Builder, cols, completionItems int) {
 	layout := layoutPrompt(u.promptDisplayInput(), u.cursor, cols)
 	b.WriteString(u.col.bold + u.col.cyan + "› " + u.col.reset)
 	for i, line := range layout.lines {
@@ -6306,32 +6655,66 @@ func (u *UI) appendPrompt(b *strings.Builder, cols int) {
 	}
 
 	if u.completionActive {
-		_, _ = u.appendCompletionSuggestions(b, "suggestions", cols)
+		_, _ = u.appendCompletionSuggestions(b, "suggestions", cols, completionItems, false)
 	}
 }
 
-func (u *UI) overlayFrame(cols int) string {
+// overlayRows returns the modal box as full-width physical rows plus its
+// 1-based start row. The retained-screen renderer splices these rows into the
+// frame, so opening or moving a menu is a normal row diff instead of a full
+// screen clear.
+func (u *UI) overlayRows(cols, rows int) ([]string, int) {
 	o := u.overlay
 	if o == nil {
-		return ""
+		return nil, 0
 	}
-
-	width := min(82, cols-4)
-	if width < 44 {
-		width = max(1, cols-2)
+	if cols < 8 {
+		cols = 8
+	}
+	if rows < 4 {
+		rows = 4
+	}
+	width := min(82, cols-2)
+	if width < 20 {
+		width = max(4, cols-2)
 	}
 	visibleItems := min(len(o.items), 12)
 	height := visibleItems + 5
-	startRow := max(3, (u.termRows-height)/2+1)
+	startRow := (rows-height)/2 + 1
+	if startRow < 1 {
+		startRow = 1
+	}
+	if maxStart := rows - height + 1; startRow > maxStart {
+		startRow = max(1, maxStart)
+	}
 	startCol := max(1, (cols-width)/2+1)
+	inner := width - 2
+	if inner < 1 {
+		inner = 1
+	}
 
-	var b strings.Builder
-	b.Grow((height + 2) * width)
-	b.WriteString(fmt.Sprintf("\x1b[%d;%dH", startRow, startCol))
-	b.WriteString(u.col.bold + "┌" + strings.Repeat("─", width-2) + "┐" + u.col.reset)
-	b.WriteString(fmt.Sprintf("\x1b[%d;%dH", startRow+1, startCol))
-	title := " " + overlaySearchTitle(o) + " "
-	b.WriteString(u.col.bold + title + strings.Repeat("─", max(0, width-2-len([]rune(title)))) + "┐" + u.col.reset)
+	pad := func(text string) string {
+		clipped := clipCellsANSI(text, inner)
+		if gap := inner - ansiCellWidth(clipped); gap > 0 {
+			return clipped + strings.Repeat(" ", gap)
+		}
+		return clipped
+	}
+	fullRow := func(box string) string {
+		gapLeft := startCol - 1
+		gapRight := cols - 1 - (gapLeft + width)
+		if gapRight < 0 {
+			gapRight = 0
+		}
+		return strings.Repeat(" ", gapLeft) + box + strings.Repeat(" ", gapRight)
+	}
+	boxRow := func(left, body, right, style string) string {
+		return fullRow(style + left + pad(body) + right + u.col.reset)
+	}
+
+	out := make([]string, 0, height+1)
+	out = append(out, fullRow(u.col.bold+"┌"+strings.Repeat("─", inner)+"┐"+u.col.reset))
+	out = append(out, boxRow("│", " "+overlaySearchTitle(o), "│", u.col.bold))
 
 	start := o.index - 5
 	if start < 0 {
@@ -6342,9 +6725,8 @@ func (u *UI) overlayFrame(cols int) string {
 	}
 	for i := 0; i < visibleItems; i++ {
 		idx := start + i
-		row := startRow + 2 + i
-		prefix, style := "  ", ""
-		if o.kind == "models" && idx < len(o.values) && o.values[idx] == u.agent.Model() {
+		prefix := "  "
+		if o.kind == "models" && u.agent != nil && idx < len(o.values) && o.values[idx] == u.agent.Model() {
 			prefix = "✓ "
 		}
 		if o.kind == "agents" && idx < len(o.values) && strings.EqualFold(o.values[idx], o.selected) {
@@ -6356,39 +6738,27 @@ func (u *UI) overlayFrame(cols int) string {
 			} else {
 				prefix = "› "
 			}
+		}
+		style := ""
+		if idx == o.index {
 			style = u.col.invert
 		}
-		b.WriteString(fmt.Sprintf("\x1b[%d;%dH\x1b[2K%s%s%s", row, startCol,
-			style, clipVisible(prefix+o.items[idx], width-2), u.col.reset))
+		out = append(out, boxRow("│", prefix+o.items[idx], "│", style))
 	}
 
-	descRow := startRow + 2 + visibleItems
-	if o.kind == "settings-category" && len(o.keys) > 0 {
-		description := ""
-		if o.index >= 0 && o.index < len(o.keys) {
-			for _, field := range config.Settings() {
-				if field.Key == o.keys[o.index] {
-					description = field.Description
-					break
-				}
+	description := ""
+	if o.kind == "settings-category" && len(o.keys) > 0 && o.index >= 0 && o.index < len(o.keys) {
+		for _, field := range config.Settings() {
+			if field.Key == o.keys[o.index] {
+				description = field.Description
+				break
 			}
 		}
-		b.WriteString(fmt.Sprintf("\x1b[%d;%dH\x1b[2K%s%s%s", descRow, startCol,
-			u.col.dim, clipVisible(description, width-2), u.col.reset))
-	} else {
-		b.WriteString(fmt.Sprintf("\x1b[%d;%dH\x1b[2K", descRow, startCol))
 	}
-
-	footerRow := descRow + 1
-	footer := overlaySearchFooter(o)
-	b.WriteString(fmt.Sprintf("\x1b[%d;%dH\x1b[2K%s%s%s", footerRow, startCol,
-		u.col.bold, clipVisible(footer, width-2), u.col.reset))
-
-	bottom := footerRow + 1
-	b.WriteString(fmt.Sprintf("\x1b[%d;%dH%s└%s┘%s",
-		bottom, startCol, u.col.bold, strings.Repeat("─", width-2), u.col.reset))
-
-	return b.String()
+	out = append(out, boxRow("│", description, "│", u.col.dim))
+	out = append(out, boxRow("│", overlaySearchFooter(o), "│", u.col.bold))
+	out = append(out, fullRow(u.col.bold+"└"+strings.Repeat("─", inner)+"┘"+u.col.reset))
+	return out, startRow
 }
 
 func settingDescription(index int) string {
@@ -6568,42 +6938,34 @@ func wrapText(s string, width int) []string {
 }
 
 func clipVisible(s string, width int) string {
-	if width <= 0 {
-		return ""
-	}
-	r := []rune(stripANSI(s))
-	if len(r) <= width {
-		return s
-	}
-	return string(r[:width])
+	return clipCellsANSI(s, width)
 }
 
 func visualLen(s string) int {
-	return len([]rune(stripANSI(s)))
+	return ansiCellWidth(s)
 }
 
 func stripANSI(s string) string {
-	for {
-		start := strings.Index(s, "\x1b[")
-		if start < 0 {
-			// Strip OSC sequences (BEL or ST terminated) so terminal title
-			// control never leaks into transcript text.
-			if osc := strings.Index(s, "\x1b]"); osc >= 0 {
-				if end := strings.IndexAny(s[osc:], "\x07\x1b"); end > 0 {
-					s = s[:osc] + s[osc+end+1:]
-					continue
-				}
-			}
-			return s
-		}
-		// Final bytes cover cursor/screen, mode, and VPA/CNL/CPL/CHA classes.
-		endRel := strings.IndexAny(s[start+2:], "ABCDEFGHJKSTdEFGhlfmnsu")
-		if endRel < 0 {
-			return s
-		}
-		end := start + 2 + endRel + 1
-		s = s[:start] + s[end:]
+	if !strings.Contains(s, "\x1b") {
+		return s
 	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		if s[i] == 0x1b {
+			if n := escapeSequenceAt(s, i); n > 0 {
+				i += n
+				continue
+			}
+			// Incomplete trailing escape: drop it rather than leaking a
+			// partial sequence into measured text.
+			i++
+			continue
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String()
 }
 
 func setMouseReporting(enabled bool) {
@@ -6982,6 +7344,11 @@ func readEscape(r terminalRuneReader) (string, error) {
 	case 'p', 'P':
 		return "ALT-P", nil
 	}
+	// Any other Alt+letter is a valid remappable hotkey (for example Alt+S).
+	// Returning ESC here silently dropped every binding outside the list above.
+	if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') {
+		return "ALT-" + strings.ToUpper(string(ch)), nil
+	}
 	if ch != '[' {
 		return "ESC", nil
 	}
@@ -7091,6 +7458,11 @@ func size() (int, int) {
 	}
 	rows, _ := strconv.Atoi(p[0])
 	cols, _ := strconv.Atoi(p[1])
+	// "stty size" can report 0x0 on a detached or closing terminal. Returning
+	// that makes every layout divide by a zero-size frame.
+	if cols < 1 || rows < 1 {
+		return 80, 24
+	}
 	return cols, rows
 }
 

@@ -2,8 +2,8 @@ package gemini
 
 import (
 	"context"
-	"errors"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -39,15 +39,15 @@ func (staticTokenSource) AccessToken(context.Context) (string, error) {
 
 func TestNormalizeModelPreservesExplicitIDs(t *testing.T) {
 	cases := map[string]string{
-		"":                            "gemini-3.8-flash-medium",
-		"gemini-3.8-flash":            "gemini-3.8-flash",
-		"gemini-3.7-flash":            "gemini-3.7-flash",
-		"gemini-3.6-flash":            "gemini-3.6-flash",
-		"gemini-3.1-pro":              "gemini-3.1-pro",
-		"gemini-3.7-flash-medium":     "gemini-3.7-flash-medium",
-		"gemini-3.7-flash-high":       "gemini-3.7-flash-high",
-		"claude-sonnet-4-6":           "claude-sonnet-4-6",
-		"custom-model-v2":             "custom-model-v2",
+		"":                        "gemini-3.8-flash-medium",
+		"gemini-3.8-flash":        "gemini-3.8-flash",
+		"gemini-3.7-flash":        "gemini-3.7-flash",
+		"gemini-3.6-flash":        "gemini-3.6-flash",
+		"gemini-3.1-pro":          "gemini-3.1-pro",
+		"gemini-3.7-flash-medium": "gemini-3.7-flash-medium",
+		"gemini-3.7-flash-high":   "gemini-3.7-flash-high",
+		"claude-sonnet-4-6":       "claude-sonnet-4-6",
+		"custom-model-v2":         "custom-model-v2",
 	}
 	for input, want := range cases {
 		if got := normalizeModel(input); got != want {
@@ -226,7 +226,7 @@ func TestGenerateAntigravityWebSearchUsesAdvertisedSearchModel(t *testing.T) {
 
 	content, err := client.GenerateAntigravityWebSearch(context.Background(), Request{
 		Contents: []Content{{Role: "user", Parts: []Part{{Text: "Search for AGY."}}}},
-		Tools: []map[string]any{{"googleSearch": map[string]any{}}},
+		Tools:    []map[string]any{{"googleSearch": map[string]any{}}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -273,7 +273,6 @@ func TestAntigravityEndpointDefaultsToDaily(t *testing.T) {
 		t.Fatalf("antigravityEndpoint() = %q, want %q", got, want)
 	}
 }
-
 
 func TestPrepareAntigravityRequestDropsPayloadlessParts(t *testing.T) {
 	req := Request{
@@ -506,7 +505,6 @@ func TestGeminiDeveloperAPIUsesExplicitKeyAndCatalogue(t *testing.T) {
 	}
 }
 
-
 const quotaExhaustedPayload = `{
   "error": {
     "code": 429,
@@ -628,7 +626,6 @@ func TestStructuredProviderErrorWithoutResetMetadataUsesRetryDelay(t *testing.T)
 	}
 }
 
-
 func TestGeminiDeveloperAPIStreamRequiresKeyInsteadOfFallingThroughToOAuth(t *testing.T) {
 	client, err := NewAPI("gemini-3.8-flash", "")
 	if err != nil {
@@ -641,7 +638,6 @@ func TestGeminiDeveloperAPIStreamRequiresKeyInsteadOfFallingThroughToOAuth(t *te
 		t.Fatalf("GenerateStream error = %v, want explicit Developer API key requirement", err)
 	}
 }
-
 
 func TestGenerateAntigravityPreservesCustomModelID(t *testing.T) {
 	t.Setenv("GEMINI_API_KEY", "")
@@ -682,31 +678,31 @@ func TestPrepareGeminiRequestStripsMCPHeaderExtensions(t *testing.T) {
 		"type": "object",
 		"properties": map[string]any{
 			"owner": map[string]any{
-				"type": "string",
-				"description": "Repository owner",
+				"type":         "string",
+				"description":  "Repository owner",
 				"x-mcp-header": "Owner",
 			},
 			"x-client-field": map[string]any{
-				"type": "string",
+				"type":        "string",
 				"description": "A legitimate argument whose name starts with x-",
 			},
 			"options": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"enabled": map[string]any{
-						"type": "boolean",
+						"type":         "boolean",
 						"x-mcp-header": "Enabled",
 					},
 				},
 			},
 		},
-		"required": []any{"owner"},
+		"required":        []any{"owner"},
 		"x-provider-note": "transport-only",
 	}
 	request := Request{
 		Tools: []map[string]any{{
 			"functionDeclarations": []FunctionDeclaration{{
-				Name: "search_repositories",
+				Name:       "search_repositories",
 				Parameters: originalSchema,
 			}},
 		}},
@@ -742,8 +738,6 @@ func TestPrepareGeminiRequestStripsMCPHeaderExtensions(t *testing.T) {
 		t.Fatal("preparing Gemini request mutated the original nested MCP schema")
 	}
 }
-
-
 
 func TestCleanGeminiSchemaNormalizesTypeUnions(t *testing.T) {
 	original := map[string]any{
@@ -800,10 +794,9 @@ func TestCleanGeminiSchemaNormalizesTypeUnions(t *testing.T) {
 	}
 }
 
-
 func TestGeminiDeveloperAPIEstimateInputTokensUsesSanitizedGenerateContentRequest(t *testing.T) {
 	var outer struct {
-		Model string `json:"model"`
+		Model                  string  `json:"model"`
 		GenerateContentRequest Request `json:"generateContentRequest"`
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -831,12 +824,12 @@ func TestGeminiDeveloperAPIEstimateInputTokensUsesSanitizedGenerateContentReques
 	request := Request{
 		SystemInstruction: Content{Parts: []Part{{Text: "Follow the project rules."}, {ThoughtSignature: "metadata-only"}}},
 		Contents: []Content{{
-			Role: "user",
+			Role:  "user",
 			Parts: []Part{{Text: "Inspect this repository."}, {ThoughtSignature: "signature-only"}, {}},
 		}},
 		Tools: []map[string]any{{
 			"functionDeclarations": []FunctionDeclaration{{
-				Name: "read_file",
+				Name:        "read_file",
 				Description: "Read a file",
 				Parameters: map[string]any{
 					"type": "object",

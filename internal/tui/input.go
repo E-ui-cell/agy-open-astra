@@ -134,7 +134,6 @@ func promptLineCellWidth(line string) int {
 	return column
 }
 
-
 // promptModelHintPadding reserves the final terminal column. Writing into the
 // last cell can trigger delayed autowrap on classic Windows consoles; the
 // prompt's row accounting then loses track of the real cursor and leaves

@@ -78,10 +78,10 @@ func TestResolveAPIKeyUsesOnlySelectedProviderEnvironment(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "shared-openai-key")
 	t.Setenv("AGY_LOCAL_API_KEY", "local-env-key")
 	t.Setenv("OPENROUTER_API_KEY", "openrouter-env-key")
-	 t.Setenv("AGY_OPENROUTER_API_KEY", "openrouter-prefixed-key")
+	t.Setenv("AGY_OPENROUTER_API_KEY", "openrouter-prefixed-key")
 	t.Setenv("AGY_GROQ_API_KEY", "groq-prefixed-key")
 
-	 t.Setenv("AGY_GOOGLE_API_KEY", "google-shared-env-key")
+	t.Setenv("AGY_GOOGLE_API_KEY", "google-shared-env-key")
 	t.Setenv("GROQ_API_KEY", "groq-shared-key")
 	t.Setenv("AGY_NVIDIA_API_KEY", "nvidia-prefixed-key")
 	t.Setenv("NVIDIA_API_KEY", "nvidia-shared-key")
@@ -89,16 +89,16 @@ func TestResolveAPIKeyUsesOnlySelectedProviderEnvironment(t *testing.T) {
 	store := &APIKeyStore{Path: filepath.Join(t.TempDir(), "missing.json")}
 
 	cases := map[string]string{
-		"gemini-api": "gemini-env-key",
-		"ai-studio": "ai-studio-env-key",
-		"gemini-live": "gemini-live-env-key",
-		"openai-api": "openai-env-key",
+		"gemini-api":        "gemini-env-key",
+		"ai-studio":         "ai-studio-env-key",
+		"gemini-live":       "gemini-live-env-key",
+		"openai-api":        "openai-env-key",
 		"openai-compatible": "local-env-key",
-		"openrouter": "openrouter-prefixed-key",
-		"groq": "groq-prefixed-key",
-		"nvidia": "nvidia-prefixed-key",
-		"gemini": "",
-		"openai": "",
+		"openrouter":        "openrouter-prefixed-key",
+		"groq":              "groq-prefixed-key",
+		"nvidia":            "nvidia-prefixed-key",
+		"gemini":            "",
+		"openai":            "",
 	}
 	for provider, want := range cases {
 		got, err := ResolveAPIKey(provider, store)
@@ -153,8 +153,6 @@ func TestGoogleAPIProvidersShareOneSavedKey(t *testing.T) {
 		}
 	}
 }
-
-
 
 func TestGoogleLegacyProviderKeysMigrateWhenTheyMatch(t *testing.T) {
 	for _, name := range []string{"AGY_GEMINI_API_KEY", "AGY_AI_STUDIO_API_KEY", "AGY_GEMINI_LIVE_API_KEY", "GEMINI_LIVE_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "AGY_GOOGLE_API_KEY"} {
@@ -243,7 +241,6 @@ func TestAPIKeyStoreStatusIdentifiesEnvironmentWithoutReturningValue(t *testing.
 		t.Fatalf("credential value leaked in status: %#v", status)
 	}
 }
-
 
 func TestGoogleProviderEnvironmentKeysAreSharedWithProviderSpecificPriority(t *testing.T) {
 	allNames := []string{

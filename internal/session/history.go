@@ -1,9 +1,6 @@
 package session
 
 import (
-	"bufio"
-	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 )
@@ -24,22 +21,22 @@ func RecentPrompts(limit int) ([]string, error) {
 
 	var prompts []string
 	for i := len(sessions) - 1; i >= 0; i-- {
-		f, err := os.Open(filepath.Clean(sessions[i].Path))
+		// Session files are gzip or zstd compressed by default. Reading them
+		// with a plain scanner returned no prompts at all, so cross-restart
+		// history was empty for every default session.
+		records, err := readSessionRecords(filepath.Clean(sessions[i].Path))
 		if err != nil {
 			continue
 		}
-
-		sc := bufio.NewScanner(f)
-		for sc.Scan() {
-			var m Message
-			if json.Unmarshal(sc.Bytes(), &m) == nil && m.Role == "user" {
-				prompt := strings.TrimSpace(m.Content)
-				if prompt != "" && (len(prompts) == 0 || prompts[len(prompts)-1] != prompt) {
-					prompts = append(prompts, prompt)
-				}
+		for _, m := range records {
+			if m.Role != "user" {
+				continue
+			}
+			prompt := strings.TrimSpace(m.Content)
+			if prompt != "" && (len(prompts) == 0 || prompts[len(prompts)-1] != prompt) {
+				prompts = append(prompts, prompt)
 			}
 		}
-		_ = f.Close()
 	}
 
 	if limit > 0 && len(prompts) > limit {

@@ -380,6 +380,9 @@ func (c *Client) generatePublic(ctx context.Context, req Request) (Content, erro
 	// Public Gemini API requests must not contain metadata-only or empty Part
 	// objects. These have no data oneof set and are rejected with INVALID_ARGUMENT.
 	req.SystemInstruction.Parts = validRequestParts(req.SystemInstruction.Parts)
+	// req.Contents shares its backing array with the caller. Copy it before
+	// replacing any Parts slice header, or the caller's request is mutated.
+	req.Contents = append([]Content(nil), req.Contents...)
 	for i := range req.Contents {
 		req.Contents[i].Parts = validRequestParts(req.Contents[i].Parts)
 	}
@@ -984,6 +987,9 @@ func prepareGeminiRequest(req Request) Request {
 		req.ToolConfig.IncludeServerSideToolInvocations = true
 	}
 	req.SystemInstruction.Parts = validRequestParts(req.SystemInstruction.Parts)
+	// req.Contents shares its backing array with the caller. Copy it before
+	// replacing any Parts slice header, or the caller's request is mutated.
+	req.Contents = append([]Content(nil), req.Contents...)
 	for i := range req.Contents {
 		req.Contents[i].Parts = validRequestParts(req.Contents[i].Parts)
 	}

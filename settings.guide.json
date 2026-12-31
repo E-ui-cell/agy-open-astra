@@ -60,7 +60,7 @@
 
   // Alternate screen buffer mode
   // Possible variants: "never", "always", "auto"
-  "altScreenMode": "never",
+  "altScreenMode": "auto",
 
   // System notifications enabled
   // Possible variants: true, false

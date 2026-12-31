@@ -14,7 +14,9 @@ const groundingFixture = `{"webSearchQueries":["Gemini 3 Google Search grounding
 
 func hasGoogleSearchTool(groups []map[string]any) bool {
 	for _, group := range groups {
-		if _, ok := group["googleSearch"]; ok { return true }
+		if _, ok := group["googleSearch"]; ok {
+			return true
+		}
 	}
 	return false
 }
@@ -25,23 +27,31 @@ func TestGeminiDeveloperAPIRequestAndGroundingMetadata(t *testing.T) {
 		if r.URL.Path != "/v1beta/models/gemini-3.1-flash-lite:generateContent" {
 			t.Errorf("request path = %q", r.URL.Path)
 		}
-		if err := json.NewDecoder(r.Body).Decode(&received); err != nil { t.Fatal(err) }
+		if err := json.NewDecoder(r.Body).Decode(&received); err != nil {
+			t.Fatal(err)
+		}
 		_, _ = io.WriteString(w, `{"candidates":[{"content":{"role":"model","parts":[{"text":"Grounded test answer"}]},"groundingMetadata":`+groundingFixture+`}]}`)
 	}))
 	defer server.Close()
 
 	client, err := NewAPI("gemini-3.1-flash-lite", "test-key")
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	client.Base, client.HTTP = server.URL, server.Client()
 	content, err := client.Generate(context.Background(), Request{
-		Contents: []Content{{Role:"user", Parts:[]Part{{Text:"Search for Gemini grounding."}}}},
+		Contents: []Content{{Role: "user", Parts: []Part{{Text: "Search for Gemini grounding."}}}},
 		Tools: []map[string]any{
 			{"googleSearch": map[string]any{}},
 			{"functionDeclarations": []FunctionDeclaration{{Name: "local_lookup", Description: "Local test function"}}},
 		},
 	})
-	if err != nil { t.Fatal(err) }
-	if !hasGoogleSearchTool(received.Tools) { t.Fatalf("Google Search tool missing from Developer API request: %#v", received.Tools) }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasGoogleSearchTool(received.Tools) {
+		t.Fatalf("Google Search tool missing from Developer API request: %#v", received.Tools)
+	}
 	if received.ToolConfig == nil || !received.ToolConfig.IncludeServerSideToolInvocations {
 		t.Fatalf("Developer API mixed-tool request missing includeServerSideToolInvocations: %#v", received.ToolConfig)
 	}
@@ -54,9 +64,13 @@ func TestGeminiDeveloperAPIRequestAndGroundingMetadata(t *testing.T) {
 }
 
 func TestAntigravityOAuthSearchOnlyRequestAndGroundingMetadata(t *testing.T) {
-	var received struct { Request Request `json:"request"` }
+	var received struct {
+		Request Request `json:"request"`
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := json.NewDecoder(r.Body).Decode(&received); err != nil { t.Fatal(err) }
+		if err := json.NewDecoder(r.Body).Decode(&received); err != nil {
+			t.Fatal(err)
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, "data: "+`{"response":{"candidates":[{"content":{"role":"model","parts":[{"text":"Grounded test answer"}]},"groundingMetadata":`+groundingFixture+`,"finishReason":"STOP"}]}}`+"\n\n")
 	}))
@@ -64,15 +78,19 @@ func TestAntigravityOAuthSearchOnlyRequestAndGroundingMetadata(t *testing.T) {
 	t.Setenv("CLOUD_CODE_URL", server.URL)
 
 	client, err := New("gemini-3.1-flash-lite", staticTokenSource{})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	client.caLoaded, client.caProject, client.HTTP = true, "test-consumer-project", server.Client()
 	content, err := client.Generate(context.Background(), Request{
-		Contents: []Content{{Role:"user", Parts:[]Part{{Text:"Search for Gemini grounding."}}}},
+		Contents: []Content{{Role: "user", Parts: []Part{{Text: "Search for Gemini grounding."}}}},
 		Tools: []map[string]any{
 			{"googleSearch": map[string]any{}},
 		},
 	})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !hasGoogleSearchTool(received.Request.Tools) {
 		t.Fatalf("Google Search tool missing from Antigravity OAuth request: %#v", received.Request.Tools)
 	}
@@ -156,25 +174,33 @@ func TestPrepareGeminiRequestEnablesServerSideInvocationFlagForBuiltInTools(t *t
 func TestGeminiStreamMergesGroundingMetadata(t *testing.T) {
 	var received Request
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := json.NewDecoder(r.Body).Decode(&received); err != nil { t.Fatal(err) }
+		if err := json.NewDecoder(r.Body).Decode(&received); err != nil {
+			t.Fatal(err)
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, "data: "+`{"candidates":[{"content":{"role":"model","parts":[{"text":"Grounded test answer"}]},"groundingMetadata":`+groundingFixture+`,"finishReason":"STOP"}]}`+"\n\n")
 	}))
 	defer server.Close()
 
 	client, err := NewAPI("gemini-3.1-flash-lite", "test-key")
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	client.Base, client.HTTP = server.URL, server.Client()
 	var streamed strings.Builder
 	content, err := client.GenerateStream(context.Background(), Request{
-		Contents: []Content{{Role:"user", Parts:[]Part{{Text:"Search."}}}},
+		Contents: []Content{{Role: "user", Parts: []Part{{Text: "Search."}}}},
 		Tools: []map[string]any{
 			{"googleSearch": map[string]any{}},
 			{"functionDeclarations": []FunctionDeclaration{{Name: "local_lookup", Description: "Local test function"}}},
 		},
 	}, func(value string) { streamed.WriteString(value) })
-	if err != nil { t.Fatal(err) }
-	if !hasGoogleSearchTool(received.Tools) { t.Fatal("stream request omitted native Google Search tool") }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasGoogleSearchTool(received.Tools) {
+		t.Fatal("stream request omitted native Google Search tool")
+	}
 	if received.ToolConfig == nil || !received.ToolConfig.IncludeServerSideToolInvocations {
 		t.Fatalf("stream mixed-tool request missing includeServerSideToolInvocations: %#v", received.ToolConfig)
 	}
@@ -189,19 +215,18 @@ func TestGeminiStreamMergesGroundingMetadata(t *testing.T) {
 func TestMergeGroundingMetadataDeduplicatesSSEChunks(t *testing.T) {
 	first := &GroundingMetadata{
 		WebSearchQueries: []string{"one"},
-		GroundingChunks: []GroundingChunk{{Web:&GroundingWeb{URI:"https://one.example",Title:"One"}}},
+		GroundingChunks:  []GroundingChunk{{Web: &GroundingWeb{URI: "https://one.example", Title: "One"}}},
 	}
 	second := &GroundingMetadata{
-		WebSearchQueries: []string{"one","two"},
-		GroundingChunks: []GroundingChunk{{Web:&GroundingWeb{URI:"https://one.example",Title:"One"}},{Web:&GroundingWeb{URI:"https://two.example",Title:"Two"}}},
-		SearchEntryPoint:&SearchEntryPoint{RenderedContent:"<div>Search</div>"},
+		WebSearchQueries: []string{"one", "two"},
+		GroundingChunks:  []GroundingChunk{{Web: &GroundingWeb{URI: "https://one.example", Title: "One"}}, {Web: &GroundingWeb{URI: "https://two.example", Title: "Two"}}},
+		SearchEntryPoint: &SearchEntryPoint{RenderedContent: "<div>Search</div>"},
 	}
 	MergeGroundingMetadata(&first, second)
-	if len(first.WebSearchQueries)!=2 || len(first.GroundingChunks)!=2 || first.SearchEntryPoint==nil {
+	if len(first.WebSearchQueries) != 2 || len(first.GroundingChunks) != 2 || first.SearchEntryPoint == nil {
 		t.Fatalf("merged grounding metadata = %#v", first)
 	}
 }
-
 
 func TestMergeGroundingMetadataRemapsIncrementalChunkIndexes(t *testing.T) {
 	first := &GroundingMetadata{
@@ -210,7 +235,7 @@ func TestMergeGroundingMetadataRemapsIncrementalChunkIndexes(t *testing.T) {
 	second := &GroundingMetadata{
 		GroundingChunks: []GroundingChunk{{Web: &GroundingWeb{URI: "https://two.example", Title: "Two"}}},
 		GroundingSupports: []GroundingSupport{{
-			Segment: GroundingSegment{StartIndex: 10, EndIndex: 20, Text: "Second claim"},
+			Segment:               GroundingSegment{StartIndex: 10, EndIndex: 20, Text: "Second claim"},
 			GroundingChunkIndices: []int{0},
 		}},
 	}

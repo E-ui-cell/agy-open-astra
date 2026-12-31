@@ -31,7 +31,7 @@ func TestStreamThoughtOutputToggle(t *testing.T) {
 			client.HTTP = server.Client()
 			var streamed strings.Builder
 			content, err := client.GenerateStream(context.Background(), Request{
-				Contents: []Content{{Role: "user", Parts: []Part{{Text: "hello"}}}},
+				Contents:         []Content{{Role: "user", Parts: []Part{{Text: "hello"}}}},
 				GenerationConfig: map[string]any{"thinkingConfig": map[string]any{"includeThoughts": enabled}},
 			}, func(value string) { streamed.WriteString(value) })
 			if err != nil {
@@ -74,7 +74,7 @@ func TestAntigravityThoughtOutputFlagIsSentForOAuthRequests(t *testing.T) {
 			client.caProject = "test-project"
 			client.HTTP = server.Client()
 			_, err = client.Generate(context.Background(), Request{
-				Contents: []Content{{Role: "user", Parts: []Part{{Text: "hello"}}}},
+				Contents:         []Content{{Role: "user", Parts: []Part{{Text: "hello"}}}},
 				GenerationConfig: map[string]any{"thinkingConfig": map[string]any{"includeThoughts": enabled}},
 			})
 			if err != nil {
@@ -112,7 +112,6 @@ func TestGemini503ParsesRetryInfoWithoutClamping(t *testing.T) {
 		t.Fatalf("RetryAfter = %s, want 58s", err.RetryAfter)
 	}
 }
-
 
 func TestGeminiStreamAcceptsTextWithoutFinishReason(t *testing.T) {
 	calls := 0

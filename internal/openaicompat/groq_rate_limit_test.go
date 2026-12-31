@@ -59,7 +59,7 @@ func TestGroqQuotaLimiterEnforcesSeparateInputOutputAndCombinedTPM(t *testing.T)
 func TestGroqQuotaLimiterEnforcesDailyRequestAndTokenWindows(t *testing.T) {
 	t.Run("RPD", func(t *testing.T) {
 		limiter := &GroqQuotaLimiter{
-			limits: GroqQuotaLimits{RPD: 1},
+			limits:  GroqQuotaLimits{RPD: 1},
 			changed: make(chan struct{}),
 			entries: []*groqQuotaEntry{{at: time.Now().Add(-groqQuotaDay + 35*time.Millisecond), active: true}},
 		}
@@ -75,7 +75,7 @@ func TestGroqQuotaLimiterEnforcesDailyRequestAndTokenWindows(t *testing.T) {
 	})
 	t.Run("TPD", func(t *testing.T) {
 		limiter := &GroqQuotaLimiter{
-			limits: GroqQuotaLimits{TPD: 10},
+			limits:  GroqQuotaLimits{TPD: 10},
 			changed: make(chan struct{}),
 			entries: []*groqQuotaEntry{{at: time.Now().Add(-groqQuotaDay + 35*time.Millisecond), input: 10, active: true}},
 		}
@@ -133,7 +133,7 @@ func TestGroqQuotaLimiterCountsConcurrentReservationsAtomically(t *testing.T) {
 
 func TestGroqQuotaLimiterSpacesRequestsAtConfiguredRPM(t *testing.T) {
 	limiter := &GroqQuotaLimiter{
-		limits: GroqQuotaLimits{RPM: 1},
+		limits:  GroqQuotaLimits{RPM: 1},
 		changed: make(chan struct{}),
 		entries: []*groqQuotaEntry{{at: time.Now().Add(-groqQuotaMinute + 40*time.Millisecond), active: true}},
 	}

@@ -1,12 +1,12 @@
 package server
 
 import (
-	"regexp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +17,6 @@ import (
 	"github.com/AmrUser-48/agy-open/internal/tools"
 	terminalui "github.com/AmrUser-48/agy-open/internal/tui"
 )
-
 
 func TestWebSettingsCatalogExposesValidatedSettingsWithoutSecrets(t *testing.T) {
 	cfg := config.Config{ModelProvider: "gemini", ApprovalMode: "ask"}
@@ -156,7 +155,7 @@ func TestWebThemeListIncludesSystemAndLightModes(t *testing.T) {
 
 func TestPlainChatAndApprovalPagesRequireNoJavaScript(t *testing.T) {
 	for name, page := range map[string]string{
-		"plain chat": plainUI,
+		"plain chat":     plainUI,
 		"plain approval": plainApprovalUI,
 	} {
 		if strings.Contains(strings.ToLower(page), "<script") {
@@ -184,17 +183,24 @@ func TestPlainChatAndApprovalPagesRequireNoJavaScript(t *testing.T) {
 
 func TestWebAppearanceValidation(t *testing.T) {
 	for _, color := range []string{"#000000", "#aBcD09", "#FFFFFF"} {
-		if !validWebHexColor(color) { t.Errorf("expected valid color %q", color) }
+		if !validWebHexColor(color) {
+			t.Errorf("expected valid color %q", color)
+		}
 	}
 	for _, color := range []string{"", "#fff", "000000", "#gggggg", "#00000000"} {
-		if validWebHexColor(color) { t.Errorf("expected invalid color %q", color) }
+		if validWebHexColor(color) {
+			t.Errorf("expected invalid color %q", color)
+		}
 	}
 	for _, font := range []string{"system", "sans", "mono", "terminus"} {
-		if !validWebFont(font) { t.Errorf("expected valid web font %q", font) }
+		if !validWebFont(font) {
+			t.Errorf("expected valid web font %q", font)
+		}
 	}
-	if validWebFont("comic-sans") { t.Fatal("unsupported web font was accepted") }
+	if validWebFont("comic-sans") {
+		t.Fatal("unsupported web font was accepted")
+	}
 }
-
 
 func TestInteractiveWebUIExposesTerminalSandboxAndLifecycleApproval(t *testing.T) {
 	for _, required := range []string{
@@ -207,7 +213,6 @@ func TestInteractiveWebUIExposesTerminalSandboxAndLifecycleApproval(t *testing.T
 		}
 	}
 }
-
 
 func TestSameOriginRequest(t *testing.T) {
 	tests := []struct {
@@ -255,13 +260,11 @@ func TestInteractiveWebUIExposesPermissionPoliciesAndResponseApprovals(t *testin
 	}
 }
 
-
 func TestInteractiveWebUIAllowsUnlimitedTurns(t *testing.T) {
 	if !strings.Contains(htmlUI, `id="max-turns-input" min="0" max="500"`) {
 		t.Fatal("Web UI must allow maxTurns=0")
 	}
 }
-
 
 func TestWebUIRestoresToolActivityAndConfigNavigation(t *testing.T) {
 	for _, required := range []string{
@@ -284,7 +287,6 @@ func TestWebUIRestoresToolActivityAndConfigNavigation(t *testing.T) {
 	}
 }
 
-
 func TestPlainChatRendersStructuredToolHistory(t *testing.T) {
 	for _, required := range []string{
 		`eq .Kind "tool_call"`,
@@ -299,7 +301,6 @@ func TestPlainChatRendersStructuredToolHistory(t *testing.T) {
 		}
 	}
 }
-
 
 func TestLiveToolActivityStreamsExactShellCommand(t *testing.T) {
 	for _, required := range []string{
@@ -332,7 +333,7 @@ func TestLiveToolActivityStreamsExactShellCommand(t *testing.T) {
 
 func TestPendingApprovalResponseExposesOnlyValidReusableChoices(t *testing.T) {
 	cases := []struct {
-		action, target string
+		action, target    string
 		oneTime, reusable bool
 	}{
 		{"shell", "git status --short", false, true},
@@ -359,7 +360,6 @@ func TestPendingApprovalResponseExposesOnlyValidReusableChoices(t *testing.T) {
 	}
 }
 
-
 func TestWebStreamPreservesExactShellCommand(t *testing.T) {
 	command := "make -C /work/linux oldconfig"
 	mapped := streamToolCommand("shell", "", command)
@@ -368,17 +368,17 @@ func TestWebStreamPreservesExactShellCommand(t *testing.T) {
 	}
 	payload, err := json.Marshal(StreamEvent{
 		ToolPhase: "tool_end",
-		Tool: "shell",
-		Target: command,
-		Command: mapped,
-		Output: "HOSTCC scripts/kconfig/conf.o",
+		Tool:      "shell",
+		Target:    command,
+		Command:   mapped,
+		Output:    "HOSTCC scripts/kconfig/conf.o",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var decoded struct {
 		Command string `json:"command"`
-		Output string `json:"output"`
+		Output  string `json:"output"`
 	}
 	if err := json.Unmarshal(payload, &decoded); err != nil {
 		t.Fatal(err)
@@ -393,8 +393,8 @@ func TestWebStreamPreservesExactShellCommand(t *testing.T) {
 
 func TestEveryWebInterfaceRendersShellCommands(t *testing.T) {
 	for name, source := range map[string]string{
-		"interactive": htmlUI,
-		"plain": plainUI,
+		"interactive":    htmlUI,
+		"plain":          plainUI,
 		"plain approval": plainApprovalUI,
 	} {
 		if name == "plain approval" {
@@ -418,7 +418,6 @@ func TestEveryWebInterfaceRendersShellCommands(t *testing.T) {
 	}
 }
 
-
 func TestWebStreamRecoversShellCommandFromCorrelatedEvents(t *testing.T) {
 	cache := &streamCommandCache{}
 	command := "make -C /work/linux oldconfig"
@@ -434,17 +433,16 @@ func TestWebStreamRecoversShellCommandFromCorrelatedEvents(t *testing.T) {
 	}
 }
 
-
 func TestModelStreamErrorPreservesQuotaMetadata(t *testing.T) {
 	resetAt := time.Now().UTC().Add(48 * time.Hour).Truncate(time.Second)
 	providerErr := &gemini.HTTPError{
-		StatusCode: http.StatusTooManyRequests,
-		Status: "429 Too Many Requests",
-		QuotaExhausted: true,
-		QuotaReason: "QUOTA_EXHAUSTED",
-		QuotaModel: "gemini-3.1-flash-image",
-		QuotaMessage: "You have exhausted your capacity on this model.",
-		QuotaResetAt: resetAt,
+		StatusCode:      http.StatusTooManyRequests,
+		Status:          "429 Too Many Requests",
+		QuotaExhausted:  true,
+		QuotaReason:     "QUOTA_EXHAUSTED",
+		QuotaModel:      "gemini-3.1-flash-image",
+		QuotaMessage:    "You have exhausted your capacity on this model.",
+		QuotaResetAt:    resetAt,
 		QuotaResetDelay: 48 * time.Hour,
 	}
 	event := modelStreamError(providerErr)
@@ -500,7 +498,6 @@ func TestInteractiveWebUIHasLiveQuotaResetPresentation(t *testing.T) {
 	}
 }
 
-
 func TestWebCommandCorrelationIsScopedToWorker(t *testing.T) {
 	cache := &streamCommandCache{}
 	const sharedCallID = "call_1"
@@ -535,7 +532,6 @@ func TestWebWorkerActivityKeysDoNotCollideOnCallID(t *testing.T) {
 		}
 	}
 }
-
 
 func TestAllWebUIsKeepShellCommandAttachedToOutput(t *testing.T) {
 	for _, required := range []string{
@@ -625,5 +621,43 @@ func TestConfigurationMarkupHasUniqueIDsAndOrganizedControls(t *testing.T) {
 	if strings.Contains(htmlUI, `id="scheduler-settings"`) ||
 		strings.Contains(htmlUI, "/api/tasks") {
 		t.Fatal("scheduled task management must be exposed only through the TUI")
+	}
+}
+
+// Sidebar setting saves must go through one shared helper with visible
+// pending/success/error state, and settings-load failures must surface in the
+// same status area instead of being swallowed (review F-07).
+func TestWebSidebarSettingsSavesShareErrorHandler(t *testing.T) {
+	required := []string{
+		`id="sidebar-setting-status"`,
+		`role="status"`,
+		"async function saveSetting(payload, label)",
+		"Could not load settings: ",
+	}
+	for _, fragment := range required {
+		if !strings.Contains(htmlUI, fragment) {
+			t.Errorf("web settings UI is missing %q", fragment)
+		}
+	}
+	if got := strings.Count(htmlUI, "saveSetting("); got < 18 {
+		t.Errorf("sidebar controls post through the shared helper only %d times (definition + call sites); want at least 18", got)
+	}
+	if strings.Contains(htmlUI, "window.alert(") {
+		t.Error("settings saves still use window.alert instead of the shared status area")
+	}
+	start := strings.Index(htmlUI, "async function loadSettings(reloadChat)")
+	if start < 0 {
+		t.Fatal("loadSettings function not found in web UI")
+	}
+	end := strings.Index(htmlUI[start:], "\n        }")
+	if end < 0 {
+		t.Fatal("loadSettings function end not found in web UI")
+	}
+	body := htmlUI[start : start+end]
+	if strings.Contains(body, "catch (e) {}") {
+		t.Error("loadSettings still swallows errors; failures must surface in the sidebar status area")
+	}
+	if !strings.Contains(body, "Could not load settings") {
+		t.Error("loadSettings does not report load failures to the user")
 	}
 }

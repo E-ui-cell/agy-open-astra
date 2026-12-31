@@ -38,16 +38,17 @@ func TestFullscreenOverlayRendersMenuFooterOnlyOnce(t *testing.T) {
 	footer := "j/k move · Enter select · Esc back"
 	u := &UI{
 		overlay: &overlay{
-			title: "Roles",
-			items: []string{"coder", "researcher"},
+			title:  "Roles",
+			items:  []string{"coder", "researcher"},
 			values: []string{"coder", "researcher"},
-			kind: "agents",
+			kind:   "agents",
 			footer: footer,
 		},
-		col: colors{dim: "[dim]", bold: "[bold]", invert: "[invert]", reset: "[reset]"},
+		col:      colors{dim: "[dim]", bold: "[bold]", invert: "[invert]", reset: "[reset]"},
 		termRows: 24,
 	}
-	frame := u.overlayFrame(80)
+	rows, _ := u.overlayRows(80, 24)
+	frame := strings.Join(rows, "\n")
 	if got := strings.Count(frame, footer); got != 1 {
 		t.Fatalf("overlay footer appears %d times, want once: %q", got, frame)
 	}
@@ -55,11 +56,11 @@ func TestFullscreenOverlayRendersMenuFooterOnlyOnce(t *testing.T) {
 
 func TestLineModeAlwaysKeepsPrimaryTerminalScreen(t *testing.T) {
 	tests := []struct {
-		name string
+		name     string
 		lineMode bool
-		mode string
-		term string
-		want bool
+		mode     string
+		term     string
+		want     bool
 	}{
 		{name: "line mode ignores always", lineMode: true, mode: "always", term: "xterm-256color", want: false},
 		{name: "line mode ignores auto", lineMode: true, mode: "auto", term: "xterm-256color", want: false},
@@ -132,7 +133,6 @@ func TestTokyoNightUsesConfiguredPalette(t *testing.T) {
 	}
 }
 
-
 func TestAuthLabelShowsEnvironmentRefreshToken(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -148,7 +148,7 @@ func TestAuthLabelShowsEnvironmentRefreshToken(t *testing.T) {
 func TestTerminalModeSelectionKeepsSupportedTTYsInRetainedMode(t *testing.T) {
 	tests := []struct {
 		goos, term string
-		wantLine bool
+		wantLine   bool
 	}{
 		{goos: "linux", term: "xterm-256color", wantLine: false},
 		{goos: "linux", term: "dumb", wantLine: true},
@@ -182,6 +182,7 @@ func TestFoldedDetailsKeepSummaryAndCanExpand(t *testing.T) {
 	if len(user) == 0 || !strings.HasPrefix(user[0].text, "› ") {
 		t.Fatalf("rendered user message = %#v, want consistent user marker", user)
 	}
+	ui.detailsFolded = true
 	ui.lines = []message{{kind: "tool-output", text: "line one\nline two"}}
 	if got := ui.visualLines(80); len(got) != 1 {
 		t.Fatalf("folded visual lines = %#v, want one row", got)
@@ -189,5 +190,51 @@ func TestFoldedDetailsKeepSummaryAndCanExpand(t *testing.T) {
 	ui.detailsFolded = false
 	if got := ui.visualLines(80); len(got) < 2 {
 		t.Fatalf("expanded visual lines = %#v, want both original rows", got)
+	}
+}
+
+// Rendering must stay nil-agent safe: the UI can render event-driven frames
+// before an agent is attached (embedded UIs, tests). Regression guard for the
+// panic that used to come from the header's WorkspaceRoot call.
+func TestRenderWithoutAgentDoesNotPanic(t *testing.T) {
+	u := &UI{termCols: 80, termRows: 24}
+	u.handleEvent(uiEvent{kind: "tool_end", tool: "read_file", output: "data", ok: true})
+	if !u.working && u.showStatus {
+		// Force the working-status branch through the nil-agent path too.
+		u.working, u.showStatus = true, true
+		if detail := u.workingStatusDetail(); strings.Contains(detail, "model ") {
+			t.Fatalf("nil-agent working status invented model detail: %q", detail)
+		}
+	}
+	if got := u.workspaceHeader(); got != "" {
+		t.Fatalf("nil-agent workspace header = %q, want empty", got)
+	}
+}
+
+// The line-mode prompt redraw must be one buffered write: erase sequence and
+// new frame are composed together (never separate partial writes), and the
+// erase sequence must still clear every previously occupied row.
+func TestErasePromptSequenceClearsAllRenderedRows(t *testing.T) {
+	for _, rows := range []int{0, 1, 3} {
+		u := &UI{
+			promptRowsRendered: rows,
+			promptCursorRow:    0,
+			promptCursorLine:   0,
+			promptCursorColumn: 0,
+			promptLineWidths:   make([]int, rows),
+		}
+		var b strings.Builder
+		u.erasePromptSequenceLocked(&b)
+		seq := b.String()
+		if seq == "" {
+			t.Fatalf("rows=%d: erase sequence is empty", rows)
+		}
+		clears := strings.Count(seq, "\x1b[2K")
+		if clears != max(1, rows) {
+			t.Errorf("rows=%d: erase sequence cleared %d lines, want %d (seq=%q)", rows, clears, max(1, rows), seq)
+		}
+		if u.promptRowsRendered != 0 || u.promptLineWidths != nil {
+			t.Errorf("rows=%d: erase sequence did not reset tracked state", rows)
+		}
 	}
 }

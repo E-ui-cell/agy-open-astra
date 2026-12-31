@@ -33,7 +33,7 @@ func TestOpenAICompatSerializesInlineImagesAsDataURLParts(t *testing.T) {
 	}
 	multimodal, ok := messages[0].Content.([]map[string]any)
 	if !ok {
-		t.Fatalf("multimodal content type %T", messages[1].Content)
+		t.Fatalf("multimodal content type %T", messages[0].Content)
 	}
 	if len(multimodal) != 2 {
 		t.Fatalf("content parts = %#v", multimodal)

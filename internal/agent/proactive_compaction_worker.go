@@ -65,8 +65,8 @@ func (a *Agent) startProactiveCompactionWorker(
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	worker := &proactiveCompactionWorker{
-		cancel: cancel,
-		done: make(chan struct{}),
+		cancel:    cancel,
+		done:      make(chan struct{}),
 		candidate: candidate,
 	}
 	a.proactiveWorker = worker
@@ -136,9 +136,9 @@ func (a *Agent) takeProactiveCompactionWorkerResult(
 	}
 	result := proactiveCompactionResult{
 		Candidate: worker.candidate,
-		Summary: worker.outcome.Summary,
-		Usage: worker.outcome.Usage.Clone(),
-		Err: worker.outcome.Err,
+		Summary:   worker.outcome.Summary,
+		Usage:     worker.outcome.Usage.Clone(),
+		Err:       worker.outcome.Err,
 	}
 	a.proactiveWorker = nil
 	worker.cancel()
@@ -181,7 +181,6 @@ func (a *Agent) proactiveCompactionWorkerPending() bool {
 	defer a.proactiveMu.Unlock()
 	return a.proactiveWorker != nil
 }
-
 
 // setProactiveCompactionCooldown suppresses repeated summary attempts after a
 // failed or stale result without affecting the synchronous safety fallback.

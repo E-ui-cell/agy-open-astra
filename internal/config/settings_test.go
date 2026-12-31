@@ -108,16 +108,16 @@ func TestSessionCompressionOptionsNormalizeLegacyLZO(t *testing.T) {
 func TestProviderModelFiltersPersistIndependently(t *testing.T) {
 	cfg := defaults()
 	for provider, filter := range map[string]string{
-		"gemini": "gemini-3.8",
-		"gemini-api": "gemini-3.8",
-		"ai-studio": "gemini-3.8",
-		"gemini-live": "gemini-3.8-live",
-		"openai": "gpt-6",
-		"openai-api": "gpt-4.1",
+		"gemini":            "gemini-3.8",
+		"gemini-api":        "gemini-3.8",
+		"ai-studio":         "gemini-3.8",
+		"gemini-live":       "gemini-3.8-live",
+		"openai":            "gpt-6",
+		"openai-api":        "gpt-4.1",
 		"openai-compatible": "qwen",
-		"openrouter": "qwen 27b",
-		"groq": "qwen",
-		"nvidia": "nemotron",
+		"openrouter":        "qwen 27b",
+		"groq":              "qwen",
+		"nvidia":            "nemotron",
 	} {
 		key := "modelFilter:" + provider
 		if err := SetSetting(&cfg, key, filter); err != nil {
@@ -174,7 +174,7 @@ func TestProviderModelFilterValidation(t *testing.T) {
 func TestModelMatchesFilterUsesAllCaseInsensitiveTerms(t *testing.T) {
 	tests := []struct {
 		id, label, filter string
-		want bool
+		want              bool
 	}{
 		{"qwen/qwen3.8-27b", "Qwen 3.8 27B", "qwen 27b", true},
 		{"anthropic/claude-sonnet", "Claude Sonnet", "CLAUDE sonnet", true},
@@ -235,6 +235,12 @@ func TestSetSettingRoundTripsAllConfigValues(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read %s: %v", field.Key, err)
 		}
+		if field.Key == "credentials" {
+			if err := SetSetting(&cfg, field.Key, value); err == nil {
+				t.Error("credentials setting must reject direct writes")
+			}
+			continue
+		}
 		if err := SetSetting(&cfg, field.Key, value); err != nil {
 			t.Errorf("write %s=%q: %v", field.Key, value, err)
 		}
@@ -267,21 +273,56 @@ func TestSafetyThresholdCanBeEdited(t *testing.T) {
 	}
 }
 
+func TestSafetyThresholdAbsentEntryReadsAsAppDefault(t *testing.T) {
+	// A sparse stored config (explicit empty safetySettings) must still
+	// expose readable values for every catalog-advertised category.
+	cfg := Config{}
+	key := "safetySettings:HARM_CATEGORY_HARASSMENT"
+	got, err := SettingValue(cfg, key)
+	if err != nil {
+		t.Fatalf("SettingValue on sparse config: %v", err)
+	}
+	if got != "BLOCK_NONE" {
+		t.Fatalf("absent threshold = %q, want BLOCK_NONE", got)
+	}
+	if _, err := SettingValue(cfg, "safetySettings:HARM_CATEGORY_UNKNOWN"); err == nil {
+		t.Fatal("unknown safety category did not error")
+	}
+}
+
 func TestApprovalRulesSettingRoundTrip(t *testing.T) {
 	cfg := defaults()
 	want := []ApprovalRule{{Tool: "shell", CommandPrefix: "grep"}, {Tool: "shell", CommandPrefix: "git status"}}
 	data := "[\n  {\"tool\":\"shell\",\"commandPrefix\":\"grep\"},\n  {\"tool\":\"shell\",\"commandPrefix\":\"git status\"}\n]"
-	if err := SetSetting(&cfg, "approvalRules", data); err != nil { t.Fatal(err) }
-	if len(cfg.ApprovalRules) != len(want) { t.Fatalf("got %d rules, want %d", len(cfg.ApprovalRules), len(want)) }
-	for i := range want { if cfg.ApprovalRules[i] != want[i] { t.Errorf("rule %d = %#v, want %#v", i, cfg.ApprovalRules[i], want[i]) } }
-	value, err := SettingValue(cfg, "approvalRules"); if err != nil { t.Fatal(err) }
-	var got []ApprovalRule; if err := json.Unmarshal([]byte(value), &got); err != nil { t.Fatal(err) }
-	if len(got) != len(want) { t.Fatalf("round-trip produced %d rules, want %d", len(got), len(want)) }
+	if err := SetSetting(&cfg, "approvalRules", data); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.ApprovalRules) != len(want) {
+		t.Fatalf("got %d rules, want %d", len(cfg.ApprovalRules), len(want))
+	}
+	for i := range want {
+		if cfg.ApprovalRules[i] != want[i] {
+			t.Errorf("rule %d = %#v, want %#v", i, cfg.ApprovalRules[i], want[i])
+		}
+	}
+	value, err := SettingValue(cfg, "approvalRules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []ApprovalRule
+	if err := json.Unmarshal([]byte(value), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(want) {
+		t.Fatalf("round-trip produced %d rules, want %d", len(got), len(want))
+	}
 }
 
 func TestApprovalRulesRejectUnsupportedToolsAndEmptyPrefixes(t *testing.T) {
 	for _, input := range []string{"[{\"tool\":\"write_file\",\"commandPrefix\":\"grep\"}]", "[{\"tool\":\"shell\",\"commandPrefix\":\"  \"}]"} {
-		if err := SetSetting(&Config{}, "approvalRules", input); err == nil { t.Errorf("expected invalid approval rules to fail: %s", input) }
+		if err := SetSetting(&Config{}, "approvalRules", input); err == nil {
+			t.Errorf("expected invalid approval rules to fail: %s", input)
+		}
 	}
 }
 
@@ -353,11 +394,11 @@ func TestModelProviderSettingSwitchesModelDefaults(t *testing.T) {
 func TestNVIDIARateLimitSettingsAreEditableAndValidated(t *testing.T) {
 	cfg := defaults()
 	for key, want := range map[string]string{
-		"nvidiaRPM": "38",
-		"nvidiaTPM": "0",
+		"nvidiaRPM":             "38",
+		"nvidiaTPM":             "0",
 		"nvidiaMaxOutputTokens": "32768",
-		"nvidiaRetryOn429": "true",
-		"nvidiaMaxBackoff": "30",
+		"nvidiaRetryOn429":      "true",
+		"nvidiaMaxBackoff":      "30",
 	} {
 		got, err := SettingValue(cfg, key)
 		if err != nil || got != want {
@@ -365,11 +406,11 @@ func TestNVIDIARateLimitSettingsAreEditableAndValidated(t *testing.T) {
 		}
 	}
 	for key, value := range map[string]string{
-		"nvidiaRPM": "32",
-		"nvidiaTPM": "24000",
+		"nvidiaRPM":             "32",
+		"nvidiaTPM":             "24000",
 		"nvidiaMaxOutputTokens": "4096",
-		"nvidiaRetryOn429": "false",
-		"nvidiaMaxBackoff": "12",
+		"nvidiaRetryOn429":      "false",
+		"nvidiaMaxBackoff":      "12",
 	} {
 		if err := SetSetting(&cfg, key, value); err != nil {
 			t.Fatalf("SetSetting(%s=%s): %v", key, value, err)
@@ -398,7 +439,6 @@ func TestNVIDIARateLimitSettingsAreEditableAndValidated(t *testing.T) {
 		t.Errorf("disabling NVIDIA RPM = %d, err=%v", cfg.NVIDIARPM, err)
 	}
 }
-
 
 func TestGroqQuotaSettingsAreEditableValidatedAndPersisted(t *testing.T) {
 	cfg := defaults()
@@ -486,7 +526,6 @@ func TestReasoningEffortSettingAcceptsEveryAdvertisedOption(t *testing.T) {
 	}
 }
 
-
 func TestContextWindowSettingsAreExposedAndEditable(t *testing.T) {
 	cfg := defaults()
 	for _, key := range []string{"contextWindowTokens", "contextOutputReserveTokens", "contextSafetyHeadroomTokens"} {
@@ -524,21 +563,28 @@ func TestContextWindowSettingsAreExposedAndEditable(t *testing.T) {
 	}
 }
 
-
 func TestRemoteMCPGlobalSwitchIsVisibleAndEditable(t *testing.T) {
 	cfg := defaults()
 	value, err := SettingValue(cfg, "mcpEnabled")
-	if err != nil { t.Fatal(err) }
-	if value != "false" { t.Fatalf("MCP default = %q, want false", value) }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value != "false" {
+		t.Fatalf("MCP default = %q, want false", value)
+	}
 	found := false
 	for _, setting := range Settings() {
 		if setting.Key == "mcpEnabled" {
 			found = true
-			if setting.Kind != "bool" { t.Fatalf("MCP setting kind = %q, want bool", setting.Kind) }
+			if setting.Kind != "bool" {
+				t.Fatalf("MCP setting kind = %q, want bool", setting.Kind)
+			}
 			break
 		}
 	}
-	if !found { t.Fatal("mcpEnabled setting is missing") }
+	if !found {
+		t.Fatal("mcpEnabled setting is missing")
+	}
 	if err := SetSetting(&cfg, "mcpEnabled", "true"); err != nil || !cfg.MCPEnabled {
 		t.Fatalf("enable MCP=%t err=%v", cfg.MCPEnabled, err)
 	}
@@ -548,9 +594,10 @@ func TestRemoteMCPGlobalSwitchIsVisibleAndEditable(t *testing.T) {
 	if err := SetSetting(&cfg, "mcpEnabled", "false"); err != nil || cfg.MCPEnabled {
 		t.Fatalf("disable MCP=%t err=%v", cfg.MCPEnabled, err)
 	}
-	if err := SetSetting(&cfg, "mcpEnabled", "yes"); err == nil { t.Fatal("accepted invalid MCP boolean") }
+	if err := SetSetting(&cfg, "mcpEnabled", "yes"); err == nil {
+		t.Fatal("accepted invalid MCP boolean")
+	}
 }
-
 
 func TestStreamingModeSettingDefaultsAndPersists(t *testing.T) {
 	cfg := defaults()
@@ -604,13 +651,21 @@ func TestVerboseSettingsAreIndependentFromEachOtherAndReasoningEffort(t *testing
 		t.Fatalf("verbose defaults = tools:%t nvidia:%t gemini:%t", cfg.VerboseTools, cfg.VerboseNVIDIA, cfg.VerboseGemini)
 	}
 	cfg.Effort = "high"
-	if err := SetSetting(&cfg, "verboseTools", "false"); err != nil { t.Fatal(err) }
-	if err := SetSetting(&cfg, "verboseNVIDIA", "true"); err != nil { t.Fatal(err) }
+	if err := SetSetting(&cfg, "verboseTools", "false"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetSetting(&cfg, "verboseNVIDIA", "true"); err != nil {
+		t.Fatal(err)
+	}
 	if cfg.VerboseTools || !cfg.VerboseNVIDIA || cfg.VerboseGemini || cfg.Effort != "high" {
 		t.Fatalf("verboseTools/NVIDIA changed unrelated settings: %#v", cfg)
 	}
-	if err := SetSetting(&cfg, "verboseGemini", "true"); err != nil { t.Fatal(err) }
-	if err := SetSetting(&cfg, "verboseNVIDIA", "false"); err != nil { t.Fatal(err) }
+	if err := SetSetting(&cfg, "verboseGemini", "true"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetSetting(&cfg, "verboseNVIDIA", "false"); err != nil {
+		t.Fatal(err)
+	}
 	if cfg.VerboseTools || cfg.VerboseNVIDIA || !cfg.VerboseGemini || cfg.Effort != "high" {
 		t.Fatalf("Gemini/NVIDIA flags are coupled: %#v", cfg)
 	}
@@ -619,37 +674,70 @@ func TestVerboseSettingsAreIndependentFromEachOtherAndReasoningEffort(t *testing
 			t.Errorf("%s accepted an invalid boolean", key)
 		}
 		value, err := SettingValue(cfg, key)
-		if err != nil { t.Errorf("SettingValue(%s): %v", key, err) }
+		if err != nil {
+			t.Errorf("SettingValue(%s): %v", key, err)
+		}
 		encoded, err := json.Marshal(cfg)
-		if err != nil { t.Fatal(err) }
+		if err != nil {
+			t.Fatal(err)
+		}
 		var restored Config
-		if err := json.Unmarshal(encoded, &restored); err != nil { t.Fatal(err) }
-		if err != nil || value == "" { t.Fatalf("setting %s failed round trip: %q, %v", key, value, err) }
+		if err := json.Unmarshal(encoded, &restored); err != nil {
+			t.Fatal(err)
+		}
+		if err != nil || value == "" {
+			t.Fatalf("setting %s failed round trip: %q, %v", key, value, err)
+		}
 	}
 }
-
 
 func TestTemperatureSettingIsOptionalValidatedAndPersisted(t *testing.T) {
 	cfg := defaults()
-	if cfg.Temperature != nil { t.Fatalf("temperature default = %v, want unset", *cfg.Temperature) }
-	if got, err := SettingValue(cfg, "temperature"); err != nil || got != "default" { t.Fatalf("default temperature = %q, err=%v", got, err) }
+	if cfg.Temperature != nil {
+		t.Fatalf("temperature default = %v, want unset", *cfg.Temperature)
+	}
+	if got, err := SettingValue(cfg, "temperature"); err != nil || got != "default" {
+		t.Fatalf("default temperature = %q, err=%v", got, err)
+	}
 	for _, value := range []string{"0", "0.25", "1", "2"} {
-		if err := SetSetting(&cfg, "temperature", value); err != nil { t.Fatalf("SetSetting(%s): %v", value, err) }
+		if err := SetSetting(&cfg, "temperature", value); err != nil {
+			t.Fatalf("SetSetting(%s): %v", value, err)
+		}
 		got, err := SettingValue(cfg, "temperature")
-		if err != nil || got != value { t.Errorf("round trip = %q, %v; want %q", got, err, value) }
-		encoded, err := json.Marshal(cfg); if err != nil { t.Fatal(err) }
-		var restored Config; if err := json.Unmarshal(encoded, &restored); err != nil { t.Fatal(err) }
-		if restored.Temperature == nil || *restored.Temperature != *cfg.Temperature { t.Errorf("JSON temperature = %#v, want %#v", restored.Temperature, cfg.Temperature) }
+		if err != nil || got != value {
+			t.Errorf("round trip = %q, %v; want %q", got, err, value)
+		}
+		encoded, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var restored Config
+		if err := json.Unmarshal(encoded, &restored); err != nil {
+			t.Fatal(err)
+		}
+		if restored.Temperature == nil || *restored.Temperature != *cfg.Temperature {
+			t.Errorf("JSON temperature = %#v, want %#v", restored.Temperature, cfg.Temperature)
+		}
 	}
 	for _, value := range []string{"-0.01", "2.01", "NaN", "+Inf", "abc"} {
-		if err := SetSetting(&cfg, "temperature", value); err == nil { t.Errorf("accepted invalid temperature %q", value) }
+		if err := SetSetting(&cfg, "temperature", value); err == nil {
+			t.Errorf("accepted invalid temperature %q", value)
+		}
 	}
-	if err := SetSetting(&cfg, "temperature", "default"); err != nil { t.Fatal(err) }
-	if cfg.Temperature != nil { t.Fatalf("default reset left temperature set: %v", *cfg.Temperature) }
-	if err := ValidateTemperature(nil); err != nil { t.Fatalf("unset temperature rejected: %v", err) }
-	invalid := 2.1; if err := ValidateTemperature(&invalid); err == nil { t.Fatal("invalid persisted temperature passed validation") }
+	if err := SetSetting(&cfg, "temperature", "default"); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Temperature != nil {
+		t.Fatalf("default reset left temperature set: %v", *cfg.Temperature)
+	}
+	if err := ValidateTemperature(nil); err != nil {
+		t.Fatalf("unset temperature rejected: %v", err)
+	}
+	invalid := 2.1
+	if err := ValidateTemperature(&invalid); err == nil {
+		t.Fatal("invalid persisted temperature passed validation")
+	}
 }
-
 
 func TestPerModelSearchModesPersistIndependently(t *testing.T) {
 	cfg := defaults()
@@ -672,9 +760,13 @@ func TestPerModelSearchModesPersistIndependently(t *testing.T) {
 		t.Fatalf("3.5 search mode = %q, want tavily", got)
 	}
 	encoded, err := json.Marshal(cfg)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	var restored Config
-	if err := json.Unmarshal(encoded, &restored); err != nil { t.Fatal(err) }
+	if err := json.Unmarshal(encoded, &restored); err != nil {
+		t.Fatal(err)
+	}
 	if got := restored.ModelSearchMode("gemini", "gemini-3.1-flash-lite"); got != SearchModeGoogle {
 		t.Fatalf("restored 3.1 search mode = %q, want google", got)
 	}

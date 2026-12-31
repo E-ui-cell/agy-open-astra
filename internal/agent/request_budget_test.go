@@ -16,99 +16,99 @@ func TestEvaluateRequestBudget(t *testing.T) {
 		reason     string
 	}{
 		{
-			name: "exact count fits with no remaining capacity",
+			name:   "exact count fits with no remaining capacity",
 			window: 1000, output: 200, headroom: 50,
-			input: RequestTokenCount{Tokens: 750, Confidence: RequestTokenConfidenceExact, Source: "provider"},
+			input:  RequestTokenCount{Tokens: 750, Confidence: RequestTokenConfidenceExact, Source: "provider"},
 			status: RequestBudgetFits, confidence: RequestTokenConfidenceExact,
 			available: 750, remaining: 0,
 		},
 		{
-			name: "exact count exceeds capacity",
+			name:   "exact count exceeds capacity",
 			window: 1000, output: 200, headroom: 50,
-			input: RequestTokenCount{Tokens: 751, Confidence: RequestTokenConfidenceExact},
+			input:  RequestTokenCount{Tokens: 751, Confidence: RequestTokenConfidenceExact},
 			status: RequestBudgetOver, confidence: RequestTokenConfidenceExact,
 			available: 750, reason: "input tokens exceed the available request budget",
 		},
 		{
-			name: "approximate count remains explicitly approximate",
+			name:   "approximate count remains explicitly approximate",
 			window: 1000, output: 200, headroom: 50,
-			input: RequestTokenCount{Tokens: 650, Confidence: RequestTokenConfidenceApproximate, Source: "calibrated estimator"},
+			input:  RequestTokenCount{Tokens: 650, Confidence: RequestTokenConfidenceApproximate, Source: "calibrated estimator"},
 			status: RequestBudgetFits, confidence: RequestTokenConfidenceApproximate,
 			available: 750, remaining: 100,
 		},
 		{
-			name: "approximate count includes safety headroom",
+			name:   "approximate count includes safety headroom",
 			window: 1000, output: 200, headroom: 101,
-			input: RequestTokenCount{Tokens: 700, Confidence: RequestTokenConfidenceApproximate},
+			input:  RequestTokenCount{Tokens: 700, Confidence: RequestTokenConfidenceApproximate},
 			status: RequestBudgetOver, confidence: RequestTokenConfidenceApproximate,
 			available: 699, reason: "input tokens exceed the available request budget",
 		},
 		{
-			name: "unknown input count is not assumed to fit",
+			name:   "unknown input count is not assumed to fit",
 			window: 1000, output: 200, headroom: 50,
-			input: RequestTokenCount{Confidence: RequestTokenConfidenceUnknown},
+			input:  RequestTokenCount{Confidence: RequestTokenConfidenceUnknown},
 			status: RequestBudgetUnknown, confidence: RequestTokenConfidenceUnknown,
 			available: 750, reason: "input token count is unknown",
 		},
 		{
-			name: "zero context window means unknown",
-			input: RequestTokenCount{Tokens: 1, Confidence: RequestTokenConfidenceExact},
+			name:   "zero context window means unknown",
+			input:  RequestTokenCount{Tokens: 1, Confidence: RequestTokenConfidenceExact},
 			status: RequestBudgetUnknown, confidence: RequestTokenConfidenceExact,
 			reason: "context window is unknown",
 		},
 		{
-			name: "zero input fits zero remaining capacity",
+			name:   "zero input fits zero remaining capacity",
 			window: 1000, output: 500, headroom: 500,
-			input: RequestTokenCount{Tokens: 0, Confidence: RequestTokenConfidenceExact},
+			input:  RequestTokenCount{Tokens: 0, Confidence: RequestTokenConfidenceExact},
 			status: RequestBudgetFits, confidence: RequestTokenConfidenceExact,
 			available: 0, remaining: 0,
 		},
 		{
-			name: "negative input count is invalid",
+			name:   "negative input count is invalid",
 			window: 1000,
-			input: RequestTokenCount{Tokens: -1, Confidence: RequestTokenConfidenceExact},
+			input:  RequestTokenCount{Tokens: -1, Confidence: RequestTokenConfidenceExact},
 			status: RequestBudgetInvalid, confidence: RequestTokenConfidenceExact,
 			reason: "input token count cannot be negative",
 		},
 		{
-			name: "negative context window is invalid",
+			name:   "negative context window is invalid",
 			window: -1,
-			input: RequestTokenCount{Confidence: RequestTokenConfidenceUnknown},
+			input:  RequestTokenCount{Confidence: RequestTokenConfidenceUnknown},
 			status: RequestBudgetInvalid, confidence: RequestTokenConfidenceUnknown,
 			reason: "context window cannot be negative",
 		},
 		{
-			name: "negative output reserve is invalid",
+			name:   "negative output reserve is invalid",
 			window: 1000, output: -1,
-			input: RequestTokenCount{Confidence: RequestTokenConfidenceUnknown},
+			input:  RequestTokenCount{Confidence: RequestTokenConfidenceUnknown},
 			status: RequestBudgetInvalid, confidence: RequestTokenConfidenceUnknown,
 			reason: "output reserve cannot be negative",
 		},
 		{
-			name: "negative safety headroom is invalid",
+			name:   "negative safety headroom is invalid",
 			window: 1000, headroom: -1,
-			input: RequestTokenCount{Confidence: RequestTokenConfidenceUnknown},
+			input:  RequestTokenCount{Confidence: RequestTokenConfidenceUnknown},
 			status: RequestBudgetInvalid, confidence: RequestTokenConfidenceUnknown,
 			reason: "safety headroom cannot be negative",
 		},
 		{
-			name: "output reserve cannot consume whole window",
+			name:   "output reserve cannot consume whole window",
 			window: 1000, output: 1000,
-			input: RequestTokenCount{Tokens: 0, Confidence: RequestTokenConfidenceExact},
+			input:  RequestTokenCount{Tokens: 0, Confidence: RequestTokenConfidenceExact},
 			status: RequestBudgetInvalid, confidence: RequestTokenConfidenceExact,
 			reason: "output reserve must be smaller than the context window",
 		},
 		{
-			name: "safety headroom cannot exceed post-reserve capacity",
+			name:   "safety headroom cannot exceed post-reserve capacity",
 			window: 1000, output: 200, headroom: 801,
-			input: RequestTokenCount{Tokens: 0, Confidence: RequestTokenConfidenceExact},
+			input:  RequestTokenCount{Tokens: 0, Confidence: RequestTokenConfidenceExact},
 			status: RequestBudgetInvalid, confidence: RequestTokenConfidenceExact,
 			reason: "safety headroom exceeds the capacity left after output reserve",
 		},
 		{
-			name: "unrecognized confidence is invalid",
+			name:   "unrecognized confidence is invalid",
 			window: 1000,
-			input: RequestTokenCount{Tokens: 10, Confidence: "serialized-bytes"},
+			input:  RequestTokenCount{Tokens: 10, Confidence: "serialized-bytes"},
 			status: RequestBudgetInvalid, confidence: "serialized-bytes",
 			reason: "unsupported input token confidence",
 		},
@@ -136,7 +136,6 @@ func TestEvaluateRequestBudget(t *testing.T) {
 	}
 }
 
-
 func TestContextSafetyHeadroomAutomaticAndOverride(t *testing.T) {
 	tests := []struct {
 		name          string
@@ -161,7 +160,6 @@ func TestContextSafetyHeadroomAutomaticAndOverride(t *testing.T) {
 		})
 	}
 }
-
 
 func TestContextInputBudgetSharesReserveAndHeadroomCalculation(t *testing.T) {
 	tests := []struct {
@@ -190,68 +188,67 @@ func TestContextInputBudgetSharesReserveAndHeadroomCalculation(t *testing.T) {
 	}
 }
 
-
 func TestPlanRequestPreflightConfidencePolicy(t *testing.T) {
 	tests := []struct {
-		name               string
-		decision           RequestBudgetDecision
+		name                string
+		decision            RequestBudgetDecision
 		compactionAttempted bool
-		safeCut            bool
-		wantAction         RequestPreflightAction
-		wantWarning        bool
-		wantReason         string
+		safeCut             bool
+		wantAction          RequestPreflightAction
+		wantWarning         bool
+		wantReason          string
 	}{
 		{
-			name: "exact fit dispatches",
-			decision: RequestBudgetDecision{Status: RequestBudgetFits, Confidence: RequestTokenConfidenceExact},
+			name:       "exact fit dispatches",
+			decision:   RequestBudgetDecision{Status: RequestBudgetFits, Confidence: RequestTokenConfidenceExact},
 			wantAction: RequestPreflightDispatch,
 		},
 		{
-			name: "approximate fit warns and dispatches",
-			decision: RequestBudgetDecision{Status: RequestBudgetFits, Confidence: RequestTokenConfidenceApproximate},
+			name:       "approximate fit warns and dispatches",
+			decision:   RequestBudgetDecision{Status: RequestBudgetFits, Confidence: RequestTokenConfidenceApproximate},
 			wantAction: RequestPreflightWarnAndDispatch, wantWarning: true,
 		},
 		{
-			name: "exact over budget compacts at a safe cut",
+			name:     "exact over budget compacts at a safe cut",
 			decision: RequestBudgetDecision{Status: RequestBudgetOver, Confidence: RequestTokenConfidenceExact},
-			safeCut: true, wantAction: RequestPreflightCompact,
+			safeCut:  true, wantAction: RequestPreflightCompact,
 		},
 		{
-			name: "exact over budget rejects without a safe cut",
-			decision: RequestBudgetDecision{Status: RequestBudgetOver, Confidence: RequestTokenConfidenceExact, Reason: "over"},
+			name:       "exact over budget rejects without a safe cut",
+			decision:   RequestBudgetDecision{Status: RequestBudgetOver, Confidence: RequestTokenConfidenceExact, Reason: "over"},
 			wantAction: RequestPreflightReject,
 			wantReason: "exact input count exceeds budget and no safe compaction boundary is available",
 		},
 		{
-			name: "exact over budget rejects after one compaction",
-			decision: RequestBudgetDecision{Status: RequestBudgetOver, Confidence: RequestTokenConfidenceExact},
+			name:                "exact over budget rejects after one compaction",
+			decision:            RequestBudgetDecision{Status: RequestBudgetOver, Confidence: RequestTokenConfidenceExact},
 			compactionAttempted: true, safeCut: true, wantAction: RequestPreflightReject,
 			wantReason: "exact input count remains over budget after the allowed compaction attempt",
 		},
 		{
-			name: "approximate over budget compacts at a safe cut",
+			name:     "approximate over budget compacts at a safe cut",
 			decision: RequestBudgetDecision{Status: RequestBudgetOver, Confidence: RequestTokenConfidenceApproximate},
-			safeCut: true, wantAction: RequestPreflightCompact,
+			safeCut:  true, wantAction: RequestPreflightCompact,
 		},
 		{
-			name: "approximate over budget warns when no safe cut exists",
-			decision: RequestBudgetDecision{Status: RequestBudgetOver, Confidence: RequestTokenConfidenceApproximate},
+			name:       "approximate over budget warns when no safe cut exists",
+			decision:   RequestBudgetDecision{Status: RequestBudgetOver, Confidence: RequestTokenConfidenceApproximate},
 			wantAction: RequestPreflightWarnAndDispatch, wantWarning: true,
 		},
 		{
-			name: "approximate over budget warns after compaction",
-			decision: RequestBudgetDecision{Status: RequestBudgetOver, Confidence: RequestTokenConfidenceApproximate},
+			name:                "approximate over budget warns after compaction",
+			decision:            RequestBudgetDecision{Status: RequestBudgetOver, Confidence: RequestTokenConfidenceApproximate},
 			compactionAttempted: true, safeCut: true,
 			wantAction: RequestPreflightWarnAndDispatch, wantWarning: true,
 		},
 		{
-			name: "unknown count warns and dispatches",
-			decision: RequestBudgetDecision{Status: RequestBudgetUnknown, Confidence: RequestTokenConfidenceUnknown, Reason: "count endpoint unavailable"},
+			name:       "unknown count warns and dispatches",
+			decision:   RequestBudgetDecision{Status: RequestBudgetUnknown, Confidence: RequestTokenConfidenceUnknown, Reason: "count endpoint unavailable"},
 			wantAction: RequestPreflightWarnAndDispatch, wantWarning: true,
 		},
 		{
-			name: "invalid budget rejects",
-			decision: RequestBudgetDecision{Status: RequestBudgetInvalid, Confidence: RequestTokenConfidenceExact, Reason: "invalid reserve"},
+			name:       "invalid budget rejects",
+			decision:   RequestBudgetDecision{Status: RequestBudgetInvalid, Confidence: RequestTokenConfidenceExact, Reason: "invalid reserve"},
 			wantAction: RequestPreflightReject, wantReason: "invalid reserve",
 		},
 	}
@@ -276,7 +273,6 @@ func TestPlanRequestPreflightConfidencePolicy(t *testing.T) {
 		})
 	}
 }
-
 
 func TestPlanProactiveCompactionConfidenceAdjustedThresholds(t *testing.T) {
 	tests := []struct {
@@ -324,27 +320,27 @@ func TestPlanProactiveCompactionSkipsUnknownAndInvalidBudgets(t *testing.T) {
 		decision RequestBudgetDecision
 	}{
 		{
-			name: "unknown status",
+			name:     "unknown status",
 			decision: RequestBudgetDecision{Status: RequestBudgetUnknown, Confidence: RequestTokenConfidenceExact, AvailableInputTokens: 10000, InputTokens: 9999},
 		},
 		{
-			name: "invalid status",
+			name:     "invalid status",
 			decision: RequestBudgetDecision{Status: RequestBudgetInvalid, Confidence: RequestTokenConfidenceExact, AvailableInputTokens: 10000, InputTokens: 9999},
 		},
 		{
-			name: "unknown confidence",
+			name:     "unknown confidence",
 			decision: RequestBudgetDecision{Status: RequestBudgetFits, Confidence: RequestTokenConfidenceUnknown, AvailableInputTokens: 10000, InputTokens: 9999},
 		},
 		{
-			name: "missing available budget",
+			name:     "missing available budget",
 			decision: RequestBudgetDecision{Status: RequestBudgetFits, Confidence: RequestTokenConfidenceExact, InputTokens: 9999},
 		},
 		{
-			name: "negative token count",
+			name:     "negative token count",
 			decision: RequestBudgetDecision{Status: RequestBudgetFits, Confidence: RequestTokenConfidenceExact, AvailableInputTokens: 10000, InputTokens: -1},
 		},
 		{
-			name: "unsupported confidence",
+			name:     "unsupported confidence",
 			decision: RequestBudgetDecision{Status: RequestBudgetFits, Confidence: "serialized-bytes", AvailableInputTokens: 10000, InputTokens: 9999},
 		},
 	}

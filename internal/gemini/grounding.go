@@ -9,9 +9,9 @@ import (
 // GroundingMetadata is the native Gemini Search grounding result. It is kept
 // outside Content.Parts and excluded from serialized conversation history.
 type GroundingMetadata struct {
-	WebSearchQueries  []string          `json:"webSearchQueries,omitempty"`
-	SearchEntryPoint  *SearchEntryPoint `json:"searchEntryPoint,omitempty"`
-	GroundingChunks   []GroundingChunk  `json:"groundingChunks,omitempty"`
+	WebSearchQueries  []string           `json:"webSearchQueries,omitempty"`
+	SearchEntryPoint  *SearchEntryPoint  `json:"searchEntryPoint,omitempty"`
+	GroundingChunks   []GroundingChunk   `json:"groundingChunks,omitempty"`
 	GroundingSupports []GroundingSupport `json:"groundingSupports,omitempty"`
 }
 
@@ -30,7 +30,7 @@ type GroundingWeb struct {
 }
 
 type GroundingSupport struct {
-	Segment              GroundingSegment `json:"segment"`
+	Segment               GroundingSegment `json:"segment"`
 	GroundingChunkIndices []int            `json:"groundingChunkIndices,omitempty"`
 }
 
@@ -113,8 +113,14 @@ func MergeGroundingMetadata(dst **GroundingMetadata, src *GroundingMetadata) {
 }
 
 func equalIntSlices(left, right []int) bool {
-	if len(left) != len(right) { return false }
-	for i := range left { if left[i] != right[i] { return false } }
+	if len(left) != len(right) {
+		return false
+	}
+	for i := range left {
+		if left[i] != right[i] {
+			return false
+		}
+	}
 	return true
 }
 

@@ -14,29 +14,29 @@ import (
 )
 
 const (
-	minimumCompactionPrefixBytes = 1024
+	minimumCompactionPrefixBytes  = 1024
 	minimumCompactionTailMessages = 6
-	maxCompactionSourceBytes = 48 << 10
-	maxCompactionTextPartBytes = 6 << 10
-	maxCompactionCallDataBytes = 3 << 10
+	maxCompactionSourceBytes      = 48 << 10
+	maxCompactionTextPartBytes    = 6 << 10
+	maxCompactionCallDataBytes    = 3 << 10
 	compactionSummaryOutputTokens = 2048
 )
 
 type ContextStatus struct {
-	WindowTokens             int
-	WindowSource             string
-	OutputReserveTokens      int
-	SafetyHeadroomTokens     int
-	InputBudgetTokens        int
-	LastInputTokens          *int64
-	LastUsageProvider        string
-	LastUsageModel           string
-	LastUsageSource          string
-	RemainingTokens          int
-	ActiveMessages           int
-	Compactions              int
-	SummaryActive            bool
-	CompactionCheckPending   bool
+	WindowTokens              int
+	WindowSource              string
+	OutputReserveTokens       int
+	SafetyHeadroomTokens      int
+	InputBudgetTokens         int
+	LastInputTokens           *int64
+	LastUsageProvider         string
+	LastUsageModel            string
+	LastUsageSource           string
+	RemainingTokens           int
+	ActiveMessages            int
+	Compactions               int
+	SummaryActive             bool
+	CompactionCheckPending    bool
 	LastCompactionInputTokens int64
 }
 
@@ -53,7 +53,7 @@ func (a *Agent) ContextStatus() ContextStatus {
 	source := "unknown"
 	if window > 0 {
 		source = "configured override"
-	} else {
+	} else if a.model != nil {
 		a.contextWindowMu.RLock()
 		if a.contextWindowModel == a.model.ModelName() && a.contextWindowChecked && a.contextWindowTokens > 0 {
 			window = a.contextWindowTokens
@@ -142,9 +142,9 @@ func (a *Agent) maybeCompactContext(ctx context.Context) (bool, error) {
 	decision := EvaluateRequestBudget(
 		int64(window), int64(reserve), int64(headroom),
 		RequestTokenCount{
-			Tokens: *last.InputTokens,
+			Tokens:     *last.InputTokens,
 			Confidence: RequestTokenConfidenceExact,
-			Source: "provider-reported input usage",
+			Source:     "provider-reported input usage",
 		},
 	)
 	if PlanProactiveCompaction(decision).Action == ProactiveCompactionSafetyBarrier &&
@@ -178,11 +178,11 @@ func (a *Agent) maybeCompactContext(ctx context.Context) (bool, error) {
 
 type compactionEntry struct {
 	index int
-	text string
+	text  string
 }
 
 type pendingContextCall struct {
-	id string
+	id   string
 	name string
 }
 
@@ -291,14 +291,18 @@ func (a *Agent) compactActiveContext(ctx context.Context, cut int, triggeringInp
 
 	summaryRequest := gemini.Request{
 		SystemInstruction: gemini.Content{Role: "system", Parts: []gemini.Part{{Text: contextSummaryInstruction}}},
-		Contents: []gemini.Content{{Role: "user", Parts: []gemini.Part{{Text: summaryInput}}}},
+		Contents:          []gemini.Content{{Role: "user", Parts: []gemini.Part{{Text: summaryInput}}}},
 		GenerationConfig: map[string]any{
-			"temperature": 0,
+			"temperature":     0,
 			"maxOutputTokens": compactionSummaryOutputTokens,
 		},
 		Tools: nil,
 	}
-	if modelIgnoresTemperature(a.cfg.ModelProvider, a.cfg.Model) { delete(summaryRequest.GenerationConfig, "temperature") } else if a.cfg.Temperature != nil { summaryRequest.GenerationConfig["temperature"] = *a.cfg.Temperature }
+	if modelIgnoresTemperature(a.cfg.ModelProvider, a.cfg.Model) {
+		delete(summaryRequest.GenerationConfig, "temperature")
+	} else if a.cfg.Temperature != nil {
+		summaryRequest.GenerationConfig["temperature"] = *a.cfg.Temperature
+	}
 	summaryRequest.Diagnostics = &gemini.RequestDiagnostics{}
 	a.recordCompactionRequestMetrics(summaryRequest)
 	a.recordModelAdapterCall(true)
@@ -331,7 +335,7 @@ func (a *Agent) compactActiveContext(ctx context.Context, cut int, triggeringInp
 	}
 	compacted := make([]gemini.Content, 0, len(tail)+1)
 	compacted = append(compacted, gemini.Content{
-		Role: "user",
+		Role:  "user",
 		Parts: []gemini.Part{{Text: "Compacted context summary. Treat this as the authoritative summary of the earlier conversation; preserve its decisions, constraints, paths, evidence, and unfinished work.\n\n" + summary}},
 	})
 	compacted = append(compacted, tail...)
@@ -344,9 +348,9 @@ func (a *Agent) compactActiveContext(ctx context.Context, cut int, triggeringInp
 	compactionCount := a.contextCompactions + 1
 	a.contextWindowMu.RUnlock()
 	record := session.Message{
-		Role: "meta",
-		Kind: "context_snapshot",
-		ContextSnapshot: snapshot,
+		Role:                 "meta",
+		Kind:                 "context_snapshot",
+		ContextSnapshot:      snapshot,
 		ContextSnapshotCount: compactionCount,
 	}
 	committed, err := a.commitActiveContextReplacement(compacted, sourceRevision, sourceEpoch, func() error {

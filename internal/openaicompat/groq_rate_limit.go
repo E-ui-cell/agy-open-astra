@@ -14,13 +14,13 @@ import (
 )
 
 const (
-	groqQuotaMinute      = time.Minute
-	groqQuotaDay         = 24 * time.Hour
-	groqQuotaQueueDepth  = 50
+	groqQuotaMinute       = time.Minute
+	groqQuotaDay          = 24 * time.Hour
+	groqQuotaQueueDepth   = 50
 	groqQuotaCircuitPause = time.Minute
-	groqMaxRPM           = 10000
-	groqMaxRPD           = 10000000
-	groqMaxTokens        = 1000000000
+	groqMaxRPM            = 10000
+	groqMaxRPD            = 10000000
+	groqMaxTokens         = 1000000000
 )
 
 // GroqQuotaLimits contains independent local safety caps. Zero disables an
@@ -58,10 +58,10 @@ func (q GroqQuotaLimits) String() string {
 }
 
 type groqQuotaEntry struct {
-	at       time.Time
-	input    int64
-	output   int64
-	active   bool
+	at     time.Time
+	input  int64
+	output int64
+	active bool
 }
 
 type groqQuotaWaiter struct {
@@ -148,19 +148,19 @@ func (r *GroqQuotaReservation) Release() {
 }
 
 type GroqQuotaHeaderSnapshot struct {
-	ObservedAt         time.Time
-	LimitRequests      int64
-	RemainingRequests  int64
-	ResetRequests      time.Duration
-	HasLimitRequests   bool
+	ObservedAt           time.Time
+	LimitRequests        int64
+	RemainingRequests    int64
+	ResetRequests        time.Duration
+	HasLimitRequests     bool
 	HasRemainingRequests bool
-	HasResetRequests   bool
-	LimitTokens        int64
-	RemainingTokens    int64
-	ResetTokens        time.Duration
-	HasLimitTokens     bool
-	HasRemainingTokens bool
-	HasResetTokens     bool
+	HasResetRequests     bool
+	LimitTokens          int64
+	RemainingTokens      int64
+	ResetTokens          time.Duration
+	HasLimitTokens       bool
+	HasRemainingTokens   bool
+	HasResetTokens       bool
 }
 
 // String reports only the documented provider counters; Groq does not expose
@@ -204,7 +204,7 @@ type GroqQuotaLimiter struct {
 	changed        chan struct{}
 	nextRequestAt  time.Time
 	pausedUntil    time.Time
-	lastRequestAt time.Time
+	lastRequestAt  time.Time
 	consecutive429 int
 	lastHeaders    GroqQuotaHeaderSnapshot
 }
@@ -333,7 +333,10 @@ func (l *GroqQuotaLimiter) Reserve(ctx context.Context, inputTokens, outputToken
 		select {
 		case <-waiter.ready:
 			if !timer.Stop() {
-				select { case <-timer.C: default: }
+				select {
+				case <-timer.C:
+				default:
+				}
 			}
 			if err := ctx.Err(); err != nil {
 				if waiter.reservation != nil {
@@ -344,13 +347,19 @@ func (l *GroqQuotaLimiter) Reserve(ctx context.Context, inputTokens, outputToken
 			return waiter.reservation, waiter.err
 		case <-ctx.Done():
 			if !timer.Stop() {
-				select { case <-timer.C: default: }
+				select {
+				case <-timer.C:
+				default:
+				}
 			}
 			l.cancelWaiter(waiter)
 			return nil, ctx.Err()
 		case <-changed:
 			if !timer.Stop() {
-				select { case <-timer.C: default: }
+				select {
+				case <-timer.C:
+				default:
+				}
 			}
 		case <-timer.C:
 		}

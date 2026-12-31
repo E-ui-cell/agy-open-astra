@@ -70,7 +70,6 @@ func (a *Agent) preflightRequestBudget(ctx context.Context, request gemini.Reque
 	return decision, nil
 }
 
-
 // modelCountTokensSupport reads and caches the selected model's advertised
 // Developer API countTokens capability. It is separate from the configured
 // context-window override: an override does not prove endpoint support.
@@ -124,7 +123,6 @@ func (a *Agent) modelCountTokensSupport(ctx context.Context) (bool, string) {
 	}
 	return true, "model catalogue"
 }
-
 
 // requestInputTokenEstimator is an explicitly approximate token counter. It
 // must not be used for exact admission decisions.

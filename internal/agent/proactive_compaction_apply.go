@@ -64,9 +64,9 @@ func (a *Agent) applyPendingProactiveCompaction(ctx context.Context, wait time.D
 	compactionCount := a.contextCompactions + 1
 	a.contextWindowMu.RUnlock()
 	record := session.Message{
-		Role: "meta",
-		Kind: "context_snapshot",
-		ContextSnapshot: snapshot,
+		Role:                 "meta",
+		Kind:                 "context_snapshot",
+		ContextSnapshot:      snapshot,
 		ContextSnapshotCount: compactionCount,
 	}
 	committed, err := a.commitActiveContextReplacement(compacted, revision, epoch, func() error {
