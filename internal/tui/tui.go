@@ -393,6 +393,7 @@ type UI struct {
 	visualCacheStatus    string
 	visualCacheFolded    bool
 	visualCacheValid     bool
+	showThoughtDetails   bool
 
 	// lastFrame is the previous physical frame, used for row-diff writes.
 	// Windows 7 classic console has no synchronized updates: clearing each
@@ -2914,6 +2915,8 @@ func (u *UI) command(raw string, ctx context.Context) {
 		}
 	case "/schedule":
 		u.scheduleCommand(arg)
+	case "/thoughts":
+		u.setThoughtDetails(arg)
 	case "/exit", "/quit":
 		u.exit = true
 	case "/keybindings":
@@ -6586,7 +6589,7 @@ func (u *UI) renderVisualMessage(kind, text string, cols int) []message {
 			cols = 1
 		}
 	}
-	wrapped := renderedMessageLines(kind, text, cols, u.col)
+	wrapped := u.transcriptMessageLines(message{kind: kind, text: text}, cols)
 	lines := make([]message, 0, len(wrapped))
 	for _, line := range wrapped {
 		// Markdown highlighting emits its own SGR sequences, so wrapping has to
