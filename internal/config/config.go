@@ -557,11 +557,106 @@ func (cfg Config) IsToolDisabled(name string) bool {
 	return false
 }
 
+// KnownToolGroups lists the switchboard groups recognized by
+// SetToolGroupEnabled and the /tools overlay. (From issue-1 tool switches.)
+func KnownToolGroups() []string {
+	return []string{"files", "search", "shell", "web", "mcp", "artifacts"}
+}
+
+// IsKnownToolName reports whether name maps to a switchboard group.
+// ToolGroup returns "other" for anything unrecognized.
+func IsKnownToolName(name string) bool {
+	return ToolGroup(name) != "other"
+}
+
+// ToolDisabled is the switchboard-facing alias of IsToolDisabled.
+func (cfg Config) ToolDisabled(name string) bool {
+	return cfg.IsToolDisabled(name)
+}
+
+// SetToolEnabled toggles one tool in DisabledTools. Approval mode is a
+// separate authorization layer and is never touched here.
+func (cfg *Config) SetToolEnabled(name string, enabled bool) error {
+	if cfg == nil {
+		return errors.New("nil config")
+	}
+	name = strings.ToLower(strings.TrimSpace(name))
+	if !IsKnownToolName(name) {
+		return fmt.Errorf("unknown tool %q", name)
+	}
+	next := make([]string, 0, len(cfg.DisabledTools)+1)
+	for _, current := range cfg.DisabledTools {
+		if !strings.EqualFold(strings.TrimSpace(current), name) {
+			next = append(next, current)
+		}
+	}
+	if !enabled {
+		next = append(next, name)
+	}
+	if len(next) == 0 {
+		cfg.DisabledTools = nil
+	} else {
+		cfg.DisabledTools = next
+	}
+	return nil
+}
+
+// SetToolGroupEnabled toggles a whole group in DisabledToolGroups. Group
+// switches override individual switches but never erase them: re-enabling a
+// group restores every tool that was not individually disabled.
+func (cfg *Config) SetToolGroupEnabled(group string, enabled bool) error {
+	if cfg == nil {
+		return errors.New("nil config")
+	}
+	group = strings.ToLower(strings.TrimSpace(group))
+	known := false
+	for _, candidate := range KnownToolGroups() {
+		if candidate == group {
+			known = true
+			break
+		}
+	}
+	if !known {
+		return fmt.Errorf("unknown tool group %q", group)
+	}
+	next := make([]string, 0, len(cfg.DisabledToolGroups)+1)
+	for _, current := range cfg.DisabledToolGroups {
+		if !strings.EqualFold(strings.TrimSpace(current), group) {
+			next = append(next, current)
+		}
+	}
+	if !enabled {
+		next = append(next, group)
+	}
+	if len(next) == 0 {
+		cfg.DisabledToolGroups = nil
+	} else {
+		cfg.DisabledToolGroups = next
+	}
+	return nil
+}
+
 // IsSupportedShellBackend validates the shellBackend setting and the --shell
 // CLI override. "auto" detects the launching shell's ancestry.
 func IsSupportedShellBackend(value string) bool {
 	return oneOf(strings.ToLower(strings.TrimSpace(value)),
-		"auto", "cmd", "powershell", "pwsh", "bash")
+		"auto", "cmd", "powershell", "pwsh", "bash", "sh")
+}
+
+// SetShellBackend validates and stores the shell backend preference.
+// (From issue-1; used by its tool_switches tests and settings validation.)
+func (cfg *Config) SetShellBackend(backend string) error {
+	if cfg == nil {
+		return errors.New("nil config")
+	}
+	backend = strings.ToLower(strings.TrimSpace(backend))
+	switch backend {
+	case "auto", "cmd", "powershell", "pwsh", "bash", "sh":
+		cfg.ShellBackend = backend
+		return nil
+	default:
+		return fmt.Errorf("shell backend must be auto, cmd, powershell, pwsh, bash, or sh")
+	}
 }
 
 // parseNameList parses a comma- or space-separated tool name list.

@@ -1720,6 +1720,26 @@ func (a *Agent) ShellBackendSummary() string {
 	return a.tools.ShellBackendSummary()
 }
 
+// SetToolEnabled toggles one built-in tool via the switchboard. Approval
+// mode is a separate authorization layer and is never altered. (From issue-1.)
+func (a *Agent) SetToolEnabled(name string, enabled bool) error {
+	cfg := a.cfg
+	if err := cfg.SetToolEnabled(name, enabled); err != nil {
+		return err
+	}
+	return a.UpdateConfig(cfg)
+}
+
+// SetToolGroupEnabled toggles a whole tool group via the switchboard.
+// (From issue-1.)
+func (a *Agent) SetToolGroupEnabled(group string, enabled bool) error {
+	cfg := a.cfg
+	if err := cfg.SetToolGroupEnabled(group, enabled); err != nil {
+		return err
+	}
+	return a.UpdateConfig(cfg)
+}
+
 func (a *Agent) SetTerminalSandbox(enabled bool) error {
 	previous := a.cfg.EnableTerminalSandbox
 	a.cfg.EnableTerminalSandbox = enabled

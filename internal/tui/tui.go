@@ -147,7 +147,7 @@ var commandNames = []string{
 	"/max-turns", "/permissions", "/plan", "/planning", "/quit",
 	"/resume", "/rewind", "/schedule", "/settings",
 	"/sandbox", "/shell", "/skills", "/statusline", "/system-prompt", "/switch", "/tasks", "/theme", "/teamwork", "/teamwork-preview", "/teamwork-recover", "/temperature",
-	"/title", "/undo", "/usage", "/verbose",
+	"/title", "/thoughts", "/tools", "/undo", "/usage", "/verbose",
 }
 
 var commandDescription = map[string]string{
@@ -207,7 +207,9 @@ var commandDescription = map[string]string{
 	"/teamwork":         "Run a collaborative team task",
 	"/teamwork-preview": "Preview a worker plan without executing it",
 	"/teamwork-recover": "List or recover interrupted isolated worker snapshots",
+	"/thoughts":         "Expand or collapse thought summaries (on|off|status)",
 	"/title":            "Toggle terminal title updates",
+	"/tools":            "Enable or disable built-in tool groups and individual tools",
 	"/undo":             "Alias for /rewind",
 	"/usage":            "Display model quota usage",
 	"/verbose":          "Control tool-result visibility and Gemini/NVIDIA thought summaries independently",
@@ -2917,6 +2919,12 @@ func (u *UI) command(raw string, ctx context.Context) {
 		u.scheduleCommand(arg)
 	case "/thoughts":
 		u.setThoughtDetails(arg)
+	case "/tools":
+		u.openToolSettings()
+		if u.lineMode {
+			u.clearPrompt()
+			u.renderLineOverlay()
+		}
 	case "/exit", "/quit":
 		u.exit = true
 	case "/keybindings":
@@ -3585,7 +3593,14 @@ func (u *UI) refreshOverlay(previous *overlay) *overlay {
 	case "settings":
 		next = u.buildSettingsOverlay()
 	case "settings-category":
-		next = u.buildSettingsCategoryOverlay(previous.settingKey)
+		if previous.settingKey == "" {
+			// All-settings flat list has no category key; rebuild top level.
+			next = u.buildSettingsOverlay()
+		} else {
+			next = u.buildSettingsCategoryOverlay(previous.settingKey)
+		}
+	case "tools":
+		next = u.buildToolSettingsOverlay()
 	case "credential-providers":
 		next = u.buildCredentialProvidersOverlay()
 	case "credential-actions":
@@ -3622,9 +3637,10 @@ func (u *UI) backOverlay() {
 
 func (u *UI) buildSettingsOverlay() *overlay {
 	groups := settingsGroupChildren("")
-	items := make([]string, 0, len(groups))
-	values := make([]string, 0, len(groups))
-	hints := make([]string, 0, len(groups))
+	// "All settings" flat list first (from issue-1): searches every key.
+	items := []string{"All settings"}
+	values := []string{"all"}
+	hints := []string{"all settings configuration every setting key label description category"}
 	for _, group := range groups {
 		items = append(items, group.title)
 		values = append(values, group.id)
@@ -3640,10 +3656,48 @@ func (u *UI) buildSettingsOverlay() *overlay {
 	}
 }
 
+// buildAllSettingsOverlay is issue-1's flat, searchable list of every
+// setting key; the group tree above has no single "show me everything" view.
+// settingKey is intentionally empty (refreshOverlay rebuilds the top level).
+func (u *UI) buildAllSettingsOverlay() *overlay {
+	fields := config.Settings()
+	categories := make(map[string]config.SettingCategory, len(config.SettingCategories()))
+	for _, category := range config.SettingCategories() {
+		categories[category.ID] = category
+	}
+	items := make([]string, 0, len(fields))
+	keys := make([]string, 0, len(fields))
+	hints := make([]string, 0, len(fields))
+	for _, field := range fields {
+		value, err := config.SettingValue(u.cfg, field.Key)
+		if err != nil {
+			value = "unavailable"
+		}
+		category := categories[field.Category]
+		items = append(items, fmt.Sprintf("%-30s %s", field.Label, settingValueLabel(field, value)))
+		keys = append(keys, field.Key)
+		hints = append(hints, strings.Join([]string{
+			field.Key, field.Label, field.Description, field.Category, category.Title, category.Description,
+		}, " "))
+	}
+	return &overlay{
+		title:       "Configuration › All settings",
+		items:       items,
+		keys:        keys,
+		searchHints: hints,
+		kind:        "settings-category",
+		footer:      "/ search · matches keys, labels, descriptions and categories · Enter edit · Esc back",
+	}
+}
+
 func (u *UI) buildSettingsCategoryOverlay(id string) *overlay {
 	group, ok := settingsGroupByID(id)
 	if !ok {
 		return &overlay{title: "Configuration", items: []string{"(unknown settings section)"}, kind: "info", footer: "Esc back"}
+	}
+	if id == "tools" {
+		// The tools category opens the switchboard overlay, not raw text keys.
+		return u.buildToolSettingsOverlay()
 	}
 	children := settingsGroupChildren(id)
 	if len(children) > 0 {
@@ -3705,7 +3759,11 @@ func (u *UI) selectSettingsOverlay(index int, ctx context.Context) {
 	switch o.kind {
 	case "settings":
 		if index < len(o.values) {
-			u.openSettingsGroup(o.values[index])
+			if o.values[index] == "all" {
+				u.pushOverlay(u.buildAllSettingsOverlay())
+			} else {
+				u.openSettingsGroup(o.values[index])
+			}
 		}
 	case "settings-category":
 		if len(o.values) > 0 {
@@ -4086,6 +4144,8 @@ func (u *UI) changeOverlaySelection(ctx context.Context) {
 		u.overlay = nil
 	case "settings", "settings-category":
 		u.selectSettingsOverlay(o.index, ctx)
+	case "tools":
+		u.toggleToolSetting(o.index)
 	case "credential-providers":
 		if o.index >= 0 && o.index < len(o.values) {
 			u.openCredentialActions(o.values[o.index])
@@ -4684,6 +4744,8 @@ func (u *UI) changeLineOverlaySelection(ctx context.Context) {
 		u.startSchedulerDraft()
 	case "settings", "settings-category":
 		u.selectSettingsOverlay(o.index, ctx)
+	case "tools":
+		u.toggleToolSetting(o.index)
 		if u.overlay != nil {
 			u.renderLineOverlay()
 		} else {
