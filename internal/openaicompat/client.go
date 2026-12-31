@@ -1669,4 +1669,3 @@ func sanitizeToolCallMessages(messages []chatMessage) []chatMessage {
 	}
 	return cleaned
 }
-
