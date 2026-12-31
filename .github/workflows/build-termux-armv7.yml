@@ -1,4 +1,4 @@
-name: Build Termux ARMv7
+name: Build Termux ARMv7 + ARM64 (Android/NDK)
 
 on:
   workflow_dispatch:
@@ -8,32 +8,34 @@ permissions:
 
 jobs:
   build:
-    name: Build static ARMv7 binary for Termux
+    name: Build Android armeabi-v7a binary for Termux
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
         uses: actions/checkout@v4
 
-      # The project targets Go 1.20. Go 1.21+ runtimes use the membarrier
-      # syscall on Linux, which Android's seccomp policy blocks with SIGSYS on
-      # armeabi-v7a. Building with 1.20 avoids that first-run crash.
       - name: Set up Go
         uses: actions/setup-go@v6
         with:
-          go-version: "1.20.14"
+          go-version: "1.23"
           cache: true
           cache-dependency-path: go.sum
 
-      # GOOS=android requires cgo and an NDK toolchain, and produces a bionic
-      # dynamic binary. Termux runs static Linux ARM EABI5 binaries, so a pure
-      # Go linux/arm build needs no NDK and works across Android versions.
-      - name: Build static ARMv7 executable
+      - name: Set up Android NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "ndk;26.3.11579264"
+
+      - name: Build Android armeabi-v7a executable
         env:
-          GOOS: linux
+          GOOS: android
           GOARCH: arm
           GOARM: "7"
-          CGO_ENABLED: "0"
+          CGO_ENABLED: "1"
         run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/26.3.11579264"
+          export CC="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi21-clang"
+          test -x "$CC"
           mkdir -p dist
           go build -mod=readonly -trimpath -ldflags="-s -w" \
             -o dist/agy-termux-armeabi-v7a ./cmd/agy
@@ -48,5 +50,50 @@ jobs:
           path: |
             dist/agy-termux-armeabi-v7a
             dist/agy-termux-armeabi-v7a.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  build-arm64:
+    name: Build Android arm64 binary for Termux
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: "1.23"
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Set up Android NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "ndk;26.3.11579264"
+
+      - name: Build Android arm64 executable
+        env:
+          GOOS: android
+          GOARCH: arm64
+          CGO_ENABLED: "1"
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/26.3.11579264"
+          export CC="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-androideabi21-clang"
+          test -x "$CC"
+          mkdir -p dist
+          go build -mod=readonly -trimpath -ldflags="-s -w" \
+            -o dist/agy-termux-arm64 ./cmd/agy
+          file dist/agy-termux-arm64
+          sha256sum dist/agy-termux-arm64 > dist/agy-termux-arm64.sha256
+          cat dist/agy-termux-arm64.sha256
+
+      - name: Upload Termux binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: agy-termux-arm64
+          path: |
+            dist/agy-termux-arm64
+            dist/agy-termux-arm64.sha256
           if-no-files-found: error
           retention-days: 30
