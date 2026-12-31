@@ -19,6 +19,7 @@ import (
 	"github.com/AmrUser-48/agy-open/internal/agent"
 	"github.com/AmrUser-48/agy-open/internal/auth"
 	"github.com/AmrUser-48/agy-open/internal/config"
+	"github.com/AmrUser-48/agy-open/internal/fsutil"
 	"github.com/AmrUser-48/agy-open/internal/mcp"
 	"github.com/AmrUser-48/agy-open/internal/scheduler"
 	"github.com/AmrUser-48/agy-open/internal/server"
@@ -679,8 +680,7 @@ func isTerminalWriter(writer io.Writer) bool {
 	if !ok || file == nil {
 		return false
 	}
-	info, err := file.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0
+	return fsutil.IsTerminalFile(file)
 }
 
 func renderHeadlessSpinner(writer io.Writer, mu *sync.Mutex, frame int, elapsed time.Duration) {

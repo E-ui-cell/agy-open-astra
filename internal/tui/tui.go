@@ -22,6 +22,7 @@ import (
 	"github.com/AmrUser-48/agy-open/internal/agent"
 	"github.com/AmrUser-48/agy-open/internal/auth"
 	"github.com/AmrUser-48/agy-open/internal/config"
+	"github.com/AmrUser-48/agy-open/internal/fsutil"
 	"github.com/AmrUser-48/agy-open/internal/gemini"
 	"github.com/AmrUser-48/agy-open/internal/openaicompat"
 	"github.com/AmrUser-48/agy-open/internal/scheduler"
@@ -523,8 +524,7 @@ func (u *UI) restoreChatHistory() {
 }
 
 func IsTerminal() bool {
-	fi, err := os.Stdin.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+	return fsutil.IsTerminalFile(os.Stdin)
 }
 
 func (u *UI) Run(ctx context.Context) error {
