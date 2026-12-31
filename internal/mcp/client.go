@@ -24,7 +24,7 @@ import (
 const (
 	CurrentProtocolVersion = "2026-07-28"
 	LegacyProtocolVersion  = "2025-11-25"
-	maxRPCLineBytes        = 16 << 20
+	maxRPCLineBytes        = 64 << 20
 )
 
 type Tool struct {
@@ -306,6 +306,7 @@ func startClient(server config.MCPServerConfig, root string) (*client, error) {
 		cmd.Dir = root
 	}
 	cmd.Env = mergeEnvironment(os.Environ(), server.Env)
+	hideCommandLine(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, fmt.Errorf("open stdout: %w", err)
@@ -394,6 +395,9 @@ func (c *client) readLoop(reader io.Reader) {
 		}
 	}
 	err := scanner.Err()
+	if err != nil && strings.Contains(err.Error(), "token too long") {
+		err = fmt.Errorf("JSON-RPC line exceeded %d bytes", maxRPCLineBytes)
+	}
 	if err == nil {
 		err = io.EOF
 	}
@@ -492,9 +496,9 @@ func (c *client) notification(method string, params map[string]any) error {
 
 func requestMeta() map[string]any {
 	return map[string]any{
-		"io.modelcontextprotocol/protocolVersion": CurrentProtocolVersion,
+		"io.modelcontextprotocol/protocolVersion":    CurrentProtocolVersion,
 		"io.modelcontextprotocol/clientCapabilities": map[string]any{},
-		"io.modelcontextprotocol/clientInfo": map[string]any{"name": "agy-open", "version": "0.8.7"},
+		"io.modelcontextprotocol/clientInfo":         map[string]any{"name": "agy-open", "version": "0.8.7"},
 	}
 }
 
@@ -552,8 +556,8 @@ var legacyFallbackVersions = []string{
 func (c *client) initializeLegacy(ctx context.Context, version string) error {
 	result, err := c.request(ctx, "initialize", map[string]any{
 		"protocolVersion": version,
-		"capabilities": map[string]any{},
-		"clientInfo": map[string]any{"name": "agy-open", "version": "0.8.7"},
+		"capabilities":    map[string]any{},
+		"clientInfo":      map[string]any{"name": "agy-open", "version": "0.8.7"},
 	})
 	if err != nil {
 		return fmt.Errorf("MCP discovery and legacy initialization failed: %w", err)
@@ -673,7 +677,7 @@ func (c *client) CallTool(ctx context.Context, name string, arguments map[string
 			Text string `json:"text"`
 		} `json:"content"`
 		StructuredContent any  `json:"structuredContent"`
-		IsError            bool `json:"isError"`
+		IsError           bool `json:"isError"`
 	}
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return "", fmt.Errorf("decode MCP tools/call result: %w", err)

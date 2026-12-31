@@ -22,8 +22,10 @@ type windowsConsoleOutput struct {
 	mu             sync.Mutex
 	out            syscall.Handle
 	pending        []byte
+	frame          frameBuffer
 	attr           uint16
 	defaultAttr    uint16
+	sgr            sgrState
 	savedX, savedY int
 	cursorVisible  bool
 	closed         bool
@@ -83,7 +85,10 @@ func installWindowsConsoleOutput() (func(), error) {
 		return nil, err
 	}
 	original := os.Stdout
-	renderer := &windowsConsoleOutput{out: h, attr: info.Attributes, defaultAttr: info.Attributes, cursorVisible: true}
+	renderer := &windowsConsoleOutput{
+		out: h, attr: info.Attributes, defaultAttr: info.Attributes, cursorVisible: true,
+		sgr: newSGRState(info.Attributes),
+	}
 	os.Stdout = pipeW
 	done := make(chan struct{})
 	go func() {
@@ -124,9 +129,30 @@ func (w *windowsConsoleOutput) Write(p []byte) (int, error) {
 	if w.closed {
 		return 0, errors.New("Windows console writer is closed")
 	}
-	w.pending = append(w.pending, p...)
-	w.parse(false)
+	// Buffer synchronized-update frames so classic conhost executes a whole
+	// screen update in one tight sequence instead of row-by-row flashes.
+	for _, chunk := range w.frame.feed(p) {
+		w.pending = append(w.pending, chunk...)
+		w.parse(false)
+	}
 	return len(p), nil
+}
+
+// completeUTF8OutputPrefix returns the byte length ending at the last complete
+// rune. utf8.FullRune is true for malformed encodings, allowing flushText to
+// replace those bytes while incomplete-but-valid tails stay buffered across writes.
+func completeUTF8OutputPrefix(b []byte) int {
+	for offset := 0; offset < len(b); {
+		if !utf8.FullRune(b[offset:]) {
+			return offset
+		}
+		_, size := utf8.DecodeRune(b[offset:])
+		if size == 0 {
+			return offset
+		}
+		offset += size
+	}
+	return len(b)
 }
 
 func (w *windowsConsoleOutput) parse(final bool) {
@@ -138,14 +164,11 @@ func (w *windowsConsoleOutput) parse(final bool) {
 				w.pending = nil
 				return
 			}
-			if !utf8.FullRune(w.pending) {
-				n := len(w.pending)
-				for n > 0 && !utf8.RuneStart(w.pending[n-1]) {
-					n--
-				}
-				if n > 0 {
-					w.flushText(w.pending[:n])
-					w.pending = w.pending[n:]
+			complete := completeUTF8OutputPrefix(w.pending)
+			if complete < len(w.pending) {
+				if complete > 0 {
+					w.flushText(w.pending[:complete])
+					w.pending = w.pending[complete:]
 				}
 				return
 			}
@@ -218,8 +241,18 @@ func (w *windowsConsoleOutput) flushText(b []byte) {
 	if len(u) == 0 {
 		return
 	}
-	var written uint32
-	_ = syscall.WriteConsole(w.out, &u[0], uint32(len(u)), &written, nil)
+	// Windows 7 classic console rejects oversized WriteConsoleW calls and the
+	// error used to be discarded, silently dropping the tail of long output.
+	const maxWinConsoleChunk = 8192
+	for _, chunk := range splitUTF16Chunks(u, maxWinConsoleChunk) {
+		var written uint32
+		if err := syscall.WriteConsole(w.out, &chunk[0], uint32(len(chunk)), &written, nil); err != nil {
+			return
+		}
+		if written == 0 {
+			return
+		}
+	}
 }
 func (w *windowsConsoleOutput) info() winConsoleInfo {
 	var v winConsoleInfo
@@ -325,143 +358,28 @@ func (w *windowsConsoleOutput) fillRect(x, y, count int) {
 	_, _, _ = winFillConsoleOutputCharacterW.Call(uintptr(w.out), uintptr(' '), uintptr(count), pos, uintptr(unsafe.Pointer(&n)))
 	_, _, _ = winFillConsoleOutputAttribute.Call(uintptr(w.out), uintptr(w.attr), uintptr(count), pos, uintptr(unsafe.Pointer(&n)))
 }
-func ansiColor(n int) uint16 {
-	n &= 15
-	// ANSI RGB bit order differs from the Win32 BGR attribute bit order.
-	m := []uint16{0, 4, 2, 6, 1, 5, 3, 7, 8, 12, 10, 14, 9, 13, 11, 15}
-	return m[n]
-}
-func nearestConsoleColor(r, g, b int) uint16 {
-	palette := [][3]int{
-		{0, 0, 0}, {128, 0, 0}, {0, 128, 0}, {128, 128, 0},
-		{0, 0, 128}, {128, 0, 128}, {0, 128, 128}, {192, 192, 192},
-		{128, 128, 128}, {255, 0, 0}, {0, 255, 0}, {255, 255, 0},
-		{0, 0, 255}, {255, 0, 255}, {0, 255, 255}, {255, 255, 255},
-	}
-	best, bestDistance := 0, int(^uint(0)>>1)
-	for i, color := range palette {
-		dr, dg, db := r-color[0], g-color[1], b-color[2]
-		distance := dr*dr + dg*dg + db*db
-		if distance < bestDistance {
-			best, bestDistance = i, distance
-		}
-	}
-	return ansiColor(best)
-}
-func xtermColor(index int) uint16 {
-	if index < 16 {
-		return ansiColor(index)
-	}
-	if index > 255 {
-		index = 255
-	}
-	if index < 232 {
-		n := index - 16
-		level := func(v int) int {
-			if v == 0 {
-				return 0
-			}
-			return 55 + 40*v
-		}
-		return nearestConsoleColor(level(n/36), level((n/6)%6), level(n%6))
-	}
-	gray := 8 + (index-232)*10
-	return nearestConsoleColor(gray, gray, gray)
-}
 func (w *windowsConsoleOutput) setSGR(parts []int) {
-	if len(parts) == 0 {
-		parts = []int{0}
-	}
-	for i := 0; i < len(parts); i++ {
-		n := parts[i]
-		switch {
-		case n == 0:
-			w.attr = w.defaultAttr
-		case n == 1:
-			w.attr |= 0x08
-		case n == 2:
-			w.attr &^= 0x08
-		case n == 4: // classic console has no underline attribute
-		case n == 7:
-			w.attr = (w.attr & 0x88) | ((w.attr & 0x07) << 4) | ((w.attr & 0x70) >> 4)
-		case n == 27:
-			w.attr = (w.attr & 0x88) | ((w.attr & 0x07) << 4) | ((w.attr & 0x70) >> 4)
-		case n == 22:
-			w.attr &^= 0x08
-		case n >= 30 && n <= 37:
-			w.attr = (w.attr & 0xf0) | ansiColor(n-30)
-		case n >= 90 && n <= 97:
-			w.attr = (w.attr & 0xf0) | ansiColor(n-90+8)
-		case n >= 40 && n <= 47:
-			w.attr = (w.attr & 0x0f) | (ansiColor(n-40) << 4)
-		case n >= 100 && n <= 107:
-			w.attr = (w.attr & 0x0f) | (ansiColor(n-100+8) << 4)
-		case n == 39:
-			w.attr = (w.attr & 0xf0) | (w.defaultAttr & 0x0f)
-		case n == 49:
-			w.attr = (w.attr & 0x0f) | (w.defaultAttr & 0xf0)
-		case (n == 38 || n == 48) && i+2 < len(parts) && parts[i+1] == 5:
-			c := xtermColor(parts[i+2])
-			i += 2
-			if n == 38 {
-				w.attr = (w.attr & 0xf0) | c
-			} else {
-				w.attr = (w.attr & 0x0f) | (c << 4)
-			}
-		case (n == 38 || n == 48) && i+4 < len(parts) && parts[i+1] == 2:
-			c := nearestConsoleColor(parts[i+2], parts[i+3], parts[i+4])
-			i += 4
-			if n == 38 {
-				w.attr = (w.attr & 0xf0) | c
-			} else {
-				w.attr = (w.attr & 0x0f) | (c << 4)
-			}
-		}
-	}
+	w.attr = w.sgr.apply(parts)
 	_, _, _ = winSetConsoleTextAttribute.Call(uintptr(w.out), uintptr(w.attr))
 }
-func parseParams(s string) []int {
-	if s == "" {
-		return []int{0}
-	}
-	parts := strings.Split(s, ";")
-	out := make([]int, 0, len(parts))
-	for _, p := range parts {
-		if p == "" {
-			out = append(out, 0)
-			continue
-		}
-		n := 0
-		for _, r := range p {
-			if r < '0' || r > '9' {
-				n = 0
-				break
-			}
-			n = n*10 + int(r-'0')
-		}
-		out = append(out, n)
-	}
-	return out
-}
-func param(p []int, i, def int) int {
-	if i >= len(p) || p[i] == 0 {
-		return def
-	}
-	return p[i]
-}
 func (w *windowsConsoleOutput) handleCSI(raw string, final rune) {
-	private := strings.HasPrefix(raw, "?") || strings.HasPrefix(raw, ">") || strings.HasPrefix(raw, "<")
+	// Kitty keyboard and secondary-DA sequences use >, <, or = markers. They
+	// are no-ops here and must never reach the SGR/cursor dispatch below.
+	if csiPrivatePrefix(raw) {
+		return
+	}
+	private := strings.HasPrefix(raw, "?")
 	if private {
 		raw = raw[1:]
 	}
 	p := parseParams(raw)
-	a := param(p, 0, 1)
+	a := param1(p, 0)
 	v := w.info()
 	switch final {
 	case 'm':
 		w.setSGR(p)
 	case 'H', 'f':
-		w.cursor(param(p, 1, 1)-1, param(p, 0, 1)-1)
+		w.cursor(param1(p, 1)-1, param1(p, 0)-1)
 	case 'A':
 		w.cursor(int(v.Cursor.X)-int(v.Window.Left), int(v.Cursor.Y)-int(v.Window.Top)-a)
 	case 'B':

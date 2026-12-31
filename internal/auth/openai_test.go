@@ -2,13 +2,14 @@ package auth
 
 import (
 	"bytes"
-	"errors"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -17,15 +18,16 @@ import (
 func TestOpenAILogoutPreservesDynamicClientRegistration(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 
 	manager := &OpenAIManager{}
 	want := openAICredentials{
-		HostID: "stable-host-id",
+		HostID:   "stable-host-id",
 		ClientID: "issued-client-id",
-		Subject: "chatgpt-account-subject",
-		Email: "user@example.test",
-		APIKey: "sk-test-existing",
+		Subject:  "chatgpt-account-subject",
+		Email:    "user@example.test",
+		APIKey:   "sk-test-existing",
 	}
 	if err := manager.save(want); err != nil {
 		t.Fatal(err)
@@ -54,6 +56,7 @@ func TestOpenAILogoutPreservesDynamicClientRegistration(t *testing.T) {
 func TestOpenAILoadOrNewAllowsFirstSignIn(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	manager := &OpenAIManager{}
 	credentials, err := manager.loadOrNew()
@@ -95,6 +98,7 @@ func TestNormalizeLegacyHostID(t *testing.T) {
 func TestOpenAILoginWithAPIKeyStoresProtectedCredential(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	t.Setenv("OPENAI_API_KEY", "")
 
@@ -120,7 +124,7 @@ func TestOpenAILoginWithAPIKeyStoresProtectedCredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0600 {
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 		t.Fatalf("API-key store mode = %04o, want 0600", info.Mode().Perm())
 	}
 }
@@ -135,6 +139,7 @@ func TestOpenAILoginWithAPIKeyRejectsEmptyInput(t *testing.T) {
 func TestOpenAILogoutRemovesAPIKeyOnlyCredential(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 
 	manager := &OpenAIManager{}
@@ -155,16 +160,17 @@ func TestOpenAILogoutRemovesAPIKeyOnlyCredential(t *testing.T) {
 func TestOpenAIIdentityOnlyLoginDoesNotAuthorizeInference(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 
 	manager := &OpenAIManager{}
 	credentials := openAICredentials{
 		ClientID: "issued-client-id",
-		Subject: "chatgpt-account-subject",
-		Email: "user@example.test",
-		IDToken: "validated-id-token",
-		Scopes: []string{"openid", "profile", "email"},
-		Expiry: time.Now().Add(time.Hour),
+		Subject:  "chatgpt-account-subject",
+		Email:    "user@example.test",
+		IDToken:  "validated-id-token",
+		Scopes:   []string{"openid", "profile", "email"},
+		Expiry:   time.Now().Add(time.Hour),
 	}
 	if err := manager.save(credentials); err != nil {
 		t.Fatal(err)
@@ -220,9 +226,9 @@ func TestChatGPTPlanGrantErrorDoesNotAssumeAccountPlan(t *testing.T) {
 
 func TestHasChatGPTPlanScopesRequiresBothPermissions(t *testing.T) {
 	tests := []struct {
-		name string
+		name   string
 		scopes []string
-		want bool
+		want   bool
 	}{
 		{name: "identity only", scopes: []string{"openid", "profile", "email"}, want: false},
 		{name: "direct permission only", scopes: []string{"chatgpt.tokens.use.direct"}, want: false},
@@ -241,18 +247,19 @@ func TestHasChatGPTPlanScopesRequiresBothPermissions(t *testing.T) {
 func TestOpenAIPlanGrantReturnsAccessToken(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 
 	manager := &OpenAIManager{}
 	want := "oauth-access-token"
 	credentials := openAICredentials{
-		ClientID: "issued-client-id",
-		Subject: "chatgpt-account-subject",
-		IDToken: "validated-id-token",
-		AccessToken: want,
+		ClientID:     "issued-client-id",
+		Subject:      "chatgpt-account-subject",
+		IDToken:      "validated-id-token",
+		AccessToken:  want,
 		RefreshToken: "oauth-refresh-token",
-		Scopes: []string{"openid", "profile", "email", "offline_access", "resource.invoke", "chatgpt.tokens.use.direct"},
-		Expiry: time.Now().Add(time.Hour),
+		Scopes:       []string{"openid", "profile", "email", "offline_access", "resource.invoke", "chatgpt.tokens.use.direct"},
+		Expiry:       time.Now().Add(time.Hour),
 	}
 	if err := manager.save(credentials); err != nil {
 		t.Fatal(err)
@@ -272,10 +279,10 @@ func TestOpenAIPlanGrantReturnsAccessToken(t *testing.T) {
 
 func TestShouldForceOpenAIPlanConsent(t *testing.T) {
 	tests := []struct {
-		name          string
+		name           string
 		useChatGPTPlan bool
-		credentials   openAICredentials
-		want          bool
+		credentials    openAICredentials
+		want           bool
 	}{
 		{
 			name:           "new registration",
@@ -389,7 +396,7 @@ func TestBuildOpenAIAuthorizeURLForReturningRegistration(t *testing.T) {
 		"retained-id-token",
 		"user@example.test",
 		false,
-)
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -465,7 +472,6 @@ func TestOpenAIInvalidGrantIsClassifiedForRetry(t *testing.T) {
 		}
 	}
 }
-
 
 type openAITestRoundTripper func(*http.Request) (*http.Response, error)
 

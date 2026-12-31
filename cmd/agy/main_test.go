@@ -13,6 +13,17 @@ import (
 	tokenusage "github.com/AmrUser-48/agy-open/internal/usage"
 )
 
+func TestPrintContextZeroTimeoutIsUnlimited(t *testing.T) {
+	ctx, cancel := printContext(0)
+	defer cancel()
+	if _, hasDeadline := ctx.Deadline(); hasDeadline {
+		t.Fatal("zero print timeout should not set a deadline")
+	}
+	if err := ctx.Err(); err != nil {
+		t.Fatalf("zero print timeout context is already done: %v", err)
+	}
+}
+
 func TestParseLoginOptionsBrowserRequestsChatGPTPlan(t *testing.T) {
 	for _, args := range [][]string{
 		{"openai", "--browser"},
@@ -59,23 +70,23 @@ func TestParseLoginOptionsKeepsAPIKeyFlow(t *testing.T) {
 
 func TestNormalizeModelProviderAlias(t *testing.T) {
 	cases := map[string]string{
-		"aistudio": "ai-studio",
-		"AI-STUDIO": "ai-studio",
-		"live": "gemini-live",
-		"google-live": "gemini-live",
-		"antigravity": "gemini",
-		"ollama": "openai-compatible",
-		"openai": "openai",
+		"aistudio":             "ai-studio",
+		"AI-STUDIO":            "ai-studio",
+		"live":                 "gemini-live",
+		"google-live":          "gemini-live",
+		"antigravity":          "gemini",
+		"ollama":               "openai-compatible",
+		"openai":               "openai",
 		"gemini-developer-api": "gemini-api",
-		"google-gemini-api": "gemini-api",
-		"openai-api": "openai-api",
-		"platform-openai": "openai-api",
-		"open-router": "openrouter",
-		"groq-api": "groq",
-		"Groq": "groq",
-		"nvidia-api": "nvidia",
-		"nvidia-nim": "nvidia",
-		"NVIDIA": "nvidia",
+		"google-gemini-api":    "gemini-api",
+		"openai-api":           "openai-api",
+		"platform-openai":      "openai-api",
+		"open-router":          "openrouter",
+		"groq-api":             "groq",
+		"Groq":                 "groq",
+		"nvidia-api":           "nvidia",
+		"nvidia-nim":           "nvidia",
+		"NVIDIA":               "nvidia",
 	}
 	for input, want := range cases {
 		if got := normalizeModelProviderAlias(input); got != want {
@@ -84,12 +95,11 @@ func TestNormalizeModelProviderAlias(t *testing.T) {
 	}
 }
 
-
 type fakeHeadlessTextRunner struct {
-	textSink     func(string)
-	eventSink    func(agent.Event)
-	usageTotals  tokenusage.Totals
-	run          func(context.Context, string, io.Writer) error
+	textSink    func(string)
+	eventSink   func(agent.Event)
+	usageTotals tokenusage.Totals
+	run         func(context.Context, string, io.Writer) error
 }
 
 func (f *fakeHeadlessTextRunner) ProviderUsageSummary() (*tokenusage.TokenUsage, tokenusage.Totals) {
@@ -140,8 +150,6 @@ func TestRunHeadlessTextStreamsBeforeRunPromptReturns(t *testing.T) {
 		t.Fatal("headless sinks were not cleared after the run")
 	}
 }
-
-
 
 type headlessFlushBuffer struct {
 	bytes.Buffer
@@ -227,7 +235,6 @@ func TestRunHeadlessTextOffModeBuffersUntilCompletion(t *testing.T) {
 		t.Fatalf("final stdout = %q, want buffered response", got)
 	}
 }
-
 
 func TestRunHeadlessTextPreservesBufferedCommandOutput(t *testing.T) {
 	var stdout, stderr bytes.Buffer

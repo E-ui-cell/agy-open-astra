@@ -51,6 +51,7 @@ type winConsoleInputRecord struct {
 var (
 	winInputKernel32              = syscall.NewLazyDLL("kernel32.dll")
 	readConsoleInputW             = winInputKernel32.NewProc("ReadConsoleInputW")
+	peekConsoleInputW             = winInputKernel32.NewProc("PeekConsoleInputW")
 	getNumberOfConsoleInputEvents = winInputKernel32.NewProc("GetNumberOfConsoleInputEvents")
 )
 
@@ -225,6 +226,35 @@ func (r *pausableTerminalInput) pendingConsoleEvents() uint32 {
 	return count
 }
 
+// queuedKeyDowns counts already-queued key-down records without consuming
+// them. Burst detection must ignore key-up, focus, mouse, and resize records:
+// counting every record made a quick Enter look like a paste because its own
+// key-up event was still queued.
+func (r *pausableTerminalInput) queuedKeyDowns() int {
+	var records [64]winConsoleInputRecord
+	var count uint32
+	ok, _, _ := peekConsoleInputW.Call(
+		r.terminal.Fd(),
+		uintptr(unsafe.Pointer(&records[0])),
+		uintptr(len(records)),
+		uintptr(unsafe.Pointer(&count)),
+	)
+	if ok == 0 {
+		return 0
+	}
+	keyDowns := 0
+	for i := 0; i < int(count); i++ {
+		if records[i].EventType != winKeyEvent {
+			continue
+		}
+		key := *(*winConsoleKeyEvent)(unsafe.Pointer(&records[i].Event[0]))
+		if key.KeyDown != 0 {
+			keyDowns++
+		}
+	}
+	return keyDowns
+}
+
 // decodeSingleKey converts one KEY_EVENT_RECORD. pasteRune/pasteChar report
 // whether the decoded value is plain text that may participate in a paste
 // burst (printable characters, newlines, tabs).
@@ -353,13 +383,19 @@ func (r *pausableTerminalInput) readConsoleKey() ([]byte, bool, error) {
 
 	// If more console input events are already queued and the first event is
 	// a printable/newline/tab character, collect the whole burst as a paste.
-	if canPaste && repeat == 1 && r.pendingConsoleEvents() >= 2 {
+	// Only queued key-down records count: key-up, focus, and resize records are
+	// not paste characters.
+	if canPaste && repeat == 1 && r.queuedKeyDowns() >= 2 {
 		var buf []rune
 		hasNewline := firstRune == '\n'
 		buf = append(buf, firstRune)
+		// rawFallback keeps every byte seen so a short burst (fast typing)
+		// returns all characters, not just the first one.
 		rawFallback := append([]byte(nil), seq...)
+		var trailing []byte
 		const maxBurstRunes = maxBracketedPasteBytes / 4
 
+	outer:
 		for r.pendingConsoleEvents() > 0 && len(buf) < maxBurstRunes {
 			var next winConsoleInputRecord
 			var n uint32
@@ -394,32 +430,24 @@ func (r *pausableTerminalInput) readConsoleKey() ([]byte, bool, error) {
 				rep = 128
 			}
 			for i := 0; i < rep; i++ {
-				if okPaste {
-					if nr == '\n' {
-						hasNewline = true
-					}
-					buf = append(buf, nr)
-				} else {
-					// A non-paste key inside the burst ends paste collection:
-					// keep it queued by stopping here (it is already consumed
-					// by this loop, so append it raw after the paste frame).
-					rawFallback = append(rawFallback, ns...)
-					break
+				if !okPaste {
+					// A non-paste key ends the burst. It must be delivered
+					// after any paste frame instead of being swallowed.
+					trailing = append(trailing, ns...)
+					break outer
 				}
+				if nr == '\n' {
+					hasNewline = true
+				}
+				buf = append(buf, nr)
+				rawFallback = append(rawFallback, ns...)
 			}
 		}
 
 		// Only frame as a paste when the burst is actually paste-like: a
-		// newline is present or the burst is long. Short bursts (fast typing
-		// in menus, 2-3 keys) pass through as raw key events.
-		if hasNewline || len(buf) >= 8 {
-			out := make([]byte, 0, len(buf)*3+16)
-			out = append(out, "\x1b[200~"...)
-			out = append(out, string(buf)...)
-			out = append(out, "\x1b[201~"...)
-			return out, true, nil
-		}
-		return rawFallback, true, nil
+		// newline is present or the burst is long. Short bursts (fast typing)
+		// pass through as raw key events with every character preserved.
+		return frameBurstPaste(buf, hasNewline, rawFallback, trailing), true, nil
 	}
 
 	if repeat > 1 {

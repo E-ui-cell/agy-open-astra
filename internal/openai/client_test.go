@@ -20,16 +20,16 @@ func (testTokenSource) AccessToken(context.Context) (string, error) {
 func TestBuildRequestMapsSystemToolsAndReasoning(t *testing.T) {
 	request := gemini.Request{
 		SystemInstruction: gemini.Content{Parts: []gemini.Part{{Text: "Be precise."}}},
-		Contents: []gemini.Content{{Role: "user", Parts: []gemini.Part{{Text: "Inspect this repository."}}}},
+		Contents:          []gemini.Content{{Role: "user", Parts: []gemini.Part{{Text: "Inspect this repository."}}}},
 		Tools: []map[string]any{{
 			"functionDeclarations": []gemini.FunctionDeclaration{{
-				Name: "read_file",
+				Name:        "read_file",
 				Description: "Read a file",
-				Parameters: map[string]any{"type": "object"},
+				Parameters:  map[string]any{"type": "object"},
 			}},
 		}},
 		GenerationConfig: map[string]any{
-			"thinkingConfig": map[string]any{"thinkingLevel": "HIGH"},
+			"thinkingConfig":   map[string]any{"thinkingLevel": "HIGH"},
 			"responseMimeType": "application/json",
 		},
 	}
@@ -62,15 +62,15 @@ func TestResponsesInputPreservesFunctionCallRoundTrip(t *testing.T) {
 		{Role: "user", Parts: []gemini.Part{{Text: "Read README.md"}}},
 		{Role: "model", Parts: []gemini.Part{{
 			FunctionCall: &gemini.FunctionCall{
-				ID: "call_123",
+				ID:   "call_123",
 				Name: "read_file",
 				Args: map[string]any{"path": "README.md"},
 			},
 		}}},
 		{Role: "user", Parts: []gemini.Part{{
 			FunctionResponse: &gemini.FunctionResponse{
-				ID: "call_123",
-				Name: "read_file",
+				ID:       "call_123",
+				Name:     "read_file",
 				Response: map[string]any{"output": "hello", "ok": true},
 			},
 		}}},
@@ -296,13 +296,13 @@ func TestCountInputTokensUsesAPIKeyResponsesPayload(t *testing.T) {
 
 	request := gemini.Request{
 		SystemInstruction: gemini.Content{Parts: []gemini.Part{{Text: "Follow the project rules."}}},
-		Contents: []gemini.Content{{Role: "user", Parts: []gemini.Part{{Text: "Inspect this repository."}}}},
+		Contents:          []gemini.Content{{Role: "user", Parts: []gemini.Part{{Text: "Inspect this repository."}}}},
 		Tools: []map[string]any{{"functionDeclarations": []gemini.FunctionDeclaration{{
 			Name: "read_file", Description: "Read a file", Parameters: map[string]any{"type": "object"},
 		}}}},
 		GenerationConfig: map[string]any{
-			"temperature": 0.2,
-			"thinkingConfig": map[string]any{"thinkingLevel": "default"},
+			"temperature":      0.2,
+			"thinkingConfig":   map[string]any{"thinkingLevel": "default"},
 			"responseMimeType": "application/json",
 		},
 	}
@@ -545,11 +545,10 @@ func TestUnsupportedReasoningFallbackDoesNotHideOtherBadRequests(t *testing.T) {
 	}
 }
 
-
 func TestOpenAIAPIModelReasoningCapabilities(t *testing.T) {
 	tests := []struct {
-		model string
-		wantKnown bool
+		model       string
+		wantKnown   bool
 		wantEfforts string
 	}{
 		{"gpt-6.1-sol", true, "low,medium,high,xhigh,max"},
@@ -573,8 +572,8 @@ func TestOpenAIAPIModelReasoningCapabilities(t *testing.T) {
 
 func TestOpenAIRequestOmitsEffortForKnownNonReasoningModel(t *testing.T) {
 	payload, err := buildAPIRequest("gpt-4.1", gemini.Request{
-		Contents: []gemini.Content{{Role:"user", Parts:[]gemini.Part{{Text:"hello"}}}},
-		GenerationConfig: map[string]any{"thinkingConfig":map[string]any{"thinkingLevel":"HIGH"}},
+		Contents:         []gemini.Content{{Role: "user", Parts: []gemini.Part{{Text: "hello"}}}},
+		GenerationConfig: map[string]any{"thinkingConfig": map[string]any{"thinkingLevel": "HIGH"}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -583,7 +582,6 @@ func TestOpenAIRequestOmitsEffortForKnownNonReasoningModel(t *testing.T) {
 		t.Fatalf("GPT-4.1 received unsupported reasoning field: %#v", payload)
 	}
 }
-
 
 func TestOpenAIAPIReasoningEffortValidation(t *testing.T) {
 	request := gemini.Request{GenerationConfig: map[string]any{
@@ -605,13 +603,20 @@ func TestOpenAIAPIReasoningEffortValidation(t *testing.T) {
 	}
 }
 
-
 func TestResponsesRequestForwardsOnlyExplicitTemperature(t *testing.T) {
-	request := gemini.Request{Contents: []gemini.Content{{Role:"user", Parts:[]gemini.Part{{Text:"hello"}}}}, GenerationConfig:map[string]any{"temperature":0.25}}
+	request := gemini.Request{Contents: []gemini.Content{{Role: "user", Parts: []gemini.Part{{Text: "hello"}}}}, GenerationConfig: map[string]any{"temperature": 0.25}}
 	payload, err := buildRequest("gpt-6.1-sol", request)
-	if err != nil { t.Fatal(err) }
-	if payload["temperature"] != 0.25 { t.Fatalf("temperature = %#v, want 0.25", payload["temperature"]) }
-	defaultPayload, err := buildRequest("gpt-6.1-sol", gemini.Request{Contents:[]gemini.Content{{Role:"user",Parts:[]gemini.Part{{Text:"hello"}}}},GenerationConfig:map[string]any{"thinkingConfig":map[string]any{"includeThoughts":false}}})
-	if err != nil { t.Fatal(err) }
-	if _, exists := defaultPayload["temperature"]; exists { t.Fatalf("unset temperature must be omitted: %#v", defaultPayload) }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if payload["temperature"] != 0.25 {
+		t.Fatalf("temperature = %#v, want 0.25", payload["temperature"])
+	}
+	defaultPayload, err := buildRequest("gpt-6.1-sol", gemini.Request{Contents: []gemini.Content{{Role: "user", Parts: []gemini.Part{{Text: "hello"}}}}, GenerationConfig: map[string]any{"thinkingConfig": map[string]any{"includeThoughts": false}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := defaultPayload["temperature"]; exists {
+		t.Fatalf("unset temperature must be omitted: %#v", defaultPayload)
+	}
 }

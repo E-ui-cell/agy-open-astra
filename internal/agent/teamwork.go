@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -483,8 +484,8 @@ func (a *Agent) writeTeamTextForContext(ctx context.Context, out io.Writer, text
 	if out != nil {
 		_, _ = io.WriteString(out, text)
 	}
-	if a.textSink != nil {
-		a.textSink(text)
+	if sink := a.currentTextSink(); sink != nil {
+		sink(text)
 	}
 }
 
@@ -1300,7 +1301,7 @@ func (a *Agent) RecoverTeamworkWorkerContext(parent context.Context, id string) 
 	}
 	currentRepo := strings.TrimSpace(string(currentRepoBytes))
 	savedRepo, err := filepath.EvalSymlinks(saved.WorkerRepoRoot)
-	if err != nil || filepath.Clean(savedRepo) != filepath.Clean(currentRepo) {
+	if err != nil || !sameRepoPath(savedRepo, currentRepo) {
 		return fmt.Errorf("worker snapshot belongs to a different workspace")
 	}
 	if saved.WorkerScope != "." {
@@ -1574,7 +1575,9 @@ func copyTeamWorkerFile(sourceRoot, snapshotRoot, src, dst string) (int64, error
 			return 0, err
 		}
 		if err := os.Symlink(link, dst); err != nil {
-			return 0, err
+			// Windows 7 without the symlink privilege cannot create links;
+			// copy the resolved bytes so the worker still starts.
+			return copyTeamWorkerFileBytes(resolved, dst, info.Mode())
 		}
 		return 0, nil
 	}
@@ -1662,4 +1665,32 @@ func maxInt(left, right int) int {
 		return left
 	}
 	return right
+}
+
+// sameRepoPath compares repository roots case-insensitively on Windows, where
+// drive letters and user directories can differ only by case.
+func sameRepoPath(a, b string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+	}
+	return filepath.Clean(a) == filepath.Clean(b)
+}
+
+// copyTeamWorkerFileBytes copies one regular file when a worker snapshot
+// cannot use links (for example Windows 7 without the symlink privilege).
+func copyTeamWorkerFileBytes(src, dst string, mode os.FileMode) (int64, error) {
+	input, err := os.Open(src)
+	if err != nil {
+		return 0, err
+	}
+	defer input.Close()
+	output, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode.Perm()|0200)
+	if err != nil {
+		return 0, err
+	}
+	n, err := io.Copy(output, input)
+	if closeErr := output.Close(); err == nil {
+		err = closeErr
+	}
+	return n, err
 }

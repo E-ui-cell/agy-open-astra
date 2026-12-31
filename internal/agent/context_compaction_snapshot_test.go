@@ -148,10 +148,10 @@ func TestContextCompactionCandidateRejectsStaleSessionEpochAndSource(t *testing.
 		Role: "user", Parts: []gemini.Part{{Text: "untracked appended row"}},
 	})
 	tests := []struct {
-		name    string
-		path    string
+		name     string
+		path     string
 		revision uint64
-		epoch   uint64
+		epoch    uint64
 		messages []gemini.Content
 	}{
 		{name: "different session", path: a.history.Path() + ".other", revision: 31, epoch: 7, messages: source},

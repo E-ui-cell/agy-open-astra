@@ -18,14 +18,21 @@ func (u *UI) openQuickActions() {
 			"Help · keyboard controls and feature guide",
 		},
 		values: []string{"skills", "teamwork", "schedule", "models", "agents", "settings", "permissions", "diff", "prompts", "help"},
-		kind: "quick-actions",
+		kind:   "quick-actions",
 		footer: "Enter open · type / to filter · Esc close",
 	}
-	if u.lineMode { u.clearPrompt(); u.renderLineOverlay() } else { u.render() }
+	if u.lineMode {
+		u.clearPrompt()
+		u.renderLineOverlay()
+	} else {
+		u.render()
+	}
 }
 
 func (u *UI) selectQuickAction(index int, ctx context.Context) {
-	if u.overlay == nil || index < 0 || index >= len(u.overlay.values) { return }
+	if u.overlay == nil || index < 0 || index >= len(u.overlay.values) {
+		return
+	}
 	action := u.overlay.values[index]
 	u.overlay = nil
 	switch action {
@@ -41,16 +48,24 @@ func (u *UI) selectQuickAction(index int, ctx context.Context) {
 		u.fetchAgents()
 	case "settings":
 		u.openSettings()
-		if u.lineMode { u.clearPrompt(); u.renderLineOverlay() }
+		if u.lineMode {
+			u.clearPrompt()
+			u.renderLineOverlay()
+		}
 	case "permissions":
 		u.overlay = &overlay{
-			title: "Permissions",
-			items: append([]string(nil), permissionModeNames...),
-			kind: "permissions",
+			title:  "Permissions",
+			items:  append([]string(nil), permissionModeNames...),
+			kind:   "permissions",
 			footer: "Enter apply · Esc close",
-			index: permissionIndex(u.agent.ApprovalMode()),
+			index:  permissionIndex(u.agent.ApprovalMode()),
 		}
-		if u.lineMode { u.clearPrompt(); u.renderLineOverlay() } else { u.render() }
+		if u.lineMode {
+			u.clearPrompt()
+			u.renderLineOverlay()
+		} else {
+			u.render()
+		}
 	case "diff":
 		u.showDiff()
 	case "prompts":

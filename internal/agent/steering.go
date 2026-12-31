@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/AmrUser-48/agy-open/internal/gemini"
@@ -49,6 +50,9 @@ func (a *Agent) pendingUserMessageCount() int {
 
 func trimSteeringText(text string) string {
 	const maxSteeringRunes = 65536
+	// Windows clipboard and console input commonly produce CRLF. Normalize
+	// those pairs before rejecting other control characters.
+	text = strings.ReplaceAll(text, "\r\n", "\n")
 	runes := []rune(text)
 	if len(runes) > maxSteeringRunes {
 		runes = runes[:maxSteeringRunes]

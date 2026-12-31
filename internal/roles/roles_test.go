@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -148,7 +149,7 @@ func TestReadOnlyRoleCannotAllowWriteTools(t *testing.T) {
 func TestRoleExecutionOverridesAndWorkspaceScopeValidate(t *testing.T) {
 	role := Definition{
 		Name: "scoped", Description: "Scoped worker", Instructions: "Inspect only assigned files.",
-		AllowedTools: []string{"list_files", "read_file", "search", "write_file", "edit_file"},
+		AllowedTools:   []string{"list_files", "read_file", "search", "write_file", "edit_file"},
 		PermissionMode: PermissionInherit, Model: "local-coder", Effort: "high",
 		WorkspaceSubdir: "internal/agent", MaxConcurrent: 1, MaxTurns: 40,
 		MaxToolCalls: 80, MaxRunSeconds: 600, MaxOutputBytes: 8192,
@@ -165,7 +166,7 @@ func TestRoleExecutionOverridesAndWorkspaceScopeValidate(t *testing.T) {
 		name string
 		edit func(*Definition)
 	}{
-		{"absolute workspace", func(r *Definition) { r.WorkspaceSubdir = filepath.Join(string(filepath.Separator), "tmp") }},
+		{"absolute workspace", func(r *Definition) { r.WorkspaceSubdir = os.TempDir() }},
 		{"parent traversal", func(r *Definition) { r.WorkspaceSubdir = "../outside" }},
 		{"invalid effort", func(r *Definition) { r.Effort = "turbo" }},
 		{"too many concurrent workers", func(r *Definition) { r.MaxConcurrent = 5 }},
@@ -245,7 +246,6 @@ func TestNoToolsRoleHasEmptyAllowlist(t *testing.T) {
 	}
 }
 
-
 func TestTeamworkRolesHaveBoundedCapabilities(t *testing.T) {
 	got := Defaults()
 	for _, name := range []string{"planner", "reviewer", "researcher"} {
@@ -274,14 +274,13 @@ func TestTeamworkRolesHaveBoundedCapabilities(t *testing.T) {
 	}
 }
 
-
 func TestSaveCreatesPrivateRoleWithoutOverwriting(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", root)
 	role := Definition{
 		Name: "log-auditor", Description: "Audits application logs.",
-		Instructions: "Inspect configured logs and report actionable errors.",
-		AllowedTools: []string{"list_files", "read_file", "search"},
+		Instructions:   "Inspect configured logs and report actionable errors.",
+		AllowedTools:   []string{"list_files", "read_file", "search"},
 		PermissionMode: PermissionReadOnly,
 	}
 	if err := Save(role); err != nil {
@@ -292,7 +291,7 @@ func TestSaveCreatesPrivateRoleWithoutOverwriting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0600 {
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 		t.Fatalf("role file mode = %o, want 0600", info.Mode().Perm())
 	}
 	loaded, err := Load()
@@ -335,7 +334,6 @@ func TestSaveRejectsUnsafeOrIncompleteGeneratedRole(t *testing.T) {
 		t.Fatalf("Save incomplete role error = %v", err)
 	}
 }
-
 
 func TestResearcherDefaultsToAntigravityGoogleGrounding(t *testing.T) {
 	researcher, ok := Find(Defaults(), "researcher")
@@ -411,7 +409,6 @@ func TestRoleProviderAndSearchModeValidation(t *testing.T) {
 		t.Fatal("unsupported role search mode was accepted")
 	}
 }
-
 
 func TestLoadUpgradesUnmodifiedBuiltinAllowlistForResearchTool(t *testing.T) {
 	root := t.TempDir()

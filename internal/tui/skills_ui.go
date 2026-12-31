@@ -5,14 +5,20 @@ import "fmt"
 func (u *UI) openSkills() {
 	skills := u.agent.RefreshSkills()
 	active := make(map[string]bool)
-	for _, name := range u.agent.ActiveSkillNames() { active[name] = true }
+	for _, name := range u.agent.ActiveSkillNames() {
+		active[name] = true
+	}
 	items := make([]string, 0, len(skills))
 	values := make([]string, 0, len(skills))
 	for _, skill := range skills {
 		mark := "○ "
-		if active[skill.Name] { mark = "● " }
+		if active[skill.Name] {
+			mark = "● "
+		}
 		scope := skill.Source
-		if scope == "" { scope = "user" }
+		if scope == "" {
+			scope = "user"
+		}
 		items = append(items, mark+skill.Name+" · "+skill.Description+" ["+scope+"]")
 		values = append(values, skill.Name)
 	}
@@ -21,10 +27,10 @@ func (u *UI) openSkills() {
 		values = []string{""}
 	}
 	u.overlay = &overlay{
-		title: "Agent skills",
-		items: items,
+		title:  "Agent skills",
+		items:  items,
 		values: values,
-		kind: "skills",
+		kind:   "skills",
 		footer: "Enter toggle · ● enabled for future requests · Esc close",
 	}
 	if u.lineMode {

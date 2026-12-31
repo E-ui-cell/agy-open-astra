@@ -28,14 +28,19 @@ var (
 	winGlobalLock             = winKernel32.NewProc("GlobalLock")
 	winGlobalUnlock           = winKernel32.NewProc("GlobalUnlock")
 	winGlobalSize             = winKernel32.NewProc("GlobalSize")
+	winGetConsoleWindow       = winKernel32.NewProc("GetConsoleWindow")
 )
 
 // openWindowsClipboard retries briefly because another process (or the
 // clipboard owner itself) may hold the clipboard open on Windows 7.
 func openWindowsClipboard() error {
 	var lastErr error
+	owner, _, _ := winGetConsoleWindow.Call()
+	if owner == 0 {
+		return errors.New("could not obtain a console window for clipboard ownership")
+	}
 	for i := 0; i < 5; i++ {
-		ok, _, err := winOpenClipboard.Call(0)
+		ok, _, err := winOpenClipboard.Call(owner)
 		if ok != 0 {
 			return nil
 		}

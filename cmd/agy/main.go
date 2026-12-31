@@ -84,7 +84,7 @@ func main() {
 			}
 			modelProvider := cfg.ModelProvider
 			if len(os.Args) > 3 {
-				fmt.Fprintln(os.Stderr, "agy: usage: agy models [gemini|gemini-api|ai-studio|gemini-live|openai|openai-api|openai-compatible|openrouter|groq]")
+				fmt.Fprintln(os.Stderr, "agy: usage: agy models [gemini|gemini-api|ai-studio|gemini-live|openai|openai-api|openai-compatible|openrouter|groq|nvidia]")
 				os.Exit(2)
 			}
 			if len(os.Args) == 3 {
@@ -405,6 +405,9 @@ func main() {
 
 	if *inputFormat == "stream-json" {
 		sc := bufio.NewScanner(os.Stdin)
+		// Stream-json prompts can carry pasted files or long instructions well
+		// beyond the 64 KiB default token limit.
+		sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
 		for sc.Scan() {
 			var event map[string]any
 			if json.Unmarshal(sc.Bytes(), &event) != nil {
@@ -420,7 +423,7 @@ func main() {
 			}
 			start := time.Now()
 			var buf bytes.Buffer
-			ctx, cancel := context.WithTimeout(context.Background(), *printTimeout)
+			ctx, cancel := printContext(*printTimeout)
 			runErr := a.RunPrompt(ctx, content, &buf)
 			runErr = printTimeoutError(runErr, ctx, *printTimeout)
 			cancel()

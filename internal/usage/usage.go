@@ -12,13 +12,13 @@ type TokenUsage struct {
 	Model    string `json:"model,omitempty"`
 	Source   string `json:"source,omitempty"`
 
-	InputTokens          *int64 `json:"inputTokens,omitempty"`
-	CachedInputTokens    *int64 `json:"cachedInputTokens,omitempty"`
+	InputTokens           *int64 `json:"inputTokens,omitempty"`
+	CachedInputTokens     *int64 `json:"cachedInputTokens,omitempty"`
 	CacheWriteInputTokens *int64 `json:"cacheWriteInputTokens,omitempty"`
-	OutputTokens         *int64 `json:"outputTokens,omitempty"`
-	ReasoningTokens      *int64 `json:"reasoningTokens,omitempty"`
-	ToolUseTokens        *int64 `json:"toolUseTokens,omitempty"`
-	TotalTokens          *int64 `json:"totalTokens,omitempty"`
+	OutputTokens          *int64 `json:"outputTokens,omitempty"`
+	ReasoningTokens       *int64 `json:"reasoningTokens,omitempty"`
+	ToolUseTokens         *int64 `json:"toolUseTokens,omitempty"`
+	TotalTokens           *int64 `json:"totalTokens,omitempty"`
 }
 
 func (u *TokenUsage) HasCounters() bool {
@@ -49,12 +49,12 @@ func FromOpenAIChatCompletion(provider, model string, fields map[string]any) *To
 		return nil
 	}
 	u := &TokenUsage{
-		Provider: provider,
-		Model:    model,
-		Source:   "chat.completion.usage",
-		InputTokens: number(fields["prompt_tokens"]),
+		Provider:     provider,
+		Model:        model,
+		Source:       "chat.completion.usage",
+		InputTokens:  number(fields["prompt_tokens"]),
 		OutputTokens: number(fields["completion_tokens"]),
-		TotalTokens: number(fields["total_tokens"]),
+		TotalTokens:  number(fields["total_tokens"]),
 	}
 	if details, ok := fields["prompt_tokens_details"].(map[string]any); ok {
 		u.CachedInputTokens = number(details["cached_tokens"])
@@ -75,12 +75,12 @@ func FromOpenAIResponses(provider, model string, fields map[string]any) *TokenUs
 		return nil
 	}
 	u := &TokenUsage{
-		Provider:    provider,
-		Model:       model,
-		Source:      "response.usage",
-		InputTokens: number(fields["input_tokens"]),
+		Provider:     provider,
+		Model:        model,
+		Source:       "response.usage",
+		InputTokens:  number(fields["input_tokens"]),
 		OutputTokens: number(fields["output_tokens"]),
-		TotalTokens: number(fields["total_tokens"]),
+		TotalTokens:  number(fields["total_tokens"]),
 	}
 	if details, ok := fields["input_tokens_details"].(map[string]any); ok {
 		u.CachedInputTokens = number(details["cached_tokens"])
@@ -104,13 +104,13 @@ func FromGeminiMetadata(provider, model string, fields map[string]any) *TokenUsa
 	u := &TokenUsage{
 		Provider:          provider,
 		Model:             model,
-		Source:             "usageMetadata",
-		InputTokens:        number(fields["promptTokenCount"]),
-		CachedInputTokens:  number(fields["cachedContentTokenCount"]),
-		OutputTokens:       number(fields["candidatesTokenCount"]),
-		ReasoningTokens:    number(fields["thoughtsTokenCount"]),
-		ToolUseTokens:      number(fields["toolUsePromptTokenCount"]),
-		TotalTokens:        number(fields["totalTokenCount"]),
+		Source:            "usageMetadata",
+		InputTokens:       number(fields["promptTokenCount"]),
+		CachedInputTokens: number(fields["cachedContentTokenCount"]),
+		OutputTokens:      number(fields["candidatesTokenCount"]),
+		ReasoningTokens:   number(fields["thoughtsTokenCount"]),
+		ToolUseTokens:     number(fields["toolUsePromptTokenCount"]),
+		TotalTokens:       number(fields["totalTokenCount"]),
 	}
 	if !u.HasCounters() {
 		return nil
@@ -126,13 +126,13 @@ func FromGeminiInteraction(provider, model string, fields map[string]any) *Token
 	u := &TokenUsage{
 		Provider:          provider,
 		Model:             model,
-		Source:             "interaction.usage",
-		InputTokens:        number(fields["total_input_tokens"]),
-		CachedInputTokens:  number(fields["total_cached_tokens"]),
-		OutputTokens:       number(fields["total_output_tokens"]),
-		ReasoningTokens:    number(fields["total_thought_tokens"]),
-		ToolUseTokens:      number(fields["total_tool_use_tokens"]),
-		TotalTokens:        number(fields["total_tokens"]),
+		Source:            "interaction.usage",
+		InputTokens:       number(fields["total_input_tokens"]),
+		CachedInputTokens: number(fields["total_cached_tokens"]),
+		OutputTokens:      number(fields["total_output_tokens"]),
+		ReasoningTokens:   number(fields["total_thought_tokens"]),
+		ToolUseTokens:     number(fields["total_tool_use_tokens"]),
+		TotalTokens:       number(fields["total_tokens"]),
 	}
 	if !u.HasCounters() {
 		return nil
@@ -145,20 +145,20 @@ func FromGeminiInteraction(provider, model string, fields map[string]any) *Token
 type Totals struct {
 	Responses int64 `json:"responses"`
 
-	InputTokens          int64 `json:"inputTokens"`
-	InputSamples         int64 `json:"inputSamples"`
-	CachedInputTokens    int64 `json:"cachedInputTokens"`
-	CachedInputSamples   int64 `json:"cachedInputSamples"`
+	InputTokens           int64 `json:"inputTokens"`
+	InputSamples          int64 `json:"inputSamples"`
+	CachedInputTokens     int64 `json:"cachedInputTokens"`
+	CachedInputSamples    int64 `json:"cachedInputSamples"`
 	CacheWriteInputTokens int64 `json:"cacheWriteInputTokens"`
-	CacheWriteSamples    int64 `json:"cacheWriteSamples"`
-	OutputTokens         int64 `json:"outputTokens"`
-	OutputSamples        int64 `json:"outputSamples"`
-	ReasoningTokens      int64 `json:"reasoningTokens"`
-	ReasoningSamples     int64 `json:"reasoningSamples"`
-	ToolUseTokens        int64 `json:"toolUseTokens"`
-	ToolUseSamples       int64 `json:"toolUseSamples"`
-	TotalTokens          int64 `json:"totalTokens"`
-	TotalSamples         int64 `json:"totalSamples"`
+	CacheWriteSamples     int64 `json:"cacheWriteSamples"`
+	OutputTokens          int64 `json:"outputTokens"`
+	OutputSamples         int64 `json:"outputSamples"`
+	ReasoningTokens       int64 `json:"reasoningTokens"`
+	ReasoningSamples      int64 `json:"reasoningSamples"`
+	ToolUseTokens         int64 `json:"toolUseTokens"`
+	ToolUseSamples        int64 `json:"toolUseSamples"`
+	TotalTokens           int64 `json:"totalTokens"`
+	TotalSamples          int64 `json:"totalSamples"`
 }
 
 func (t *Totals) Add(record *TokenUsage) {

@@ -11,10 +11,10 @@ import (
 
 func TestRequestTokenDeltaUsesProviderReportedSamples(t *testing.T) {
 	tests := []struct {
-		name                         string
-		total, samples               int64
+		name                           string
+		total, samples                 int64
 		previousTotal, previousSamples int64
-		want                         string
+		want                           string
 	}{
 		{name: "new reported tokens", total: 353, samples: 2, previousTotal: 40, previousSamples: 1, want: "313"},
 		{name: "missing counter", total: 0, samples: 1, previousSamples: 1, want: "—"},
@@ -75,8 +75,8 @@ func TestRequestStatusRenderSequenceLeavesPromptRowAfterFinalStatus(t *testing.T
 
 func TestRequestStatusTextShowsElapsedSecondsAndAnimationFrame(t *testing.T) {
 	ui := &UI{
-		requestStarted:      time.Now().Add(-1600 * time.Millisecond),
-		requestStatusFrame:  1,
+		requestStarted:     time.Now().Add(-1600 * time.Millisecond),
+		requestStatusFrame: 1,
 	}
 	got := ui.requestStatusText(false)
 	if !strings.HasPrefix(got, "⠙  ") {
@@ -88,7 +88,6 @@ func TestRequestStatusTextShowsElapsedSecondsAndAnimationFrame(t *testing.T) {
 	}
 }
 
-
 func TestAnimateDoesNotRedrawRequestStatusWhileApprovalPending(t *testing.T) {
 	readPipe, writePipe, err := os.Pipe()
 	if err != nil {
@@ -98,9 +97,9 @@ func TestAnimateDoesNotRedrawRequestStatusWhileApprovalPending(t *testing.T) {
 	os.Stdout = writePipe
 
 	ui := &UI{
-		working:           true,
-		lineMode:          true,
-		approval:          &approvalRequest{action: "shell", target: "make test"},
+		working:             true,
+		lineMode:            true,
+		approval:            &approvalRequest{action: "shell", target: "make test"},
 		requestStatusActive: true,
 		requestStatusFrame:  7,
 		requestStarted:      time.Now().Add(-2 * time.Second),
@@ -130,8 +129,8 @@ func TestAnimateDoesNotRedrawRequestStatusWhileApprovalPending(t *testing.T) {
 
 func TestSchedulerEscapeErasesCurrentOverlayBeforeClosing(t *testing.T) {
 	ui := &UI{
-		lineMode:       true,
-		overlay:        &overlay{kind: "scheduler-home"},
+		lineMode:        true,
+		overlay:         &overlay{kind: "scheduler-home"},
 		lineOverlayRows: 3,
 	}
 	ui.handleLineOverlay(context.Background(), "ESC")

@@ -34,6 +34,7 @@ func TestSplitThoughtPartsKeepsThoughtsOutOfConversation(t *testing.T) {
 func TestSetShowThoughtsPersistsIndependently(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	a := &Agent{cfg: config.Config{Effort: "high", ShowThoughts: false}}
 	if err := a.SetShowThoughts(true); err != nil {

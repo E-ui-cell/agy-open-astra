@@ -99,7 +99,7 @@ func TestGeminiStreamRetriesTransientHTTPErrorOnFreshConnection(t *testing.T) {
 	diagnostics := &RequestDiagnostics{}
 	content, err := client.GenerateStreamWithRetry(context.Background(), Request{
 		Diagnostics: diagnostics,
-		Contents: []Content{{Role: "user", Parts: []Part{{Text: "hello"}}}},
+		Contents:    []Content{{Role: "user", Parts: []Part{{Text: "hello"}}}},
 	}, nil, func(attempt int, _ error) {
 		retryAttempts = append(retryAttempts, attempt)
 	})
@@ -250,7 +250,6 @@ func TestGeminiStreamRetriesAfterPartialOutputWithoutDuplicatingText(t *testing.
 	}
 }
 
-
 func TestGeminiStreamCancellationStopsRetryBackoff(t *testing.T) {
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -260,7 +259,9 @@ func TestGeminiStreamCancellationStopsRetryBackoff(t *testing.T) {
 	}))
 	defer server.Close()
 	client, err := NewAPI("gemini-3.8-flash", "test-key")
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	client.Base = server.URL
 	client.HTTP = server.Client()
 
@@ -276,14 +277,18 @@ func TestGeminiStreamCancellationStopsRetryBackoff(t *testing.T) {
 	}()
 	select {
 	case attempt := <-retrying:
-		if attempt != 2 { t.Fatalf("retry attempt = %d, want 2", attempt) }
+		if attempt != 2 {
+			t.Fatalf("retry attempt = %d, want 2", attempt)
+		}
 	case <-time.After(time.Second):
 		t.Fatal("Gemini did not reach retry backoff")
 	}
 	cancel()
 	select {
 	case err := <-done:
-		if err != context.Canceled { t.Fatalf("GenerateStream error = %v, want context.Canceled", err) }
+		if err != context.Canceled {
+			t.Fatalf("GenerateStream error = %v, want context.Canceled", err)
+		}
 	case <-time.After(200 * time.Millisecond):
 		t.Fatal("Gemini retry backoff ignored request cancellation")
 	}
@@ -297,13 +302,17 @@ func TestGeminiStreamCancellationStopsResponseParsing(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, "data: "+`{"candidates":[{"content":{"role":"model","parts":[{"text":"partial"}]}}]}`+"\n\n")
-		if flusher, ok := w.(http.Flusher); ok { flusher.Flush() }
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
 		close(started)
 		<-r.Context().Done()
 	}))
 	defer server.Close()
 	client, err := NewAPI("gemini-3.8-flash", "test-key")
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	client.Base = server.URL
 	client.HTTP = server.Client()
 
@@ -323,7 +332,9 @@ func TestGeminiStreamCancellationStopsResponseParsing(t *testing.T) {
 	cancel()
 	select {
 	case err := <-done:
-		if err != context.Canceled { t.Fatalf("GenerateStream error = %v, want context.Canceled", err) }
+		if err != context.Canceled {
+			t.Fatalf("GenerateStream error = %v, want context.Canceled", err)
+		}
 	case <-time.After(200 * time.Millisecond):
 		t.Fatal("Gemini stream parser ignored request cancellation")
 	}
@@ -359,7 +370,6 @@ func TestGeminiStreamDoesNotApplyHTTPClientTotalTimeout(t *testing.T) {
 		t.Fatalf("stream content = %#v", content.Parts)
 	}
 }
-
 
 func TestGeminiStreamMergesSameProviderToolCallIDButPreservesDistinctCalls(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

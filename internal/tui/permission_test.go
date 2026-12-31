@@ -33,7 +33,6 @@ func TestPermissionModesShareOneCanonicalOrder(t *testing.T) {
 	}
 }
 
-
 func TestApprovalShortcutAllowsRemainingResponse(t *testing.T) {
 	decision, response, selected := approvalDecisionForKey("RUNE:a", false, false)
 	if !selected || !response || decision != tools.ApprovalOnce {

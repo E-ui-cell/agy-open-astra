@@ -26,20 +26,27 @@ func assertNoArtifactFiles(t *testing.T, store *Store) {
 	}
 }
 
-
 func TestInlineOutputSharesMemoryBudgetWithArtifacts(t *testing.T) {
 	store := testArtifactStore(t)
 	remaining := OutputArtifactSessionMemoryLimit - 1
 	for remaining > 0 {
 		chunk := remaining
-		if chunk > OutputArtifactMemoryLimit { chunk = OutputArtifactMemoryLimit }
-		if err := store.ReserveInlineOutput(chunk); err != nil { t.Fatal(err) }
+		if chunk > OutputArtifactMemoryLimit {
+			chunk = OutputArtifactMemoryLimit
+		}
+		if err := store.ReserveInlineOutput(chunk); err != nil {
+			t.Fatal(err)
+		}
 		remaining -= chunk
 	}
 	capture, err := store.BeginArtifactCapture("shell")
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	output := strings.Repeat("x", OutputArtifactInlineLimit+1)
-	if _, err := capture.Write([]byte(output)); err != nil { t.Fatal(err) }
+	if _, err := capture.Write([]byte(output)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := capture.Finalize(); !errors.Is(err, ErrArtifactMemoryLimit) {
 		t.Fatalf("Finalize error = %v, want combined session memory limit", err)
 	}
@@ -58,16 +65,26 @@ func TestInlineOutputEnforcesPerOutputLimit(t *testing.T) {
 
 func TestClearArtifactsReleasesAllSessionMemoryReservations(t *testing.T) {
 	store := testArtifactStore(t)
-	if err := store.ReserveInlineOutput(1024); err != nil { t.Fatal(err) }
+	if err := store.ReserveInlineOutput(1024); err != nil {
+		t.Fatal(err)
+	}
 	artifact, err := store.SaveArtifact("shell", strings.Repeat("z", OutputArtifactInlineLimit+1))
-	if err != nil || artifact == nil { t.Fatalf("SaveArtifact = %#v, err=%v", artifact, err) }
+	if err != nil || artifact == nil {
+		t.Fatalf("SaveArtifact = %#v, err=%v", artifact, err)
+	}
 	store.ClearArtifacts()
-	if store.HasArtifacts() { t.Fatal("ClearArtifacts retained complete artifact bytes") }
+	if store.HasArtifacts() {
+		t.Fatal("ClearArtifacts retained complete artifact bytes")
+	}
 	remaining := OutputArtifactSessionMemoryLimit
 	for remaining > 0 {
 		chunk := remaining
-		if chunk > OutputArtifactMemoryLimit { chunk = OutputArtifactMemoryLimit }
-		if err := store.ReserveInlineOutput(chunk); err != nil { t.Fatalf("ClearArtifacts did not release the full session budget: %v", err) }
+		if chunk > OutputArtifactMemoryLimit {
+			chunk = OutputArtifactMemoryLimit
+		}
+		if err := store.ReserveInlineOutput(chunk); err != nil {
+			t.Fatalf("ClearArtifacts did not release the full session budget: %v", err)
+		}
 		remaining -= chunk
 	}
 	assertNoArtifactFiles(t, store)

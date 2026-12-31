@@ -119,7 +119,6 @@ func TestInsertNewlineAtCursorIsUndoable(t *testing.T) {
 	}
 }
 
-
 func TestVerticalCursorMovementAcrossSoftWrappedRows(t *testing.T) {
 	u := &UI{input: []rune("abcdefghij"), cursor: 8, termCols: 10, termRows: 24}
 	if !u.moveCursorVertical(-1) {
@@ -135,7 +134,6 @@ func TestVerticalCursorMovementAcrossSoftWrappedRows(t *testing.T) {
 		t.Fatalf("down cursor = %d, want 8", u.cursor)
 	}
 }
-
 
 func TestCtrlTTransposesCharactersAroundCursor(t *testing.T) {
 	u := &UI{input: []rune("abcd"), cursor: 2}

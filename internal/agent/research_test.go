@@ -25,7 +25,7 @@ func TestResearchToolRunsDedicatedAntigravityWorkerForOpenAIParent(t *testing.T)
 			MaxWorkers:    config.DefaultMaxWorkers,
 			ApprovalMode:  tools.ModeReadOnly,
 		},
-		tools:          tools.New(root, tools.ModeReadOnly),
+		tools:           tools.New(root, tools.ModeReadOnly),
 		roleDefinitions: roles.Defaults(),
 		activeRole:      parentRole,
 	}
@@ -57,11 +57,11 @@ func TestResearchToolRunsDedicatedAntigravityWorkerForOpenAIParent(t *testing.T)
 		researcher.AllowedTools = []string{"*"}
 		researcher.PermissionMode = roles.PermissionInherit
 		workerAgent = &Agent{
-			cfg:            cfg,
-			model:          model,
-			tools:          tools.New(workerRoot, cfg.ApprovalMode),
-			history:        workerHistory,
-			effort:         cfg.Effort,
+			cfg:             cfg,
+			model:           model,
+			tools:           tools.New(workerRoot, cfg.ApprovalMode),
+			history:         workerHistory,
+			effort:          cfg.Effort,
 			roleDefinitions: roles.Defaults(),
 			activeRole:      researcher,
 			toolDefs:        declarations(),

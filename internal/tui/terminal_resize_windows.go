@@ -10,7 +10,7 @@ import (
 
 type terminalResizeSignal struct{}
 
-func (terminalResizeSignal) Signal() {}
+func (terminalResizeSignal) Signal()        {}
 func (terminalResizeSignal) String() string { return "terminal resized" }
 
 func watchTerminalResize(ch chan os.Signal) func() {
@@ -26,7 +26,9 @@ func watchTerminalResize(ch chan os.Signal) func() {
 				return
 			case <-ticker.C:
 				nextCols, nextRows := size()
-				if nextCols == cols && nextRows == rows { continue }
+				if nextCols == cols && nextRows == rows {
+					continue
+				}
 				cols, rows = nextCols, nextRows
 				select {
 				case ch <- terminalResizeSignal{}:

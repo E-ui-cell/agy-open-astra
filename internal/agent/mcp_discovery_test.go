@@ -132,13 +132,13 @@ func TestMCPDiscoveryRespectsExistingRoleAndPermissionGates(t *testing.T) {
 	defer manager.Close()
 
 	cases := []struct {
-		name string
-		approvalMode string
-		roleAllowed bool
-		forcedReadOnly bool
+		name               string
+		approvalMode       string
+		roleAllowed        bool
+		forcedReadOnly     bool
 		blockFileMutations bool
-		mcpEnabled bool
-		want bool
+		mcpEnabled         bool
+		want               bool
 	}{
 		{"ask with MCP role", tools.ModeAsk, true, false, false, true, true},
 		{"read-only permission", tools.ModeReadOnly, true, false, false, true, false},
@@ -155,11 +155,11 @@ func TestMCPDiscoveryRespectsExistingRoleAndPermissionGates(t *testing.T) {
 				allowed = append(allowed, "mcp")
 			}
 			agent := &Agent{
-				cfg: config.Config{MCPEnabled: test.mcpEnabled},
-				tools: tools.New(t.TempDir(), test.approvalMode),
-				mcp: manager,
-				activeRole: rolecfg.Definition{Name: "test", AllowedTools: allowed},
-				forcedReadOnly: test.forcedReadOnly,
+				cfg:                config.Config{MCPEnabled: test.mcpEnabled},
+				tools:              tools.New(t.TempDir(), test.approvalMode),
+				mcp:                manager,
+				activeRole:         rolecfg.Definition{Name: "test", AllowedTools: allowed},
+				forcedReadOnly:     test.forcedReadOnly,
 				blockFileMutations: test.blockFileMutations,
 			}
 			if got := agent.mcpDiscoveryEnabled(); got != test.want {
@@ -172,8 +172,8 @@ func TestMCPDiscoveryRespectsExistingRoleAndPermissionGates(t *testing.T) {
 func TestMCPUnactivatedToolCannotExecute(t *testing.T) {
 	agent := &Agent{
 		tools: tools.New(t.TempDir(), tools.ModeAuto),
-		mcp: mcp.NewManager(t.TempDir(), []config.MCPServerConfig{{Name: "helper", Command: "unused"}}),
-		cfg: config.Config{ModelProvider: "groq", MCPEnabled: true},
+		mcp:   mcp.NewManager(t.TempDir(), []config.MCPServerConfig{{Name: "helper", Command: "unused"}}),
+		cfg:   config.Config{ModelProvider: "groq", MCPEnabled: true},
 	}
 	defer agent.mcp.Close()
 	result := agent.callToolWithMCPActivation(context.Background(), "mcp__helper__echo", map[string]any{"value": "no"}, map[string]struct{}{})
@@ -246,28 +246,31 @@ func TestAgentMCPHelperProcess(t *testing.T) {
 	os.Exit(0)
 }
 
-
 func TestRunContextDoesNotStartMCPWhenGlobalSwitchIsOff(t *testing.T) {
 	root := t.TempDir()
 	startMarker := filepath.Join(root, "started")
 	manager := mcp.NewManager(root, []config.MCPServerConfig{{
 		Name: "helper", Command: os.Args[0],
 		Args: []string{"-test.run=TestAgentMCPHelperProcess"},
-		Env: map[string]string{"AGY_AGENT_MCP_HELPER": "1", "AGY_AGENT_MCP_START_MARKER": startMarker},
+		Env:  map[string]string{"AGY_AGENT_MCP_HELPER": "1", "AGY_AGENT_MCP_START_MARKER": startMarker},
 	}})
 	defer manager.Close()
 	history, err := session.New("none")
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer history.Close()
 	model := &mcpDiscoveryTestModel{responses: []gemini.Content{
 		{Role: "model", Parts: []gemini.Part{{Text: "ordinary chat response"}}},
 	}}
 	agent := &Agent{
-		cfg: config.Config{ModelProvider: "groq", Model: "mcp-discovery-test", MCPEnabled: false, SessionCompression: "none"},
+		cfg:   config.Config{ModelProvider: "groq", Model: "mcp-discovery-test", MCPEnabled: false, SessionCompression: "none"},
 		model: model, tools: tools.New(root, tools.ModeAuto), history: history,
 		effort: "default", toolDefs: declarations(), mcp: manager,
 	}
-	if err := agent.RunContext(context.Background(), "hello", io.Discard); err != nil { t.Fatal(err) }
+	if err := agent.RunContext(context.Background(), "hello", io.Discard); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := os.Stat(startMarker); !os.IsNotExist(err) {
 		t.Fatalf("MCP server started while globally disabled; stat err=%v", err)
 	}
@@ -287,31 +290,36 @@ func TestRunContextDoesNotRepeatMCPToolsListOnEveryChatTurn(t *testing.T) {
 	manager := mcp.NewManager(root, []config.MCPServerConfig{{
 		Name: "helper", Command: os.Args[0],
 		Args: []string{"-test.run=TestAgentMCPHelperProcess"},
-		Env: map[string]string{"AGY_AGENT_MCP_HELPER": "1", "AGY_AGENT_MCP_LIST_MARKER": listMarker},
+		Env:  map[string]string{"AGY_AGENT_MCP_HELPER": "1", "AGY_AGENT_MCP_LIST_MARKER": listMarker},
 	}})
 	defer manager.Close()
 	history, err := session.New("none")
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer history.Close()
 	model := &mcpDiscoveryTestModel{responses: []gemini.Content{
 		{Role: "model", Parts: []gemini.Part{{Text: "first response"}}},
 		{Role: "model", Parts: []gemini.Part{{Text: "second response"}}},
 	}}
 	agent := &Agent{
-		cfg: config.Config{ModelProvider: "groq", Model: "mcp-discovery-test", MCPEnabled: true, SessionCompression: "none"},
+		cfg:   config.Config{ModelProvider: "groq", Model: "mcp-discovery-test", MCPEnabled: true, SessionCompression: "none"},
 		model: model, tools: tools.New(root, tools.ModeAuto), history: history,
 		effort: "default", toolDefs: declarations(), mcp: manager,
 	}
 	for _, prompt := range []string{"first", "second"} {
-		if err := agent.RunContext(context.Background(), prompt, io.Discard); err != nil { t.Fatal(err) }
+		if err := agent.RunContext(context.Background(), prompt, io.Discard); err != nil {
+			t.Fatal(err)
+		}
 	}
 	marker, err := os.ReadFile(listMarker)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if got := strings.Count(string(marker), "listed"); got != 1 {
 		t.Fatalf("MCP tools/list ran %d times for two chat turns, want once; log=%q", got, marker)
 	}
 }
-
 
 // TestUpdateConfigGlobalMCPOffStopsConnectedServer verifies the user-facing
 // settings update closes already-running subprocesses, clears their schemas,
@@ -319,6 +327,7 @@ func TestRunContextDoesNotRepeatMCPToolsListOnEveryChatTurn(t *testing.T) {
 func TestUpdateConfigGlobalMCPOffStopsConnectedServer(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 
 	cfg, err := config.Load()
@@ -328,10 +337,10 @@ func TestUpdateConfigGlobalMCPOffStopsConnectedServer(t *testing.T) {
 	root := t.TempDir()
 	cfg.MCPEnabled = true
 	cfg.MCPServers = []config.MCPServerConfig{{
-		Name: "helper",
+		Name:    "helper",
 		Command: os.Args[0],
-		Args: []string{"-test.run=TestAgentMCPHelperProcess"},
-		Env: map[string]string{"AGY_AGENT_MCP_HELPER": "1"},
+		Args:    []string{"-test.run=TestAgentMCPHelperProcess"},
+		Env:     map[string]string{"AGY_AGENT_MCP_HELPER": "1"},
 	}}
 
 	roles, err := rolecfg.Load()
@@ -355,15 +364,15 @@ func TestUpdateConfigGlobalMCPOffStopsConnectedServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent := &Agent{
-		cfg: cfg,
-		model: &mcpDiscoveryTestModel{},
-		tools: tools.New(root, cfg.ApprovalMode),
-		history: history,
-		effort: cfg.Effort,
-		toolDefs: declarations(),
-		mcp: manager,
+		cfg:             cfg,
+		model:           &mcpDiscoveryTestModel{},
+		tools:           tools.New(root, cfg.ApprovalMode),
+		history:         history,
+		effort:          cfg.Effort,
+		toolDefs:        declarations(),
+		mcp:             manager,
 		roleDefinitions: roles,
-		activeRole: activeRole,
+		activeRole:      activeRole,
 	}
 	t.Cleanup(func() {
 		_ = agent.Close()
@@ -401,7 +410,6 @@ func TestUpdateConfigGlobalMCPOffStopsConnectedServer(t *testing.T) {
 		t.Fatalf("remote MCP call after global OFF = %#v", call)
 	}
 }
-
 
 func TestMCPDiscoveryDescriptionIsCompactAndRetainsPagingContract(t *testing.T) {
 	declaration := mcpSearchDeclaration()

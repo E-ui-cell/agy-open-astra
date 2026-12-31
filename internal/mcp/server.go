@@ -80,9 +80,9 @@ func handleServerRequest(ctx context.Context, output io.Writer, state *serverSta
 			return writeRPCError(output, request.ID, -32602, "server/discover requires MCP 2026-07-28 request metadata")
 		}
 		result := map[string]any{
-			"resultType": "complete",
+			"resultType":        "complete",
 			"supportedVersions": append([]string{CurrentProtocolVersion}, legacyVersions...),
-			"capabilities": map[string]any{"tools": map[string]any{"listChanged": false}},
+			"capabilities":      map[string]any{"tools": map[string]any{"listChanged": false}},
 			"_meta": map[string]any{"io.modelcontextprotocol/serverInfo": map[string]any{
 				"name": "agy-open", "version": "0.8.7",
 			}},
@@ -106,8 +106,8 @@ func handleServerRequest(ctx context.Context, output io.Writer, state *serverSta
 		state.legacy = true
 		return writeRPCResult(output, request.ID, map[string]any{
 			"protocolVersion": selected,
-			"capabilities": map[string]any{"tools": map[string]any{"listChanged": false}},
-			"serverInfo": map[string]any{"name": "agy-open", "version": "0.8.7"},
+			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
+			"serverInfo":      map[string]any{"name": "agy-open", "version": "0.8.7"},
 		})
 	case "ping":
 		if !hasID {

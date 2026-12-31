@@ -14,6 +14,7 @@ func systemPromptTestAgent(t *testing.T) *Agent {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 
 	a, err := New(t.TempDir(), config.Config{
@@ -35,6 +36,7 @@ func systemPromptTestAgent(t *testing.T) *Agent {
 func TestSystemPromptProfilesSeedDefaultsAndPreserveUserFiles(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 
 	profiles, err := ListSystemPromptProfiles()
@@ -91,6 +93,7 @@ func TestSetSystemPromptProfilePersistsContentAndFilename(t *testing.T) {
 func TestSystemPromptProfileRejectsTraversalAndSymlinks(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	if err := ensureSystemPromptDefaults(); err != nil {
 		t.Fatal(err)

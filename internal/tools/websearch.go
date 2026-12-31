@@ -18,7 +18,7 @@ const (
 	maxWebResponseBytes = 2 << 20
 	maxWebResultCount   = 8
 	maxWebSnippetBytes  = 1600
-	maxWebExtractChars = 24000
+	maxWebExtractChars  = 24000
 )
 
 type WebResearch struct {
@@ -151,12 +151,12 @@ func (w *WebResearch) Fetch(ctx context.Context, sourceURL, query string, maxCha
 		maxChars = maxWebExtractChars
 	}
 	payload := map[string]any{
-		"urls":             sourceURL,
+		"urls":              sourceURL,
 		"chunks_per_source": 3,
-		"extract_depth":    "basic",
-		"format":           "markdown",
-		"timeout":          20,
-		"include_usage":    false,
+		"extract_depth":     "basic",
+		"format":            "markdown",
+		"timeout":           20,
+		"include_usage":     false,
 	}
 	if query = strings.TrimSpace(query); query != "" {
 		if len(query) > 400 {

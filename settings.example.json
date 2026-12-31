@@ -12,7 +12,7 @@
   "approvalMode": "ask",
   "theme": "dark",
   "colorScheme": "terminal",
-  "altScreenMode": "never",
+  "altScreenMode": "auto",
   "notifications": false,
   "showTips": true,
   "verbosity": "high",

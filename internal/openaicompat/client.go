@@ -328,6 +328,11 @@ func (c *Client) GenerateStream(ctx context.Context, request gemini.Request, onT
 		tokenEstimate = estimateNVIDIATokens(len(raw), c.maxOutputTokens)
 	}
 
+	// 429 and transient 5xx are different failure classes. Sharing one counter
+	// made a single 429 plus one 503 exhaust the transient budget after a
+	// single retry and misreport the number of retries attempted.
+	rateLimitAttempts := 0
+	transientAttempts := 0
 	for attempt := 0; ; attempt++ {
 		var groqReservation *GroqQuotaReservation
 		if c.groqQuotaLimiter != nil {
@@ -390,9 +395,10 @@ func (c *Client) GenerateStream(ctx context.Context, request gemini.Request, onT
 			if !c.retryOn429 {
 				return gemini.Content{}, fmt.Errorf("%s API returned 429 and automatic retry is disabled (Retry-After=%q): %s", providerName, retryAfter, strings.TrimSpace(string(body)))
 			}
-			if attempt >= nvidiaMaxRetries {
+			if rateLimitAttempts >= nvidiaMaxRetries {
 				return gemini.Content{}, fmt.Errorf("%s API remained rate limited after %d retries (Retry-After=%q): %s", providerName, nvidiaMaxRetries, retryAfter, strings.TrimSpace(string(body)))
 			}
+			rateLimitAttempts++
 			// The reservation counts this request attempt but releases its
 			// token estimate because a 429 did not generate a completion.
 			continue
@@ -427,8 +433,9 @@ func (c *Client) GenerateStream(ctx context.Context, request gemini.Request, onT
 					zero := int64(0)
 					groqReservation.Reconcile(&zero, &zero)
 				}
-				if attempt < transientMaxRetries {
-					delay := transientRetryDelay(attempt, resp.Header.Get("Retry-After"), time.Now())
+				if transientAttempts < transientMaxRetries {
+					delay := transientRetryDelay(transientAttempts, resp.Header.Get("Retry-After"), time.Now())
+					transientAttempts++
 					select {
 					case <-ctx.Done():
 						return gemini.Content{}, ctx.Err()
@@ -437,7 +444,7 @@ func (c *Client) GenerateStream(ctx context.Context, request gemini.Request, onT
 					continue
 				}
 				return gemini.Content{}, fmt.Errorf("%s API stayed unavailable after %d retries (%s): %s%s",
-					c.providerLabel(), transientMaxRetries, resp.Status,
+					c.providerLabel(), transientAttempts, resp.Status,
 					strings.TrimSpace(string(body)), providerTransientHint(c.Provider, body))
 			}
 			if friendly := providerStatusError(c.Provider, c.requestModel(), resp.StatusCode, body); friendly != "" {
@@ -624,6 +631,7 @@ func (c *Client) readStream(ctx context.Context, body io.Reader, onText func(str
 
 	var text strings.Builder
 	var thought strings.Builder
+	var thinkSplitter thinkContentSplitter
 	lastDeltaWasThought := false
 	emitDelta := func(value string, isThought bool) {
 		if value == "" {
@@ -674,9 +682,10 @@ func (c *Client) readStream(ctx context.Context, body io.Reader, onText func(str
 			Choices []struct {
 				Index int `json:"index"`
 				Delta struct {
-					Content          string `json:"content"`
-					Reasoning        string `json:"reasoning"`
-					ReasoningContent string `json:"reasoning_content"`
+					Content          string            `json:"content"`
+					Reasoning        string            `json:"reasoning"`
+					ReasoningContent string            `json:"reasoning_content"`
+					ReasoningDetails []reasoningDetail `json:"reasoning_details"`
 					ToolCalls        []struct {
 						Index    int    `json:"index"`
 						ID       string `json:"id"`
@@ -713,10 +722,20 @@ func (c *Client) readStream(ctx context.Context, body io.Reader, onText func(str
 				if reasoningDelta == "" {
 					reasoningDelta = choice.Delta.ReasoningContent
 				}
+				if reasoningDelta == "" {
+					reasoningDelta = reasoningDetailText(choice.Delta.ReasoningDetails)
+				}
 				emitDelta(reasoningDelta, true)
 			}
 			if delta := choice.Delta.Content; delta != "" {
-				emitDelta(delta, false)
+				// Some models embed reasoning in the content stream as
+				// <think>...</think>. Split it so it follows the same
+				// visibility preference as dedicated reasoning fields.
+				answer, thoughtPart := thinkSplitter.Split(delta)
+				if includeThoughts {
+					emitDelta(thoughtPart, true)
+				}
+				emitDelta(answer, false)
 			}
 			for _, update := range choice.Delta.ToolCalls {
 				call := toolCalls[update.Index]
@@ -750,6 +769,12 @@ func (c *Client) readStream(ctx context.Context, body io.Reader, onText func(str
 	}
 
 	result := gemini.Content{Role: "model", Usage: providerUsage}
+	if answer, thoughtPart := thinkSplitter.Finish(); answer != "" || thoughtPart != "" {
+		if includeThoughts {
+			emitDelta(thoughtPart, true)
+		}
+		emitDelta(answer, false)
+	}
 	if value := thought.String(); value != "" && includeThoughts {
 		result.Parts = append(result.Parts, gemini.Part{Text: value, Thought: true})
 	}
@@ -1461,9 +1486,10 @@ func decodeCompletion(raw []byte, includeThoughts bool) (gemini.Content, error) 
 		Usage   map[string]any  `json:"usage"`
 		Choices []struct {
 			Message struct {
-				Content          string `json:"content"`
-				Reasoning        string `json:"reasoning"`
-				ReasoningContent string `json:"reasoning_content"`
+				Content          string            `json:"content"`
+				Reasoning        string            `json:"reasoning"`
+				ReasoningContent string            `json:"reasoning_content"`
+				ReasoningDetails []reasoningDetail `json:"reasoning_details"`
 				ToolCalls        []struct {
 					ID       string `json:"id"`
 					Type     string `json:"type"`
@@ -1487,17 +1513,22 @@ func decodeCompletion(raw []byte, includeThoughts bool) (gemini.Content, error) 
 	result := gemini.Content{Role: "model"}
 	result.Usage = tokenusage.FromOpenAIChatCompletion("", response.Model, response.Usage)
 	message := response.Choices[0].Message
-	if includeThoughts {
-		reasoning := message.Reasoning
-		if reasoning == "" {
-			reasoning = message.ReasoningContent
-		}
-		if reasoning != "" {
-			result.Parts = append(result.Parts, gemini.Part{Text: reasoning, Thought: true})
-		}
+	reasoning := message.Reasoning
+	if reasoning == "" {
+		reasoning = message.ReasoningContent
 	}
-	if message.Content != "" {
-		result.Parts = append(result.Parts, gemini.Part{Text: message.Content})
+	if reasoning == "" {
+		reasoning = reasoningDetailText(message.ReasoningDetails)
+	}
+	if reasoning != "" && includeThoughts {
+		result.Parts = append(result.Parts, gemini.Part{Text: reasoning, Thought: true})
+	}
+	answer, embeddedThought := splitThinkBlocks(message.Content)
+	if embeddedThought != "" && includeThoughts {
+		result.Parts = append(result.Parts, gemini.Part{Text: embeddedThought, Thought: true})
+	}
+	if answer != "" {
+		result.Parts = append(result.Parts, gemini.Part{Text: answer})
 	}
 	for index, call := range message.ToolCalls {
 		args, err := decodeToolArguments(call.Function.Arguments)

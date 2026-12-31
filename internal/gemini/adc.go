@@ -30,7 +30,9 @@ func agentPlatformLiveWebSocketEndpoint(location string) string {
 func (c *LiveClient) agentPlatformCredentials(ctx context.Context) (projectID, location, token, endpoint string, err error) {
 	projectID = strings.TrimSpace(c.ProjectID)
 	location = strings.TrimSpace(c.Location)
-	if location == "" { location = "us-central1" }
+	if location == "" {
+		location = "us-central1"
+	}
 	endpoint = strings.TrimSpace(c.AgentPlatformEndpoint)
 	if endpoint == "" {
 		endpoint = agentPlatformLiveWebSocketEndpoint(location)
@@ -46,7 +48,9 @@ func (c *LiveClient) agentPlatformCredentials(ctx context.Context) (projectID, l
 		if credentialsErr != nil {
 			return "", "", "", "", fmt.Errorf("Google Application Default Credentials are unavailable: %w; run 'gcloud auth application-default login' and set GOOGLE_CLOUD_PROJECT", credentialsErr)
 		}
-		if projectID == "" { projectID = strings.TrimSpace(credentials.ProjectID) }
+		if projectID == "" {
+			projectID = strings.TrimSpace(credentials.ProjectID)
+		}
 		tokenSource = credentials.TokenSource
 	}
 	if projectID == "" {
@@ -74,18 +78,26 @@ func agentPlatformModelResource(projectID, location, model string) string {
 
 func (c *LiveClient) openAgentPlatformSocket(ctx context.Context) (*liveWebSocket, string, error) {
 	projectID, location, token, endpoint, err := c.agentPlatformCredentials(ctx)
-	if err != nil { return nil, "", err }
+	if err != nil {
+		return nil, "", err
+	}
 	socket, err := dialLiveWebSocketAuth(ctx, endpoint, "", token)
-	if err != nil { return nil, "", err }
+	if err != nil {
+		return nil, "", err
+	}
 	return socket, agentPlatformModelResource(projectID, location, c.Model), nil
 }
 
 // ValidateADC checks credentials, project/model access, and the Agent Platform
 // Live setup handshake without generating a user response.
 func (c *LiveClient) ValidateADC(ctx context.Context) error {
-	if c == nil { return errors.New("Gemini Live client is nil") }
+	if c == nil {
+		return errors.New("Gemini Live client is nil")
+	}
 	socket, modelResource, err := c.openAgentPlatformSocket(ctx)
-	if err != nil { return fmt.Errorf("initialize Gemini Live Agent Platform credentials: %w", err) }
+	if err != nil {
+		return fmt.Errorf("initialize Gemini Live Agent Platform credentials: %w", err)
+	}
 	defer socket.close()
 	setup := buildLiveSetup(c.Model, Request{})
 	setup["model"] = modelResource
@@ -94,9 +106,15 @@ func (c *LiveClient) ValidateADC(ctx context.Context) error {
 	}
 	for {
 		message, err := readLiveProtocolMessage(socket, true)
-		if err != nil { return fmt.Errorf("wait for Gemini Live Agent Platform setup: %w", err) }
-		if err := liveMessageError(message); err != nil { return err }
-		if _, ok := message["setupComplete"]; ok { return nil }
+		if err != nil {
+			return fmt.Errorf("wait for Gemini Live Agent Platform setup: %w", err)
+		}
+		if err := liveMessageError(message); err != nil {
+			return err
+		}
+		if _, ok := message["setupComplete"]; ok {
+			return nil
+		}
 	}
 }
 

@@ -64,17 +64,17 @@ func TestParseGeneratedRoleRejectsWildcardUnknownFieldsAndUnsafeReadOnlyTools(t 
 	}{
 		{
 			name: "wildcard tools",
-			raw: strings.Replace(generatedReadOnlyRole, `["list_files", "read_file", "search"]`, `["*"]`, 1),
+			raw:  strings.Replace(generatedReadOnlyRole, `["list_files", "read_file", "search"]`, `["*"]`, 1),
 			want: "wildcard access is not allowed",
 		},
 		{
 			name: "unknown field",
-			raw: strings.Replace(generatedReadOnlyRole, `"name": "audit-specialist",`, `"name": "audit-specialist", "surprise": true,`, 1),
+			raw:  strings.Replace(generatedReadOnlyRole, `"name": "audit-specialist",`, `"name": "audit-specialist", "surprise": true,`, 1),
 			want: "unknown field",
 		},
 		{
 			name: "read-only shell",
-			raw: strings.Replace(generatedReadOnlyRole, `"search"]`, `"search", "shell"]`, 1),
+			raw:  strings.Replace(generatedReadOnlyRole, `"search"]`, `"search", "shell"]`, 1),
 			want: "read-only roles cannot allow",
 		},
 	}
@@ -121,8 +121,8 @@ func TestSaveRoleRefreshesTheLiveRoleCatalog(t *testing.T) {
 	a := &Agent{roleDefinitions: definitions}
 	role := rolecfg.Definition{
 		Name: "config-auditor", Description: "Reviews configuration safely.",
-		Instructions: "Read assigned configuration and report exact findings.",
-		AllowedTools: []string{"list_files", "read_file", "search"},
+		Instructions:   "Read assigned configuration and report exact findings.",
+		AllowedTools:   []string{"list_files", "read_file", "search"},
 		PermissionMode: rolecfg.PermissionReadOnly,
 	}
 	if err := a.SaveRole(role); err != nil {

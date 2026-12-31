@@ -62,7 +62,7 @@ func (a *Agent) prefetchAntigravityGoogleSearch(
 	if content.Usage != nil {
 		if err := a.recordProviderUsage(content.Usage); err != nil {
 			a.notifyForContext(ctx, Event{
-				Kind: "history_error",
+				Kind:   "history_error",
 				Output: "persist Google Search preflight usage: " + err.Error(),
 			})
 		}

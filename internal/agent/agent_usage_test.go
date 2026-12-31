@@ -6,8 +6,8 @@ import (
 
 	"github.com/AmrUser-48/agy-open/internal/config"
 	"github.com/AmrUser-48/agy-open/internal/session"
-	tokenusage "github.com/AmrUser-48/agy-open/internal/usage"
 	"github.com/AmrUser-48/agy-open/internal/tools"
+	tokenusage "github.com/AmrUser-48/agy-open/internal/usage"
 )
 
 func TestProviderUsageIsPersistedOutsideConversationMessages(t *testing.T) {
@@ -65,7 +65,7 @@ func TestResumeRestoresProviderUsageButHidesMetadataFromTranscript(t *testing.T)
 	current := session.Open(filepath.Join(t.TempDir(), "current.jsonl"), "none")
 	agent := &Agent{
 		history: current,
-		tools: tools.New(t.TempDir(), tools.ModeAuto),
+		tools:   tools.New(t.TempDir(), tools.ModeAuto),
 	}
 	if err := agent.resumeEntry(session.Entry{Path: path}); err != nil {
 		t.Fatalf("resumeEntry: %v", err)
@@ -92,8 +92,8 @@ func TestContextStatusReservesOutputAndSafetyHeadroomBeforeReportingInputBudget(
 			Provider: "groq", Model: "qwen/qwen3.8-27b",
 			Source: "chat.completion.usage", InputTokens: usageValue(6000),
 		},
-		contextCompactions: 2,
-		contextCompactPending: true,
+		contextCompactions:           2,
+		contextCompactPending:        true,
 		contextCompactionInputTokens: 7000,
 	}
 	status := agent.ContextStatus()
@@ -115,7 +115,7 @@ func TestContextStatusReservesOutputAndSafetyHeadroomBeforeReportingInputBudget(
 
 func TestContextStatusClampsRemainingInputBudgetAtZero(t *testing.T) {
 	agent := &Agent{
-		cfg: config.Config{ContextWindowTokens: 8192, ContextOutputReserveTokens: 1024},
+		cfg:               config.Config{ContextWindowTokens: 8192, ContextOutputReserveTokens: 1024},
 		lastProviderUsage: &tokenusage.TokenUsage{InputTokens: usageValue(8000)},
 	}
 	status := agent.ContextStatus()
@@ -126,12 +126,11 @@ func TestContextStatusClampsRemainingInputBudgetAtZero(t *testing.T) {
 
 func usageValue(value int64) *int64 { return &value }
 
-
 func TestProviderUsageMarksLatestResponseWhenProviderOmitsCounters(t *testing.T) {
 	history := session.Open(filepath.Join(t.TempDir(), "usage.jsonl"), "none")
 	defer history.Close()
 	agent := &Agent{
-		cfg: config.Config{ModelProvider: "groq", Model: "groq:qwen/qwen3.8-27b"},
+		cfg:     config.Config{ModelProvider: "groq", Model: "groq:qwen/qwen3.8-27b"},
 		history: history,
 	}
 	if err := agent.recordProviderUsage(nil); err != nil {
@@ -145,7 +144,6 @@ func TestProviderUsageMarksLatestResponseWhenProviderOmitsCounters(t *testing.T)
 		t.Fatalf("response totals = %#v", totals)
 	}
 }
-
 
 func TestProviderUsagePersistenceFailureDoesNotLoseInMemoryCounters(t *testing.T) {
 	root := t.TempDir()
@@ -165,13 +163,15 @@ func TestProviderUsagePersistenceFailureDoesNotLoseInMemoryCounters(t *testing.T
 }
 
 func TestNewSessionResetsProviderUsageSummary(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testHome := t.TempDir()
+	t.Setenv("HOME", testHome)
+	t.Setenv("USERPROFILE", testHome)
 	history := session.Open(filepath.Join(t.TempDir(), "previous-session.jsonl"), "none")
 	previousPath := history.Path()
 	agent := &Agent{
-		cfg: config.Config{SessionCompression: "none"},
+		cfg:     config.Config{SessionCompression: "none"},
 		history: history,
-		tools: tools.New(t.TempDir(), tools.ModeAuto),
+		tools:   tools.New(t.TempDir(), tools.ModeAuto),
 	}
 	if err := agent.persistActivity(session.Message{Role: "user", Content: "previous session"}); err != nil {
 		t.Fatal(err)
@@ -204,12 +204,11 @@ func TestNewSessionResetsProviderUsageSummary(t *testing.T) {
 	_ = agent.history.Close()
 }
 
-
 func TestContextStatusUsesConfiguredSafetyHeadroom(t *testing.T) {
 	agent := &Agent{
 		cfg: config.Config{
-			ContextWindowTokens: 8192,
-			ContextOutputReserveTokens: 1024,
+			ContextWindowTokens:         8192,
+			ContextOutputReserveTokens:  1024,
 			ContextSafetyHeadroomTokens: 256,
 		},
 		lastProviderUsage: &tokenusage.TokenUsage{InputTokens: usageValue(6000)},

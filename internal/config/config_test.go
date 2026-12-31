@@ -2,18 +2,22 @@ package config
 
 import (
 	"os"
-	"strings"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 )
 
-func isolateSettingsHome(t *testing.T) {
+func isolateSettingsHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	// On Windows os.UserHomeDir reads USERPROFILE, not HOME; isolate legacy
+	// settings paths too so migration tests never touch a developer's profile.
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
+	return home
 }
-
 
 func TestLegacyGlobalGroundingMigratesToTheActiveModel(t *testing.T) {
 	isolateSettingsHome(t)
@@ -48,7 +52,9 @@ func TestLegacyThoughtVisibilityMigratesToProviderFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := Load()
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !got.VerboseGemini || !got.VerboseNVIDIA || got.ShowThoughts {
 		t.Fatalf("legacy thought setting migration = Gemini:%t NVIDIA:%t legacy:%t", got.VerboseGemini, got.VerboseNVIDIA, got.ShowThoughts)
 	}
@@ -59,10 +65,16 @@ func TestLegacyThoughtVisibilityMigratesToProviderFlags(t *testing.T) {
 
 func TestProviderSpecificVerboseSettingsDoNotMigrateOverExplicitValues(t *testing.T) {
 	isolateSettingsHome(t)
-	if err := os.MkdirAll(filepath.Dir(path()), 0700); err != nil { t.Fatal(err) }
-	if err := os.WriteFile(path(), []byte(`{"showThoughts":true,"verboseGemini":false,"verboseNVIDIA":true}`), 0600); err != nil { t.Fatal(err) }
+	if err := os.MkdirAll(filepath.Dir(path()), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path(), []byte(`{"showThoughts":true,"verboseGemini":false,"verboseNVIDIA":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	got, err := Load()
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if got.VerboseGemini || !got.VerboseNVIDIA {
 		t.Fatalf("explicit provider settings were overwritten: Gemini:%t NVIDIA:%t", got.VerboseGemini, got.VerboseNVIDIA)
 	}
@@ -155,6 +167,28 @@ func TestInvalidStoredMaxTurnsUsesDefault(t *testing.T) {
 	}
 }
 
+func TestMalformedSettingsReturnsErrorAndPreservesFile(t *testing.T) {
+	isolateSettingsHome(t)
+	if err := os.MkdirAll(filepath.Dir(path()), 0700); err != nil {
+		t.Fatal(err)
+	}
+	malformed := []byte(`{"model":"truncated"`)
+	if err := os.WriteFile(path(), malformed, 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), strconv.Quote(path())) {
+		t.Fatalf("Load() error = %v, want a diagnostic naming %q", err, path())
+	}
+	got, readErr := os.ReadFile(path())
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if string(got) != string(malformed) {
+		t.Fatalf("malformed settings were modified: %q", got)
+	}
+}
+
 func TestVersionedMaxTurns12IsPreserved(t *testing.T) {
 	isolateSettingsHome(t)
 	if err := os.MkdirAll(filepath.Dir(path()), 0700); err != nil {
@@ -212,9 +246,9 @@ func TestModelFiltersPersistInSettingsJSON(t *testing.T) {
 	cfg := defaults()
 	for provider, filter := range map[string]string{
 		"openrouter": "qwen 27b",
-		"groq": "qwen",
+		"groq":       "qwen",
 		"gemini-api": "gemini-3.8",
-		"nvidia": "nemotron",
+		"nvidia":     "nemotron",
 	} {
 		if err := cfg.SetModelFilter(provider, filter); err != nil {
 			t.Fatal(err)
@@ -300,13 +334,18 @@ func TestEmptySystemPromptOverridesDefault(t *testing.T) {
 }
 
 func TestPreviousSettingsPathIsReadAsFallback(t *testing.T) {
-	isolateSettingsHome(t)
+	home := isolateSettingsHome(t)
+	previousPath := previousSettingsPath()
+	rel, err := filepath.Rel(filepath.Clean(home), filepath.Clean(previousPath))
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		t.Fatalf("legacy settings path %q escapes temporary test home %q", previousPath, home)
+	}
 
-	if err := os.MkdirAll(filepath.Dir(previousSettingsPath()), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(previousPath), 0700); err != nil {
 		t.Fatalf("create previous settings directory: %v", err)
 	}
 	const customPrompt = "Migrated user instructions"
-	if err := os.WriteFile(previousSettingsPath(), []byte(`{"systemPrompt":"Migrated user instructions"}`), 0600); err != nil {
+	if err := os.WriteFile(previousPath, []byte(`{"systemPrompt":"Migrated user instructions"}`), 0600); err != nil {
 		t.Fatalf("write previous settings: %v", err)
 	}
 
@@ -337,7 +376,6 @@ func TestExistingSettingsKeepDefaultSystemPrompt(t *testing.T) {
 		t.Fatalf("systemPrompt = %q, want default %q", got.SystemPrompt, defaults().SystemPrompt)
 	}
 }
-
 
 func TestVersionOneShippedDefaultsMigrateToUnlimited(t *testing.T) {
 	isolateSettingsHome(t)
@@ -430,7 +468,6 @@ func TestLegacyShippedDefaultMigratesAndPreservesCustomTurns(t *testing.T) {
 	}
 }
 
-
 func TestSetSettingAllowsZeroTurnLimit(t *testing.T) {
 	cfg := defaults()
 	if err := SetSetting(&cfg, "maxTurns", "0"); err != nil {
@@ -443,7 +480,6 @@ func TestSetSettingAllowsZeroTurnLimit(t *testing.T) {
 		t.Fatal("negative maxTurns unexpectedly accepted")
 	}
 }
-
 
 func TestDefaultTeamworkWorkerLimit(t *testing.T) {
 	if got := defaults().MaxWorkers; got != 3 {
@@ -532,7 +568,6 @@ func TestVersionFourSettingsReceiveNVIDIARetryDefaults(t *testing.T) {
 	}
 }
 
-
 func TestContextWindowSettingsPersistAndValidate(t *testing.T) {
 	isolateSettingsHome(t)
 	cfg := defaults()
@@ -572,34 +607,58 @@ func TestContextWindowSettingsPersistAndValidate(t *testing.T) {
 	}
 }
 
-
 func TestRemoteMCPDefaultsOffAndExplicitTogglePersists(t *testing.T) {
 	isolateSettingsHome(t)
 	cfg := defaults()
-	if cfg.MCPEnabled { t.Fatal("remote MCP must default off") }
-	if err := cfg.UpsertMCPServer(MCPServerConfig{Name: "helper", Command: "helper-command"}); err != nil { t.Fatal(err) }
-	if cfg.MCPEnabled { t.Fatal("adding an MCP server implicitly enabled global MCP") }
-	if err := Save(cfg); err != nil { t.Fatal(err) }
+	if cfg.MCPEnabled {
+		t.Fatal("remote MCP must default off")
+	}
+	if err := cfg.UpsertMCPServer(MCPServerConfig{Name: "helper", Command: "helper-command"}); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MCPEnabled {
+		t.Fatal("adding an MCP server implicitly enabled global MCP")
+	}
+	if err := Save(cfg); err != nil {
+		t.Fatal(err)
+	}
 	loaded, err := Load()
-	if err != nil { t.Fatal(err) }
-	if loaded.MCPEnabled { t.Fatal("legacy server definitions should remain globally disabled") }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.MCPEnabled {
+		t.Fatal("legacy server definitions should remain globally disabled")
+	}
 	if len(loaded.MCPServers) != 1 || loaded.MCPServers[0].Name != "helper" {
 		t.Fatalf("server definitions lost while off: %#v", loaded.MCPServers)
 	}
-	if err := SetSetting(&loaded, "mcpEnabled", "true"); err != nil { t.Fatal(err) }
-	if err := Save(loaded); err != nil { t.Fatal(err) }
+	if err := SetSetting(&loaded, "mcpEnabled", "true"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(loaded); err != nil {
+		t.Fatal(err)
+	}
 	enabled, err := Load()
-	if err != nil { t.Fatal(err) }
-	if !enabled.MCPEnabled { t.Fatal("explicit MCP enable was not persisted") }
-	if err := SetSetting(&enabled, "mcpEnabled", "false"); err != nil { t.Fatal(err) }
-	if err := Save(enabled); err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !enabled.MCPEnabled {
+		t.Fatal("explicit MCP enable was not persisted")
+	}
+	if err := SetSetting(&enabled, "mcpEnabled", "false"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(enabled); err != nil {
+		t.Fatal(err)
+	}
 	disabled, err := Load()
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if disabled.MCPEnabled || len(disabled.MCPServers) != 1 {
 		t.Fatalf("global off must preserve MCP definitions: %#v", disabled)
 	}
 }
-
 
 func TestDefaultNVIDIAMaxOutputTokens(t *testing.T) {
 	if got := defaults().NVIDIAMaxOutputTokens; got != 32768 {
@@ -641,5 +700,72 @@ func TestCustomNVIDIAMaxOutputTokensSurviveMigration(t *testing.T) {
 	}
 	if got.NVIDIAMaxOutputTokens != 8192 {
 		t.Fatalf("custom NVIDIA max output tokens = %d, want preserved 8192", got.NVIDIAMaxOutputTokens)
+	}
+}
+
+func TestSaveIsAtomicAndLeavesNoTempFiles(t *testing.T) {
+	isolateSettingsHome(t)
+	cfg := defaults()
+	cfg.SystemPrompt = "first write"
+	if err := Save(cfg); err != nil {
+		t.Fatalf("first save: %v", err)
+	}
+	first, err := os.ReadFile(path())
+	if err != nil {
+		t.Fatalf("read saved settings: %v", err)
+	}
+	if !strings.Contains(string(first), "first write") {
+		t.Fatalf("first save content missing marker: %s", first)
+	}
+	cfg.SystemPrompt = "second write"
+	if err := Save(cfg); err != nil {
+		t.Fatalf("second save: %v", err)
+	}
+	second, err := os.ReadFile(path())
+	if err != nil {
+		t.Fatalf("read replaced settings: %v", err)
+	}
+	if !strings.Contains(string(second), "second write") {
+		t.Fatalf("second save content missing marker: %s", second)
+	}
+	entries, err := os.ReadDir(filepath.Dir(path()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".settings-") && strings.HasSuffix(entry.Name(), ".tmp") {
+			t.Fatalf("atomic save leaked temp file %q", entry.Name())
+		}
+	}
+}
+
+func TestSavePreservesExistingFileWhenWriteFails(t *testing.T) {
+	isolateSettingsHome(t)
+	cfg := defaults()
+	cfg.SystemPrompt = "original"
+	if err := Save(cfg); err != nil {
+		t.Fatalf("seed save: %v", err)
+	}
+	saved := path()
+	if err := os.Chmod(saved, 0400); err != nil {
+		t.Skipf("cannot make settings read-only: %v", err)
+	}
+	defer func() { _ = os.Chmod(saved, 0600) }()
+	broken := cfg
+	broken.SystemPrompt = "must not appear"
+	// A read-only settings file makes the final rename fail on POSIX; the
+	// previous complete file must survive the failed attempt.
+	if err := Save(broken); err == nil {
+		t.Skip("rename over read-only file succeeded on this platform/filesystem")
+	}
+	kept, err := os.ReadFile(saved)
+	if err != nil {
+		t.Fatalf("read surviving settings: %v", err)
+	}
+	if strings.Contains(string(kept), "must not appear") {
+		t.Fatal("failed save replaced or corrupted the previous settings")
+	}
+	if !strings.Contains(string(kept), "original") {
+		t.Fatalf("previous settings lost: %s", kept)
 	}
 }

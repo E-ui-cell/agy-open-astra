@@ -380,6 +380,9 @@ func (c *Client) generatePublic(ctx context.Context, req Request) (Content, erro
 	// Public Gemini API requests must not contain metadata-only or empty Part
 	// objects. These have no data oneof set and are rejected with INVALID_ARGUMENT.
 	req.SystemInstruction.Parts = validRequestParts(req.SystemInstruction.Parts)
+	// req.Contents shares its backing array with the caller. Copy it before
+	// replacing any Parts slice header, or the caller's request is mutated.
+	req.Contents = append([]Content(nil), req.Contents...)
 	for i := range req.Contents {
 		req.Contents[i].Parts = validRequestParts(req.Contents[i].Parts)
 	}
@@ -984,6 +987,9 @@ func prepareGeminiRequest(req Request) Request {
 		req.ToolConfig.IncludeServerSideToolInvocations = true
 	}
 	req.SystemInstruction.Parts = validRequestParts(req.SystemInstruction.Parts)
+	// req.Contents shares its backing array with the caller. Copy it before
+	// replacing any Parts slice header, or the caller's request is mutated.
+	req.Contents = append([]Content(nil), req.Contents...)
 	for i := range req.Contents {
 		req.Contents[i].Parts = validRequestParts(req.Contents[i].Parts)
 	}
@@ -1133,10 +1139,12 @@ func cleanGeminiSchemaValue(value any) any {
 
 // validRequestParts drops parts that JSON would encode without a Gemini Part.data
 // payload. In particular, thoughtSignature is metadata, not a payload by itself.
+// Keep inline image data and avoid reusing the caller's backing array: request
+// filtering must not mutate the agent's conversation history.
 func validRequestParts(parts []Part) []Part {
-	valid := parts[:0]
+	valid := make([]Part, 0, len(parts))
 	for _, part := range parts {
-		if part.Text == "" && part.FunctionCall == nil && part.FunctionResponse == nil {
+		if part.Text == "" && part.FunctionCall == nil && part.FunctionResponse == nil && part.InlineData == nil {
 			continue
 		}
 		valid = append(valid, part)

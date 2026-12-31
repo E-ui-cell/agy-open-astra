@@ -18,8 +18,29 @@ var platformWorkspaceCommands = map[string]bool{
 	"tasklist": true, "type": true, "ver": true, "where": true, "whoami": true,
 }
 
-// platformExecutable resolves an allowlisted command through PATH lookup.
+// windowsCmdBuiltins are implemented by cmd.exe, not by a standalone
+// executable, so exec.LookPath cannot find them. They are executed through
+// cmd.exe /d /c after strict argument validation.
+var windowsCmdBuiltins = map[string]bool{
+	"dir": true, "echo": true, "type": true, "ver": true,
+}
+
+// needsCmdWrapper reports whether the allowlisted command is a cmd.exe
+// built-in that must be invoked through the command interpreter.
+func needsCmdWrapper(name string) bool { return windowsCmdBuiltins[name] }
+
+// platformExecutable resolves an allowlisted command through PATH lookup,
+// falling back to the command interpreter for cmd.exe built-ins.
 func platformExecutable(name string) (string, error) {
+	if windowsCmdBuiltins[name] {
+		if comspec := os.Getenv("COMSPEC"); comspec != "" {
+			return comspec, nil
+		}
+		if root := os.Getenv("SystemRoot"); root != "" {
+			return filepath.Join(root, "System32", "cmd.exe"), nil
+		}
+		return "cmd.exe", nil
+	}
 	return exec.LookPath(name)
 }
 

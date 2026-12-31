@@ -78,3 +78,23 @@ func TestEditFileCheckedRefusesBinaryAndLeavesNoTempFiles(t *testing.T) {
 		t.Fatalf("temp files leaked: %d entries", len(entries))
 	}
 }
+
+func TestEditFileCheckedRejectsEmptyOldText(t *testing.T) {
+	root := t.TempDir()
+	w := New(root, "auto")
+	path := filepath.Join(root, "sample.txt")
+	if err := os.WriteFile(path, []byte("alpha beta"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result := w.EditFileChecked("sample.txt", "", "INSERTED", "", true)
+	if result.OK {
+		t.Fatalf("empty old_text was accepted: %#v", result)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "alpha beta" {
+		t.Fatalf("empty old_text modified the file: %q", data)
+	}
+}

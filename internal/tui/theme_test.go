@@ -10,7 +10,7 @@ import (
 func TestNormalizeColorScheme(t *testing.T) {
 	tests := []struct {
 		input string
-		want string
+		want  string
 	}{
 		{input: " terminal ", want: "terminal"},
 		{input: "CATPPUCCIN", want: "catppuccin"},
@@ -49,7 +49,6 @@ func TestEveryTUIColorSchemeHasAnActivePalette(t *testing.T) {
 		})
 	}
 }
-
 
 func TestTerminalColorSchemeUsesTerminalPaletteReferences(t *testing.T) {
 	t.Setenv("NO_COLOR", "")

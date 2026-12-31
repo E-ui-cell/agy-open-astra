@@ -108,27 +108,27 @@ func (a *Agent) declarationsAsToolsWithMCP(activated map[string]struct{}) []map[
 func artifactOutputDeclarations() []map[string]any {
 	return []map[string]any{
 		{"functionDeclarations": []gemini.FunctionDeclaration{{
-			Name: "read_tool_output",
+			Name:        "read_tool_output",
 			Description: "Read complete tool output retained in RAM for the current session by byte offset.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"artifact_id": map[string]any{"type": "string"},
-					"offset": map[string]any{"type": "integer"},
-					"max_bytes": map[string]any{"type": "integer"},
+					"offset":      map[string]any{"type": "integer"},
+					"max_bytes":   map[string]any{"type": "integer"},
 				},
 				"required": []string{"artifact_id"},
 			},
 		}}},
 		{"functionDeclarations": []gemini.FunctionDeclaration{{
-			Name: "search_tool_output",
+			Name:        "search_tool_output",
 			Description: "Literal-search tool output retained in RAM for the current session; continue at next_offset.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"artifact_id": map[string]any{"type": "string"},
-					"query": map[string]any{"type": "string"},
-					"offset": map[string]any{"type": "integer"},
+					"query":       map[string]any{"type": "string"},
+					"offset":      map[string]any{"type": "integer"},
 					"max_matches": map[string]any{"type": "integer"},
 				},
 				"required": []string{"artifact_id", "query"},

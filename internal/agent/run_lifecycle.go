@@ -14,7 +14,9 @@ const activeRunStopTimeout = 5 * time.Second
 type activeRunGenerationContextKey struct{}
 
 func runGenerationFromContext(ctx context.Context) (uint64, bool) {
-	if ctx == nil { return 0, false }
+	if ctx == nil {
+		return 0, false
+	}
 	generation, ok := ctx.Value(activeRunGenerationContextKey{}).(uint64)
 	return generation, ok
 }
@@ -23,7 +25,9 @@ func runGenerationFromContext(ctx context.Context) (uint64, bool) {
 // its generation. A cleared session invalidates the generation and cancels
 // this context; a second request cannot start until this run has exited.
 func (a *Agent) beginActiveRun(parent context.Context) (context.Context, uint64, func(), error) {
-	if parent == nil { parent = context.Background() }
+	if parent == nil {
+		parent = context.Background()
+	}
 	a.runMu.Lock()
 	if a.sessionResetting {
 		a.runMu.Unlock()
@@ -111,8 +115,12 @@ func (a *Agent) persistActivityForRun(generation uint64, message session.Message
 }
 
 func (a *Agent) checkRunContext(ctx context.Context) error {
-	if ctx == nil { return nil }
-	if err := ctx.Err(); err != nil { return err }
+	if ctx == nil {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if generation, ok := runGenerationFromContext(ctx); ok {
 		return a.checkActiveRun(ctx, generation)
 	}
@@ -120,7 +128,9 @@ func (a *Agent) checkRunContext(ctx context.Context) error {
 }
 
 func (a *Agent) persistActivityForContext(ctx context.Context, message session.Message) error {
-	if err := a.checkRunContext(ctx); err != nil { return err }
+	if err := a.checkRunContext(ctx); err != nil {
+		return err
+	}
 	if generation, ok := runGenerationFromContext(ctx); ok {
 		return a.persistActivityForRun(generation, message)
 	}
@@ -128,7 +138,9 @@ func (a *Agent) persistActivityForContext(ctx context.Context, message session.M
 }
 
 func (a *Agent) notifyForContext(ctx context.Context, event Event) bool {
-	if err := a.checkRunContext(ctx); err != nil { return false }
+	if err := a.checkRunContext(ctx); err != nil {
+		return false
+	}
 	if generation, ok := runGenerationFromContext(ctx); ok {
 		event.RunGeneration = generation
 	}

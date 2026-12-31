@@ -118,7 +118,7 @@ func TestReadKeyDecodesBracketedMultilinePasteAsOneEvent(t *testing.T) {
 
 func TestInsertPastedTextPreservesMultilineTextAndCursor(t *testing.T) {
 	u := &UI{
-		input: []rune("leftRIGHT"),
+		input:  []rune("leftRIGHT"),
 		cursor: 4,
 	}
 	u.insertPastedText("one\r\ntwo\rthree\n")
@@ -146,10 +146,9 @@ func TestNormalizePastedTextRemovesTerminalControlBytes(t *testing.T) {
 	}
 }
 
-
 func TestReadKeyDecodesShiftEnterAcrossTerminalProtocols(t *testing.T) {
 	tests := []struct {
-		name string
+		name  string
 		input string
 	}{
 		{name: "Kitty keyboard", input: "\x1b[13;2u"},
@@ -172,9 +171,9 @@ func TestReadKeyDecodesShiftEnterAcrossTerminalProtocols(t *testing.T) {
 
 func TestReadKeyDecodesReadlineControlKeys(t *testing.T) {
 	tests := []struct {
-		name string
+		name  string
 		input string
-		want string
+		want  string
 	}{
 		{name: "Ctrl-N", input: "\x0e", want: "CTRL-N"},
 		{name: "Ctrl-P", input: "\x10", want: "CTRL-P"},
@@ -222,7 +221,6 @@ func TestLayoutPromptAccountsForWideAndCombiningRunes(t *testing.T) {
 		t.Fatalf("tab stop position = %#v, cursor col %d; want col 6 / terminal column 9", tab.positions[2], tab.cursorCol)
 	}
 }
-
 
 func TestReadKeyDecodesModifiedCursorKeys(t *testing.T) {
 	tests := []struct {
@@ -310,7 +308,6 @@ func TestPromptLineCellWidthUsesTerminalTabStops(t *testing.T) {
 		t.Fatalf("promptLineCellWidth with embedded tab = %d, want 7 cells", got)
 	}
 }
-
 
 func TestPromptModelHintLeavesFinalColumnUnused(t *testing.T) {
 	if got := promptModelHintPadding(80, 4, 20); got != 55 {

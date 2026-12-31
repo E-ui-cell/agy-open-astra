@@ -110,6 +110,10 @@ func (w *Workspace) EditFileChecked(path, oldText, newText, expectedSHA256 strin
 	text := string(body)
 	searchOld := normalizeTextForMatch(oldText, eol)
 	searchNew := normalizeTextForMatch(newText, eol)
+	if searchOld == "" {
+		// strings.ReplaceAll(text, "", new) inserts new between every byte.
+		return Result{Output: "old text must not be empty", OK: false}
+	}
 
 	count := strings.Count(text, searchOld)
 	if count == 0 {

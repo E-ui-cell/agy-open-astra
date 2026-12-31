@@ -237,8 +237,12 @@ type Config struct {
 	VerboseTools                bool              `json:"verboseTools"`
 	VerboseNVIDIA               bool              `json:"verboseNVIDIA"`
 	VerboseGemini               bool              `json:"verboseGemini"`
-	ShowThoughts                bool              `json:"showThoughts,omitempty"`
-	GoogleSearchGrounding       bool              `json:"googleSearchGrounding,omitempty"` // legacy migration only
+	// VerboseThoughts controls reasoning summaries from OpenAI-compatible
+	// providers (OpenRouter, Groq, local/openai-compatible endpoints),
+	// including <think> blocks embedded in message content.
+	VerboseThoughts       bool `json:"verboseThoughts,omitempty"`
+	ShowThoughts          bool `json:"showThoughts,omitempty"`
+	GoogleSearchGrounding bool `json:"googleSearchGrounding,omitempty"` // legacy migration only
 
 	SystemPrompt        string          `json:"systemPrompt"`
 	SystemPromptProfile string          `json:"systemPromptProfile,omitempty"`
@@ -276,7 +280,7 @@ func defaults() Config {
 		ApprovalRules:         []ApprovalRule{},
 		Theme:                 "dark",
 		ColorScheme:           "terminal",
-		AltScreenMode:         "never",
+		AltScreenMode:         "auto",
 		StreamingMode:         "line",
 		VerboseTools:          true,
 		VerboseNVIDIA:         false,
@@ -351,10 +355,10 @@ func Load() (Config, error) {
 			GoogleSearchGrounding *bool `json:"googleSearchGrounding"`
 		}
 		if err := json.Unmarshal(b, &stored); err != nil {
-			return defaults(), nil
+			return cfg, fmt.Errorf("decode settings file %q: %w", p, err)
 		}
 		if err := json.Unmarshal(b, &cfg); err != nil {
-			return defaults(), nil
+			return cfg, fmt.Errorf("decode settings file %q: %w", p, err)
 		}
 		needsSave := false
 		// Migrate the former global thought-visibility switch only when neither
@@ -453,16 +457,61 @@ func Load() (Config, error) {
 	return cfg, nil
 }
 
+// Save persists the settings file atomically: the serialized bytes go to a
+// temporary file in the settings directory, are flushed to disk, and then
+// replace the previous settings via rename. A crash or power loss mid-write
+// leaves either the old complete file or the new complete file on disk instead
+// of a truncated settings.json (the corruption reported after running a
+// modified build). Windows rename over an existing file uses
+// MoveFileEx(REPLACE_EXISTING), which Go has applied since Go 1.5, so the
+// same code path is safe on Windows 7.
 func Save(cfg Config) error {
 	p := path()
-	if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+	dir := filepath.Dir(p)
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
 	b, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(p, append(b, '\n'), 0600)
+	b = append(b, '\n')
+	tmp, err := os.CreateTemp(dir, ".settings-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+	}
+	if _, err := tmp.Write(b); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Chmod(tmpName, 0600); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, p); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	// Best-effort directory sync so the rename itself survives power loss on
+	// POSIX systems; Windows does not support opening directories this way.
+	if d, derr := os.Open(dir); derr == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+	return nil
 }
 
 // ToolGroup maps a tool name to its switchboard group. Group names are the

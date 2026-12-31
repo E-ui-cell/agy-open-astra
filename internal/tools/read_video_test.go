@@ -10,6 +10,15 @@ import (
 	"time"
 )
 
+func TestVideoFormatLabelHandlesExtensionlessFiles(t *testing.T) {
+	if got := videoFormatLabel("sample"); got != "UNKNOWN" {
+		t.Fatalf("extensionless unknown format label = %q, want UNKNOWN", got)
+	}
+	if got := videoFormatLabel("sample.MKV"); got != "MKV" {
+		t.Fatalf("format label = %q, want MKV", got)
+	}
+}
+
 func TestSniffVideoFormat(t *testing.T) {
 	dir := t.TempDir()
 	cases := []struct {
@@ -23,7 +32,7 @@ func TestSniffVideoFormat(t *testing.T) {
 		{name: "avi magic", data: append([]byte("RIFF"), append(make([]byte, 4), []byte("AVI ")...)...), ext: ".avi", want: "avi"},
 		{name: "matroska magic", data: []byte{0x1a, 0x45, 0xdf, 0xa3, 0x00, 0x01}, ext: ".mkv", want: "mkv"},
 		{name: "unknown magic with mp4 extension", data: []byte("garbage-bytes"), ext: ".mp4", want: "mp4"},
-		{name: "unknown magic with webm extension", data: []byte("other-bytes"), ext: ".WEBM", want: "mp4"},
+		{name: "unknown magic with webm extension", data: []byte("other-bytes"), ext: ".WEBM", want: "webm"},
 		{name: "unsupported", data: []byte("plain text file"), ext: ".txt", empty: true},
 	}
 	for _, tc := range cases {

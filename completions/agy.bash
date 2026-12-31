@@ -69,6 +69,7 @@ _agy_complete() {
         --continue -c --conversation
         --dangerously-skip-permissions --autopilot
         --print-timeout --sandbox --no-sandbox
+        --shell
         --login --logout --version -h --help
     "
 
