@@ -44,3 +44,12 @@ func killNonInteractiveCommand(cmd *exec.Cmd) error {
 	}
 	return err
 }
+
+// isolatePersistentShellCommand detaches the persistent shell into its own
+// session so terminal signals (Ctrl+C in the TUI) do not kill it; framed
+// execution handles cancellation explicitly. (From issue-1 shell_session.)
+func isolatePersistentShellCommand(cmd *exec.Cmd) {
+	if cmd != nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	}
+}

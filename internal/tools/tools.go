@@ -270,6 +270,8 @@ type Workspace struct {
 	TeamWorkerMode           bool
 	PersistentAllowRules     []CommandApprovalRule
 	SessionAllowRules        []CommandApprovalRule
+	shellMu                  sync.Mutex
+	shellSession             *persistentShellSession
 	ShellBackend             string
 	Confirm                  func(action, target string) ApprovalDecision
 	ConfirmContext           func(context.Context, string, string) ApprovalDecision
@@ -867,6 +869,9 @@ func (w *Workspace) ShellContextWithCapture(parent context.Context, command stri
 
 	ctx, cancel := context.WithTimeout(parent, shellCommandTimeout)
 	defer cancel()
+	if !w.EnableTerminalSandbox {
+		return w.runPersistentShell(ctx, command, capture)
+	}
 	var cmd *exec.Cmd
 	if w.EnableTerminalSandbox {
 		if runtime.GOOS == "windows" {

@@ -174,3 +174,44 @@ func resolveWindowsShellExecutable(backend string) (string, string, error) {
 		return "", "", os.ErrInvalid
 	}
 }
+
+// detectParentShellBackend walks AGY's ancestry for the user's shell and
+// returns "" when none is found (callers then apply platform defaults).
+// Unlike DetectWindowsShellBackend it never falls back to "cmd" itself.
+// (Adapted from issue-1's shell_detect_windows.go onto the snapshot helper above.)
+func detectParentShellBackend() string {
+	procs, err := snapshotWindowsProcesses()
+	if err != nil {
+		return ""
+	}
+	current := uint32(os.Getpid())
+	visited := make(map[uint32]bool)
+	for depth := 0; depth < 16; depth++ {
+		if visited[current] {
+			break
+		}
+		visited[current] = true
+		info, ok := procs[current]
+		if !ok || info.parent == 0 || info.parent == current {
+			break
+		}
+		parent, ok := procs[info.parent]
+		if !ok {
+			break
+		}
+		switch strings.ToLower(parent.name) {
+		case "conhost.exe", "openconsole.exe", "winpty-agent.exe", "agy.exe", "agy-open.exe":
+			// Console hosts and wrapper agents are not the user's shell.
+		case "pwsh.exe":
+			return "pwsh"
+		case "powershell.exe":
+			return "powershell"
+		case "bash.exe", "sh.exe":
+			return "bash"
+		case "cmd.exe":
+			return "cmd"
+		}
+		current = info.parent
+	}
+	return ""
+}

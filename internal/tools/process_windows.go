@@ -213,3 +213,12 @@ func hideCommandLine(cmd *exec.Cmd) {
 	}
 	cmd.SysProcAttr.HideWindow = true
 }
+
+// isolatePersistentShellCommand puts the persistent shell in its own process
+// group so console control events do not tear it down mid-session.
+// (From issue-1 shell_session.)
+func isolatePersistentShellCommand(cmd *exec.Cmd) {
+	if cmd != nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP}
+	}
+}

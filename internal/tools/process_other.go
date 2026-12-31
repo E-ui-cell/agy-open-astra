@@ -32,3 +32,7 @@ func killNonInteractiveCommand(cmd *exec.Cmd) error {
 	}
 	return cmd.Process.Kill()
 }
+
+// isolatePersistentShellCommand is a no-op on platforms without setsid.
+// (From issue-1 shell_session.)
+func isolatePersistentShellCommand(cmd *exec.Cmd) {}
