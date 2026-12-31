@@ -26,7 +26,7 @@ import (
 	tokenusage "github.com/AmrUser-48/agy-open/internal/usage"
 )
 
-const version = "8.3"
+const version = "0.11.0"
 
 func main() {
 	if len(os.Args) > 1 {
