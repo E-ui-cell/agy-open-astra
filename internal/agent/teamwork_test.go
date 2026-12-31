@@ -22,9 +22,9 @@ import (
 )
 
 type teamworkPlannerStub struct {
-	response         string
+	response          string
 	systemInstruction string
-	calls            int
+	calls             int
 }
 
 func (m *teamworkPlannerStub) ModelName() string { return "test-planner" }
@@ -106,7 +106,7 @@ func newTestTeamworkAgent(t *testing.T, workspace string, model *teamworkExecuti
 		t.Fatal(err)
 	}
 	a := &Agent{
-		cfg: config.Config{MaxWorkers: 2, MaxTurns: 30, MaxToolCalls: 30, SessionCompression: "none"},
+		cfg:   config.Config{MaxWorkers: 2, MaxTurns: 30, MaxToolCalls: 30, SessionCompression: "none"},
 		model: model, tools: tools.New(workspace, tools.ModeAuto), history: history,
 		effort: "medium", roleDefinitions: roles.Defaults(),
 	}
@@ -206,9 +206,9 @@ func TestValidateTeamPlanRequiresDependentVerificationForWriter(t *testing.T) {
 func TestValidateTeamPlanAcceptsConfiguredCustomWriterRoles(t *testing.T) {
 	configured := append(roles.Defaults(), roles.Definition{
 		Name: "custom-coder", Description: "Scoped specialist",
-		Instructions: "Implement the assigned change only.",
-		AllowedTools: []string{"list_files", "read_file", "search", "write_file", "edit_file"},
-		PermissionMode: roles.PermissionInherit,
+		Instructions:    "Implement the assigned change only.",
+		AllowedTools:    []string{"list_files", "read_file", "search", "write_file", "edit_file"},
+		PermissionMode:  roles.PermissionInherit,
 		WorkspaceSubdir: "internal/agent", MaxTurns: 30, MaxToolCalls: 40,
 	})
 	plan := TeamPlan{Summary: "Inspect then implement.", Tasks: []TeamTask{
@@ -291,13 +291,12 @@ func TestValidateTeamPlanEnforcesTaskCountsAndBounds(t *testing.T) {
 	}
 }
 
-
 func TestTeamRolePermissionModeOnlyNarrowsParent(t *testing.T) {
 	tests := []struct {
-		name string
+		name   string
 		parent string
-		role roles.Definition
-		want string
+		role   roles.Definition
+		want   string
 	}{
 		{"inherit autopilot", tools.ModeAuto, roles.Definition{PermissionMode: roles.PermissionInherit}, tools.ModeAuto},
 		{"ask narrows autopilot", tools.ModeAuto, roles.Definition{PermissionMode: roles.PermissionAsk}, tools.ModeAsk},
@@ -412,8 +411,8 @@ func TestTeamWorkerOutputLimitCanOnlyNarrowGlobalBudget(t *testing.T) {
 func TestGenerateTeamPlanIncludesConfiguredCustomRolesAndLimits(t *testing.T) {
 	custom := roles.Definition{
 		Name: "custom-coder", Description: "Scoped implementation specialist",
-		Instructions: "Implement only the assigned files.",
-		AllowedTools: []string{"list_files", "read_file", "write_file", "edit_file"},
+		Instructions:   "Implement only the assigned files.",
+		AllowedTools:   []string{"list_files", "read_file", "write_file", "edit_file"},
 		PermissionMode: roles.PermissionInherit, Model: "local-coder", Effort: "high",
 		WorkspaceSubdir: "internal/agent", MaxConcurrent: 1, MaxTurns: 30,
 		MaxToolCalls: 40, MaxRunSeconds: 300, MaxOutputBytes: 4096,
@@ -538,12 +537,12 @@ func TestRunTeamworkPreviewDoesNotExecuteWorkersOrModifyWorkspace(t *testing.T) 
 
 	planner := &teamworkPlannerStub{response: `{"summary":"Inspect, implement, then verify.","tasks":[{"id":"inspect","role":"researcher","task":"Inspect the current implementation.","write":false},{"id":"implement","role":"coder","task":"Implement only after inspection.","write":true,"dependsOn":["inspect"]},{"id":"verify","role":"tester","task":"Run focused checks after implementation.","write":false,"dependsOn":["implement"]}]}`}
 	a := &Agent{
-		cfg: config.Config{MaxWorkers: 2},
-		model: planner,
-		tools: tools.New(workspace, tools.ModeReadOnly),
-		history: history,
+		cfg:             config.Config{MaxWorkers: 2},
+		model:           planner,
+		tools:           tools.New(workspace, tools.ModeReadOnly),
+		history:         history,
 		roleDefinitions: roles.Defaults(),
-		effort: "medium",
+		effort:          "medium",
 	}
 	var output bytes.Buffer
 	if err := a.RunTeamworkPreview(context.Background(), "inspect and implement", &output); err != nil {
@@ -788,7 +787,7 @@ func TestTeamDependencyContextIncludesStructuredPrerequisiteArtifacts(t *testing
 	task := TeamTask{ID: "verify", DependsOn: []string{"implementation", "review"}}
 	results := map[string]teamWorkerResult{
 		"implementation": {task: TeamTask{ID: "implementation", Role: "coder"}, status: "completed", summary: "Changed internal/agent/teamwork.go."},
-		"review": {task: TeamTask{ID: "review", Role: "reviewer"}, status: "completed", summary: "No correctness issues found."},
+		"review":         {task: TeamTask{ID: "review", Role: "reviewer"}, status: "completed", summary: "No correctness issues found."},
 	}
 	got := teamDependencyContext(task, results)
 	prefix := "Prerequisite worker artifacts (JSON)."
@@ -810,7 +809,6 @@ func TestTeamDependencyContextIncludesStructuredPrerequisiteArtifacts(t *testing
 	}
 }
 
-
 func TestTeamChoreographyTextStreamsAndWritesToCaller(t *testing.T) {
 	var output bytes.Buffer
 	var streamed strings.Builder
@@ -828,7 +826,6 @@ func TestTeamChoreographyTextStreamsAndWritesToCaller(t *testing.T) {
 		t.Fatalf("choreography phase was not streamed: %q", streamed.String())
 	}
 }
-
 
 func TestTeamWorkerPermissionModePreservesParentBoundary(t *testing.T) {
 	tests := []struct {
@@ -907,7 +904,6 @@ func TestWorkspaceModeWorkerKeepsRestrictedCommandPolicy(t *testing.T) {
 	}
 }
 
-
 func TestWorkerPreflightFailureIsVisibleInActivityHistory(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -921,8 +917,8 @@ func TestWorkerPreflightFailureIsVisibleInActivityHistory(t *testing.T) {
 
 	var events []Event
 	a := &Agent{
-		tools: tools.New(t.TempDir(), tools.ModeAuto),
-		history: history,
+		tools:     tools.New(t.TempDir(), tools.ModeAuto),
+		history:   history,
 		eventSink: func(event Event) { events = append(events, event) },
 	}
 	result := a.runTeamWorker(
@@ -942,7 +938,6 @@ func TestWorkerPreflightFailureIsVisibleInActivityHistory(t *testing.T) {
 		t.Fatalf("preflight failure was not emitted to UI: %#v", events)
 	}
 }
-
 
 func TestAcquireTeamGateHonoursCancellation(t *testing.T) {
 	for _, name := range []string{"writer", "approval"} {
@@ -1024,20 +1019,19 @@ func TestAcquireTeamGateReleaseAllowsNextWorker(t *testing.T) {
 	nextRelease()
 }
 
-
 func TestTeamWorkerConfigSelectsIndependentGroundedProvider(t *testing.T) {
 	parent := config.Config{
-		ModelProvider: "openai-api",
-		Model: "gpt-6",
+		ModelProvider:    "openai-api",
+		Model:            "gpt-6",
 		ModelSearchModes: map[string]string{"openai-api/gpt-6": config.SearchModeTavily},
-		MaxWorkers: config.DefaultMaxWorkers,
+		MaxWorkers:       config.DefaultMaxWorkers,
 	}
 	role := roles.Definition{
-		Name: "researcher",
-		Provider: "gemini",
-		Model: "gemini-3.1-flash-lite",
+		Name:       "researcher",
+		Provider:   "gemini",
+		Model:      "gemini-3.1-flash-lite",
 		SearchMode: config.SearchModeGoogle,
-		Effort: "default",
+		Effort:     "default",
 	}
 	got := teamWorkerConfig(parent, role, 1, tools.ModeReadOnly, false)
 	if got.ModelProvider != "gemini" || got.Model != "gemini-3.1-flash-lite" {
@@ -1071,7 +1065,9 @@ func TestRunTeamworkShowsPlanBeforeExecutionApproval(t *testing.T) {
 	var output bytes.Buffer
 	approvalSawPlan := false
 	a.tools.Confirm = func(action, target string) tools.ApprovalDecision {
-		if action != "teamwork" { t.Errorf("approval action = %q, want teamwork", action) }
+		if action != "teamwork" {
+			t.Errorf("approval action = %q, want teamwork", action)
+		}
 		approvalSawPlan = strings.Contains(output.String(), "Run independent inspections in parallel.") &&
 			strings.Contains(output.String(), "first") && strings.Contains(output.String(), "third")
 		return tools.ApprovalDeny

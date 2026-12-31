@@ -225,6 +225,9 @@ const htmlUI = `<!DOCTYPE html>
         .command-rule-add input { min-width: 0; flex: 1; }
         .command-rule-add button { background: var(--accent); color: var(--bg); border: 0; border-radius: 3px; padding: 4px 8px; cursor: pointer; font-weight: bold; }
         .command-rule-status { min-height: 1em; color: var(--text-dim); font-size: 0.75rem; }
+        .sidebar-setting-status { min-height: 1.2em; color: var(--text-dim); font-size: 0.75rem; margin: 0 0 4px; }
+        .sidebar-setting-status.error { color: #ff6b6b; }
+        .sidebar-setting-status.ok { color: #6bd18b; }
         .settings-dropdown { border: 1px solid var(--border); border-radius: 6px; padding: 7px 8px; background: var(--bg); }
         .settings-dropdown > summary { cursor: pointer; list-style: none; color: var(--text); font-size: 0.82rem; font-weight: 650; }
         .settings-dropdown > summary::-webkit-details-marker { display: none; }
@@ -421,7 +424,9 @@ const htmlUI = `<!DOCTYPE html>
         .message::before { display:none; }
         .message .sender { font-size:.78rem; letter-spacing:.02em; }
         .message .content { min-width:0; overflow-wrap:anywhere; }
-        .message .content pre { max-width:100%; background:color-mix(in srgb,var(--bg) 92%,var(--text)); }
+        /* Solid fallback first: Chrome 109 (the last release for Windows 7) does
+           not support color-mix(), so the fallback keeps code blocks readable. */
+        .message .content pre { max-width:100%; background:var(--surface); background:color-mix(in srgb,var(--bg) 92%,var(--text)); }
         form { flex:0 0 auto; width:100%; max-width:none; min-width:0; margin:0; padding:12px max(14px,calc((100% - 1024px)/2)) max(12px,env(safe-area-inset-bottom)); gap:10px; background:var(--bg); border-top:1px solid var(--border); }
         textarea { min-width:0; min-height:46px; max-height:180px; border-radius:12px; background:var(--surface); }
         button.send-btn { flex:0 0 auto; height:46px; padding-inline:clamp(14px,2.5vw,22px); border-radius:10px; }
@@ -481,6 +486,7 @@ const htmlUI = `<!DOCTYPE html>
         <div id="session-list"></div>
         <div class="sidebar-settings">
             <div class="sidebar-settings-title">Configuration</div>
+            <div id="sidebar-setting-status" class="sidebar-setting-status" role="status" aria-live="polite"></div>
             <button type="button" class="all-settings-open" id="all-settings-open">Open full settings…</button>
             <div class="setting-group">
                 <label>Model provider</label>
@@ -808,9 +814,41 @@ const htmlUI = `<!DOCTYPE html>
         const commandRuleInput = document.getElementById('command-rule-input');
         const commandRuleAddBtn = document.getElementById('command-rule-add-btn');
         const commandRuleStatus = document.getElementById('command-rule-status');
+        const sidebarSettingStatus = document.getElementById('sidebar-setting-status');
 
         let currentSessionId = '';
         let currentWorkspace = '';
+
+        // Shared save path for every sidebar control (review F-07): pending /
+        // success / failure is visible in one status area, and a failed or
+        // rejected save reloads the persisted settings so controls never keep
+        // showing a value the service refused to store.
+        async function saveSetting(payload, label) {
+            sidebarSettingStatus.className = 'sidebar-setting-status';
+            sidebarSettingStatus.textContent = 'Saving ' + (label || 'setting') + '…';
+            try {
+                const res = await fetch('/api/settings', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || data.error) throw new Error(data.error || 'Could not save the setting');
+                sidebarSettingStatus.className = 'sidebar-setting-status ok';
+                sidebarSettingStatus.textContent = (label || 'Setting') + ' saved';
+                window.setTimeout(() => {
+                    if (sidebarSettingStatus.className === 'sidebar-setting-status ok') {
+                        sidebarSettingStatus.textContent = '';
+                    }
+                }, 2500);
+                return true;
+            } catch (error) {
+                sidebarSettingStatus.className = 'sidebar-setting-status error';
+                sidebarSettingStatus.textContent = (label ? label + ': ' : '') + (error.message || 'Could not save');
+                await loadSettings(false);
+                return false;
+            }
+        }
 
         // Responsive drawer on narrow viewports; collapsible sidebar on desktop.
         const mobileSidebarQuery = window.matchMedia('(max-width: 760px)');
@@ -867,7 +905,10 @@ const htmlUI = `<!DOCTYPE html>
                 setting.value = value;
                 allSettingsStatus.textContent = 'Saved ' + setting.label + '.';
                 if (setting.key === 'modelProvider') {
-                    await Promise.all([loadSettings(), loadAllSettingsCatalog()]);
+                    await Promise.all([loadSettings(false), loadAllSettingsCatalog()]);
+                } else if (['model', 'effort', 'approvalMode', 'theme', 'verboseTools', 'verboseNVIDIA', 'verboseGemini', 'verboseThoughts', 'streamingMode', 'altScreenMode'].includes(setting.key)) {
+                    await loadSettings(false);
+                    if (setting.key === 'theme') document.body.setAttribute('data-theme', value);
                 }
             } catch (error) {
                 errorNode.textContent = error.message || 'Could not save setting';
@@ -1099,11 +1140,20 @@ const htmlUI = `<!DOCTYPE html>
             const value = getComputedStyle(document.body).getPropertyValue(name).trim();
             return /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
         }
+        // Hex blending instead of CSS color-mix(): Chrome 109 (Windows 7) cannot
+        // parse color-mix() and would drop the whole declaration.
+        function mixHex(a, b, percentA) {
+            const parse = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+            const [r1, g1, b1] = parse(a), [r2, g2, b2] = parse(b);
+            const t = percentA / 100;
+            const channel = (x, y) => Math.round(x * t + y * (1 - t)).toString(16).padStart(2, '0');
+            return '#' + channel(r1, r2) + channel(g1, g2) + channel(b1, b2);
+        }
         function applyColorPreview() {
             const bg = readThemeColor('--bg', '#000000'), fg = readThemeColor('--text', '#aaaaaa');
-            document.body.style.setProperty('--surface', 'color-mix(in srgb, ' + bg + ' 92%, ' + fg + ')');
-            document.body.style.setProperty('--border', 'color-mix(in srgb, ' + bg + ' 78%, ' + fg + ')');
-            document.body.style.setProperty('--text-dim', 'color-mix(in srgb, ' + fg + ' 62%, ' + bg + ')');
+            document.body.style.setProperty('--surface', mixHex(bg, fg, 92));
+            document.body.style.setProperty('--border', mixHex(bg, fg, 78));
+            document.body.style.setProperty('--text-dim', mixHex(fg, bg, 62));
         }
         function applyWebAppearance(cfg) {
             clearInlineAppearanceColors();
@@ -1138,22 +1188,14 @@ const htmlUI = `<!DOCTYPE html>
                 appearanceStatus.textContent = 'Saved';
             } catch (error) {
                 appearanceStatus.textContent = error.message;
-                await loadSettings();
+                await loadSettings(false);
             }
         }
         themeSelect.onchange = async () => {
             document.body.setAttribute('data-theme', themeSelect.value);
             syncThemeMatrix();
             clearInlineAppearanceColors();
-            const response = await fetch('/api/settings', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ theme: themeSelect.value })
-            });
-            if (!response.ok) {
-                const result = await response.json().catch(() => ({}));
-                window.alert(result.error || 'Could not change theme');
-            }
-            await loadSettings();
+            await saveAppearance({ theme: themeSelect.value });
         };
         themeMatrix.addEventListener('click', (event) => {
             const button = event.target.closest('[data-theme-choice]');
@@ -1187,11 +1229,12 @@ const htmlUI = `<!DOCTYPE html>
         };
         appearanceResetBtn.onclick = async () => {
             await saveAppearance({ resetWebAppearance: true });
-            await loadSettings();
+            await loadSettings(false);
         };
         async function loadSessions() {
             try {
                 const res = await fetch('/api/sessions');
+                if (!res.ok) throw new Error('Could not load sessions');
                 const sessions = await res.json();
                 sessionListDiv.innerHTML = '';
                 if (sessions) {
@@ -1220,6 +1263,7 @@ const htmlUI = `<!DOCTYPE html>
                                     body: JSON.stringify({ id: s.ID })
                                 });
                                 const data = await r.json();
+                                if (!r.ok || data.error) throw new Error(data.error || 'Could not delete the session');
                                 if (data.status === 'ok') {
                                     if (data.sessionId && data.sessionId !== currentSessionId) {
                                         currentSessionId = data.sessionId;
@@ -1239,6 +1283,7 @@ const htmlUI = `<!DOCTYPE html>
                                 body: JSON.stringify({ id: s.ID })
                             });
                             const data = await r.json();
+                            if (!r.ok || data.error) throw new Error(data.error || 'Could not resume the session');
                             if (data.status === 'ok') {
                                 currentSessionId = data.sessionId;
                                 chat.innerHTML = '';
@@ -1281,7 +1326,7 @@ const htmlUI = `<!DOCTYPE html>
             for (const rule of currentApprovalRules) {
                 const prefix = rule.commandPrefix || '';
                 const row = document.createElement('div');
-                row.className = 'scheduler-task-row';
+                row.className = 'command-rule-row';
                 const name = document.createElement('span');
                 name.className = 'command-rule-prefix';
                 name.textContent = prefix;
@@ -1332,7 +1377,8 @@ const htmlUI = `<!DOCTYPE html>
             }
         };
 
-        async function loadSettings() {
+        async function loadSettings(reloadChat) {
+            if (reloadChat === undefined) reloadChat = true;
             try {
                 const res = await fetch('/api/settings');
                 const cfg = await res.json();
@@ -1390,11 +1436,14 @@ const htmlUI = `<!DOCTYPE html>
                 }
                 const thoughtProvider = cfg.modelProvider === 'nvidia'
                     ? 'nvidia'
-                    : (['gemini', 'gemini-api', 'ai-studio', 'gemini-live'].includes(cfg.modelProvider) ? 'gemini' : '');
+                    : (['gemini', 'gemini-api', 'ai-studio', 'gemini-live'].includes(cfg.modelProvider)
+                        ? 'gemini'
+                        : (['openrouter', 'groq', 'openai-compatible'].includes(cfg.modelProvider) ? 'thoughts' : ''));
                 thoughtSummariesGroup.hidden = !thoughtProvider;
                 thoughtSummariesCheckbox.dataset.provider = thoughtProvider;
                 if (thoughtProvider === 'nvidia') thoughtSummariesCheckbox.checked = Boolean(cfg.verboseNvidiaThoughts);
                 if (thoughtProvider === 'gemini') thoughtSummariesCheckbox.checked = Boolean(cfg.verboseGeminiThoughts);
+                if (thoughtProvider === 'thoughts') thoughtSummariesCheckbox.checked = Boolean(cfg.verboseThoughts);
                 verboseToolsCheckbox.checked = Boolean(cfg.verboseTools);
                 webNotificationsCheckbox.checked = Boolean(cfg.notifications);
                 shellBackendGroup.hidden = cfg.platform !== 'windows';
@@ -1420,6 +1469,7 @@ const htmlUI = `<!DOCTYPE html>
                 }
                 if (typeof cfg.maxTurns === "number") {
                     maxTurnsInput.value = cfg.maxTurns;
+                    maxTurnsInput.dataset.saved = cfg.maxTurns;
                 }
                 if (cfg.verbosity) {
                     verbositySelect.value = cfg.verbosity;
@@ -1432,12 +1482,19 @@ const htmlUI = `<!DOCTYPE html>
                 }
                 renderApprovalRules(cfg.approvalRules || []);
 
-                chat.innerHTML = '';
-                if (cfg.messages) {
-                    for (const m of cfg.messages) appendHistoryItem(m);
+                // A failed save only needs the settings refreshed; wiping the chat
+                // destroyed scroll position, open disclosures, and in-flight DOM.
+                if (reloadChat) {
+                    chat.innerHTML = '';
+                    if (cfg.messages) {
+                        for (const m of cfg.messages) appendHistoryItem(m);
+                    }
+                    loadSessions();
                 }
-                loadSessions();
-            } catch (e) {}
+            } catch (e) {
+                sidebarSettingStatus.className = 'sidebar-setting-status error';
+                sidebarSettingStatus.textContent = 'Could not load settings: ' + (e.message || e);
+            }
         }
         loadSettings();
 
@@ -1447,168 +1504,54 @@ const htmlUI = `<!DOCTYPE html>
             if (providerSelect.value === 'openai-compatible') {
                 payload.modelBaseURL = localModelBaseURLInput.value.trim() || 'http://127.0.0.1:11434/v1';
             }
-            const res = await fetch('/api/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
-            });
-            if (res.ok) {
-                await loadSettings();
+            if (await saveSetting(payload, 'model provider')) {
+                await loadSettings(false);
                 openConfiguration();
-            } else {
-                const data = await res.json().catch(() => ({}));
-                window.alert(data.error || 'Could not change model provider');
-                await loadSettings();
             }
         };
-        localModelBaseURLInput.onchange = async () => {
+        localModelBaseURLInput.onchange = () => {
             const endpoint = localModelBaseURLInput.value.trim() || 'http://127.0.0.1:11434/v1';
             localModelBaseURLInput.value = endpoint;
-            const res = await fetch('/api/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ modelBaseURL: endpoint })
-            });
-            if (!res.ok) {
-                const data = await res.json().catch(() => ({}));
-                window.alert(data.error || 'Could not update local model API URL');
-                await loadSettings();
-            } else {
-                await loadSettings();
-            }
+            return saveSetting({ modelBaseURL: endpoint }, 'local model API URL');
         };
-        agentRoleSelect.onchange = async () => {
-            const res = await fetch('/api/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ agentRole: agentRoleSelect.value })
-            });
-            if (!res.ok) {
-                const data = await res.json().catch(() => ({}));
-                window.alert(data.error || 'Could not change agent role');
-                await loadSettings();
-            }
-        };
-        modelSelect.onchange = async () => {
-            await fetch('/api/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ model: modelSelect.value })
-            });
-            await loadSettings();
-        };
-        effortSelect.onchange = async () => {
-            await fetch('/api/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ effort: effortSelect.value })
-            });
-        };
-        thoughtSummariesCheckbox.onchange = async () => {
+        agentRoleSelect.onchange = () => saveSetting({ agentRole: agentRoleSelect.value }, 'agent role');
+        modelSelect.onchange = () => saveSetting({ model: modelSelect.value }, 'model');
+        effortSelect.onchange = () => saveSetting({ effort: effortSelect.value }, 'reasoning effort');
+        thoughtSummariesCheckbox.onchange = () => {
             const payload = thoughtSummariesCheckbox.dataset.provider === 'nvidia'
                 ? { verboseNvidiaThoughts: thoughtSummariesCheckbox.checked }
-                : { verboseGeminiThoughts: thoughtSummariesCheckbox.checked };
-            await fetch('/api/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
-            });
+                : (thoughtSummariesCheckbox.dataset.provider === 'thoughts'
+                    ? { verboseThoughts: thoughtSummariesCheckbox.checked }
+                    : { verboseGeminiThoughts: thoughtSummariesCheckbox.checked });
+            return saveSetting(payload, 'thought summaries');
         };
-        verboseToolsCheckbox.onchange = async () => {
-            await fetch('/api/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ verboseTools: verboseToolsCheckbox.checked })
-            });
-        };
-        webNotificationsCheckbox.onchange = async () => {
-            await fetch('/api/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ notifications: webNotificationsCheckbox.checked })
-            });
-        };
-        shellBackendSelect.onchange = async () => {
-            const res = await fetch('/api/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ shellBackend: shellBackendSelect.value })
-            });
-            if (!res.ok) {
-                const data = await res.json().catch(() => ({}));
-                window.alert(data.error || 'Could not change the shell backend');
-                await loadSettings();
-            }
-        };
+        verboseToolsCheckbox.onchange = () => saveSetting({ verboseTools: verboseToolsCheckbox.checked }, 'tool output');
+        webNotificationsCheckbox.onchange = () => saveSetting({ notifications: webNotificationsCheckbox.checked }, 'notifications');
+        shellBackendSelect.onchange = () => saveSetting({ shellBackend: shellBackendSelect.value }, 'shell backend');
         for (const toggle of toolGroupToggles) {
-            toggle.onchange = async () => {
+            toggle.onchange = () => {
                 const disabled = toolGroupToggles
                     .filter(t => !t.checked)
                     .map(t => t.dataset.toolGroup);
-                await fetch('/api/settings', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ disabledToolGroups: disabled })
-                });
+                return saveSetting({ disabledToolGroups: disabled }, 'tool groups');
             };
         }
-        terminalSandboxCheckbox.onchange = async () => {
-            const response = await fetch('/api/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ enableTerminalSandbox: terminalSandboxCheckbox.checked })
-            });
-            if (!response.ok) {
-                const data = await response.json().catch(() => ({}));
-                window.alert(data.error || 'Could not update terminal sandbox');
-                await loadSettings();
-            }
-        };
-        approvalSelect.onchange = async () => {
-            await fetch('/api/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ approvalMode: approvalSelect.value })
-            });
-        };
-        compressionSelect.onchange = async () => {
-            await fetch('/api/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ compression: compressionSelect.value })
-            });
-        };
-        maxTurnsInput.onchange = async () => {
+        terminalSandboxCheckbox.onchange = () => saveSetting({ enableTerminalSandbox: terminalSandboxCheckbox.checked }, 'terminal sandbox');
+        approvalSelect.onchange = () => saveSetting({ approvalMode: approvalSelect.value }, 'permission mode');
+        compressionSelect.onchange = () => saveSetting({ compression: compressionSelect.value }, 'compression');
+        maxTurnsInput.onchange = () => {
             const maxTurns = parseInt(maxTurnsInput.value, 10);
-            if (!isNaN(maxTurns)) {
-                await fetch('/api/settings', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ maxTurns })
-                });
+            if (isNaN(maxTurns)) {
+                sidebarSettingStatus.className = 'sidebar-setting-status error';
+                sidebarSettingStatus.textContent = 'Max turns: enter a number';
+                maxTurnsInput.value = maxTurnsInput.dataset.saved || '';
+                return Promise.resolve(false);
             }
+            return saveSetting({ maxTurns }, 'max turns');
         };
-        verbositySelect.onchange = async () => {
-            await fetch('/api/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ verbosity: verbositySelect.value })
-            });
-        };
-        trajectoryCheckbox.onchange = async () => {
-            await fetch('/api/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ trajectory: trajectoryCheckbox.checked })
-            });
-        };
-        showStatusCheckbox.onchange = async () => {
-            await fetch('/api/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ showStatus: showStatusCheckbox.checked })
-            });
-        };
+        verbositySelect.onchange = () => saveSetting({ verbosity: verbositySelect.value }, 'verbosity');
+        trajectoryCheckbox.onchange = () => saveSetting({ trajectory: trajectoryCheckbox.checked }, 'trajectory');
+        showStatusCheckbox.onchange = () => saveSetting({ showStatus: showStatusCheckbox.checked }, 'status line');
 
         // Small dependency-free Markdown subset. All model text is inserted
         // through textContent/text nodes; generated HTML is never trusted.
@@ -2641,7 +2584,7 @@ type webSettingItem struct {
 
 type webSettingsCatalog struct {
 	Categories []webSettingCategory `json:"categories"`
-	Settings   []webSettingItem    `json:"settings"`
+	Settings   []webSettingItem     `json:"settings"`
 }
 
 func makeWebSettingsCatalog(cfg config.Config) webSettingsCatalog {
@@ -2695,6 +2638,7 @@ type ChatRequest struct {
 	VerboseTools          *bool    `json:"verboseTools,omitempty"`
 	VerboseNVIDIAThoughts *bool    `json:"verboseNvidiaThoughts,omitempty"`
 	VerboseGeminiThoughts *bool    `json:"verboseGeminiThoughts,omitempty"`
+	VerboseThoughts       *bool    `json:"verboseThoughts,omitempty"`
 	Notifications         *bool    `json:"notifications,omitempty"`
 	DisabledToolGroups    []string `json:"disabledToolGroups,omitempty"`
 	ShellBackend          string   `json:"shellBackend,omitempty"`
@@ -2870,6 +2814,25 @@ func waitForApproval(ctx context.Context, reply <-chan tools.ApprovalDecision, t
 	case <-timer.C:
 		return tools.ApprovalDeny
 	}
+}
+
+// decodeJSONBody enforces a request-size limit and rejects unknown or
+// trailing fields for state-changing endpoints, matching /api/settings/value.
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64) error {
+	if maxBytes <= 0 {
+		maxBytes = 64 << 10
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return fmt.Errorf("expected exactly one JSON object")
+	}
+	return nil
 }
 
 func Start(addr string, a *agent.Agent, schedulers ...*scheduler.Scheduler) error {
@@ -3223,7 +3186,7 @@ func Start(addr string, a *agent.Agent, schedulers ...*scheduler.Scheduler) erro
 	mux.HandleFunc("/api/settings", wrap(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			var req ChatRequest
-			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			if err := decodeJSONBody(w, r, &req, 256<<10); err != nil {
 				writeAPIError(w, fmt.Errorf("invalid settings payload: %w", err))
 				return
 			} else {
@@ -3505,6 +3468,7 @@ func Start(addr string, a *agent.Agent, schedulers ...*scheduler.Scheduler) erro
 			"verboseTools":          cfg.VerboseTools,
 			"verboseNvidiaThoughts": cfg.VerboseNVIDIA,
 			"verboseGeminiThoughts": cfg.VerboseGemini,
+			"verboseThoughts":       cfg.VerboseThoughts,
 			"notifications":         cfg.Notifications,
 			"disabledToolGroups":    cfg.DisabledToolGroups,
 			"enableTerminalSandbox": cfg.EnableTerminalSandbox,

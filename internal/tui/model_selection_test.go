@@ -36,7 +36,6 @@ func TestValidCustomModelID(t *testing.T) {
 	}
 }
 
-
 func TestModelPickerShowsExecutableGeminiIDBesideDisplayName(t *testing.T) {
 	model := gemini.ModelOption{
 		ID:          "gemini-3.8-flash-medium",
@@ -90,10 +89,10 @@ func TestModelPickerCyclesSearchModeIndependentlyPerModel(t *testing.T) {
 	provider := a.Config().ModelProvider
 	models := []gemini.ModelOption{{ID: "custom-model-a"}, {ID: "custom-model-b"}}
 	u := &UI{
-		agent: a,
-		cfg: a.Config(),
+		agent:        a,
+		cfg:          a.Config(),
 		modelOptions: models,
-		overlay: newModelPickerOverlay(models, "", a.Config()),
+		overlay:      newModelPickerOverlay(models, "", a.Config()),
 	}
 	if !strings.Contains(u.overlay.items[0], "[search: off]") {
 		t.Fatalf("initial picker row does not show search state: %#v", u.overlay.items)
@@ -199,7 +198,7 @@ func TestModelPickerEnterSelectsFilteredModelImmediately(t *testing.T) {
 	}
 	u := &UI{
 		agent: a, cfg: a.Config(), modelOptions: models,
-		events: make(chan uiEvent, 1),
+		events:  make(chan uiEvent, 1),
 		overlay: newModelPickerOverlay(models, ""),
 	}
 	u.handleModelPickerKey("RUNE:5")
@@ -232,10 +231,10 @@ func TestModelProviderSwitcherOpensAndChangesProvider(t *testing.T) {
 	models := []gemini.ModelOption{{ID: "test-model"}}
 	u := &UI{
 		agent: a, cfg: a.Config(), modelOptions: models,
-		events: make(chan uiEvent, 1),
+		events:  make(chan uiEvent, 1),
 		overlay: newModelPickerOverlay(models, ""),
 	}
-	if !u.handleModelPickerKey("RUNE:"+string(rune(96))) {
+	if !u.handleModelPickerKey("RUNE:" + string(rune(96))) {
 		t.Fatal("backtick did not open provider switcher")
 	}
 	if u.overlay == nil || u.overlay.kind != "model-providers" {
@@ -315,5 +314,27 @@ func TestSelectModelArgPreservesManuallyTypedGeminiModelID(t *testing.T) {
 	}
 	if got := a.Config().Model; got != "gemini-3.7-flash" {
 		t.Fatalf("saved model = %q, want exact ID gemini-3.7-flash", got)
+	}
+}
+
+func TestModelPickerViKeysDoNotEnterSearchAtBoundaries(t *testing.T) {
+	models := []gemini.ModelOption{{ID: "a"}, {ID: "b"}}
+	o := newModelPickerOverlay(models, "")
+	u := &UI{overlay: o}
+	for i := 0; i < 3; i++ {
+		if !u.handleModelPickerKey("RUNE:j") {
+			t.Fatalf("j at bottom was not consumed (pass %d)", i)
+		}
+	}
+	if o.filter != "" {
+		t.Fatalf("j at bottom entered search mode: filter=%q", o.filter)
+	}
+	for i := 0; i < 3; i++ {
+		if !u.handleModelPickerKey("RUNE:k") {
+			t.Fatalf("k at top was not consumed (pass %d)", i)
+		}
+	}
+	if o.filter != "" {
+		t.Fatalf("k at top entered search mode: filter=%q", o.filter)
 	}
 }

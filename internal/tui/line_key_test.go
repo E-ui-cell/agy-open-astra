@@ -4,8 +4,8 @@ import (
 	"context"
 	"io"
 	"os"
-	"testing"
 	"strings"
+	"testing"
 )
 
 func TestCtrlLClearsVisibleScreenAndRedrawsPrompt(t *testing.T) {

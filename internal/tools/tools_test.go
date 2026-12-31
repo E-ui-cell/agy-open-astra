@@ -207,7 +207,6 @@ func TestShellOutputIsBounded(t *testing.T) {
 	}
 }
 
-
 func TestAuthorizeContextCancellationRejectsLateApproval(t *testing.T) {
 	w := New(t.TempDir(), ModeAsk)
 	started := make(chan struct{})
@@ -227,7 +226,9 @@ func TestAuthorizeContextCancellationRejectsLateApproval(t *testing.T) {
 	cancel()
 	select {
 	case allowed := <-result:
-		if allowed { t.Fatal("canceled approval was accepted") }
+		if allowed {
+			t.Fatal("canceled approval was accepted")
+		}
 	case <-time.After(time.Second):
 		t.Fatal("authorization did not unblock after cancellation")
 	}
@@ -253,7 +254,9 @@ func TestWriteFileContextDoesNotMutateAfterApprovalCancellation(t *testing.T) {
 	cancel()
 	select {
 	case got := <-result:
-		if got.OK { t.Fatalf("canceled write unexpectedly succeeded: %#v", got) }
+		if got.OK {
+			t.Fatalf("canceled write unexpectedly succeeded: %#v", got)
+		}
 	case <-time.After(time.Second):
 		t.Fatal("write did not return after cancellation")
 	}
@@ -454,8 +457,8 @@ func TestShellFailureIncludesExitStatus(t *testing.T) {
 func TestCommandPrefixExtractsExecutable(t *testing.T) {
 	cases := map[string]string{
 		"grep -C 5 \"Gemini 3.8 Flash\" CHANGELOG.md": "grep",
-		"/usr/bin/grep -n needle file.txt": "grep",
-		"sudo grep -n needle file.txt": "sudo",
+		"/usr/bin/grep -n needle file.txt":            "grep",
+		"sudo grep -n needle file.txt":                "sudo",
 	}
 	for command, want := range cases {
 		if got := CommandPrefix(command); got != want {
@@ -555,7 +558,6 @@ func TestPersistentPrefixDoesNotApproveCompoundCommands(t *testing.T) {
 		t.Fatal("compound command executed despite denial")
 	}
 }
-
 
 func TestNormalizeApprovalModeAliases(t *testing.T) {
 	tests := []struct {
@@ -814,7 +816,6 @@ func TestWorkspaceCommandParserRejectsShellOperators(t *testing.T) {
 	}
 }
 
-
 func TestTeamWorkerModeBlocksExternalAndLifecycleCommands(t *testing.T) {
 	w := New(t.TempDir(), "autopilot")
 	w.TeamWorkerMode = true
@@ -850,7 +851,6 @@ func TestTeamWorkerWorkspaceBoundaryOverridesAutopilotPathAccess(t *testing.T) {
 		t.Fatalf("worker file tool escaped workspace boundary: %#v", got)
 	}
 }
-
 
 func TestWorkspaceModeRequiresApprovalForGitAndGitHubMutations(t *testing.T) {
 	root := t.TempDir()
@@ -914,7 +914,6 @@ func TestWorkspaceModeDoesNotPromptForReadOnlyGitCommands(t *testing.T) {
 	}
 }
 
-
 func TestInvalidPermissionModeFailsClosedForShell(t *testing.T) {
 	root := t.TempDir()
 	marker := filepath.Join(root, "must-not-run")
@@ -930,5 +929,18 @@ func TestInvalidPermissionModeFailsClosedForShell(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("shell command ran under an invalid permission mode: %v", err)
+	}
+}
+
+func TestGitBranchReadOnlyListingDoesNotRequireApproval(t *testing.T) {
+	for _, command := range []string{"git branch", "git branch --list", "git branch -a"} {
+		if RequiresShellMutationApproval(command) {
+			t.Fatalf("%q should be read-only", command)
+		}
+	}
+	for _, command := range []string{"git branch feature", "git branch -D feature", "git branch -m new"} {
+		if !RequiresShellMutationApproval(command) {
+			t.Fatalf("%q should require approval", command)
+		}
 	}
 }

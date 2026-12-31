@@ -38,7 +38,7 @@ func TestProactiveWorkerAllowsOneJobAndHandsOffResult(t *testing.T) {
 		case <-release:
 			return proactiveCompactionOutcome{
 				Summary: "prepared summary",
-				Usage: &tokenusage.TokenUsage{Provider: "openai", InputTokens: &count},
+				Usage:   &tokenusage.TokenUsage{Provider: "openai", InputTokens: &count},
 			}
 		case <-ctx.Done():
 			return proactiveCompactionOutcome{Err: ctx.Err()}
@@ -151,7 +151,6 @@ func TestProactiveWorkerPanicIsReturnedAsError(t *testing.T) {
 	}
 }
 
-
 func startBlockingProactiveWorker(t *testing.T, a *Agent) {
 	t.Helper()
 	candidate := proactiveTestCandidate(t, a)
@@ -184,7 +183,7 @@ func TestProactiveWorkerLifecycleClearRewindResumeAndClose(t *testing.T) {
 				role = "model"
 			}
 			a.appendActiveContext(gemini.Content{
-				Role: role,
+				Role:  role,
 				Parts: []gemini.Part{{Text: strings.Repeat("new session history row with enough retained context to cross the safe prefix threshold. ", 8)}},
 			})
 		}
@@ -274,18 +273,17 @@ func TestRunContextCancellationStopsDetachedProactiveWorker(t *testing.T) {
 	}
 }
 
-
 func TestRunProactiveCompactionSummaryIsolatedForSupportedHTTPProviders(t *testing.T) {
 	for _, provider := range []string{"openai-api", "gemini-api"} {
 		t.Run(provider, func(t *testing.T) {
 			providerUsage := &tokenusage.TokenUsage{
-				Provider: provider,
-				Model: "scripted-test-model",
-				InputTokens: usageValue(17),
+				Provider:     provider,
+				Model:        "scripted-test-model",
+				InputTokens:  usageValue(17),
 				OutputTokens: usageValue(9),
 			}
 			model := &scriptedAgentModel{responses: []gemini.Content{{
-				Role: "model",
+				Role:  "model",
 				Parts: []gemini.Part{{Text: "Preserve the original constraints and next actions."}},
 				Usage: providerUsage,
 			}}}
@@ -439,13 +437,13 @@ func TestRunProactiveCompactionSummaryRejectsFunctionCallsEmptyOutputAndInvalidC
 			candidate: true, wantError: "function call",
 		},
 		{
-			name: "empty summary",
-			response: gemini.Content{Role: "model", Parts: []gemini.Part{{Text: "  "}}},
+			name:      "empty summary",
+			response:  gemini.Content{Role: "model", Parts: []gemini.Part{{Text: "  "}}},
 			candidate: true, wantError: "no text",
 		},
 		{
-			name: "invalid candidate",
-			response: gemini.Content{Role: "model", Parts: []gemini.Part{{Text: "not used"}}},
+			name:      "invalid candidate",
+			response:  gemini.Content{Role: "model", Parts: []gemini.Part{{Text: "not used"}}},
 			wantError: "candidate is invalid",
 		},
 	}
@@ -467,18 +465,17 @@ func TestRunProactiveCompactionSummaryRejectsFunctionCallsEmptyOutputAndInvalidC
 	}
 }
 
-
 func TestMaybeScheduleProactiveCompactionUsesReportedUsageAndSafeContext(t *testing.T) {
 	t.Run("starts at early threshold for supported provider", func(t *testing.T) {
 		model := &scriptedAgentModel{responses: []gemini.Content{{
-			Role: "model",
+			Role:  "model",
 			Parts: []gemini.Part{{Text: "User-facing response."}},
 			Usage: &tokenusage.TokenUsage{
 				Provider: "gemini-api", Model: "scripted-test-model",
 				InputTokens: usageValue(6000), OutputTokens: usageValue(12),
 			},
 		}, {
-			Role: "model",
+			Role:  "model",
 			Parts: []gemini.Part{{Text: "Background summary prepared."}},
 			Usage: &tokenusage.TokenUsage{
 				Provider: "gemini-api", Model: "scripted-test-model",
@@ -601,7 +598,6 @@ func TestMaybeScheduleProactiveCompactionUsesReportedUsageAndSafeContext(t *test
 		}
 	})
 }
-
 
 func TestApplyPendingProactiveCompactionRebasesAppendedMessagesAndPersistsSnapshot(t *testing.T) {
 	a, _, _ := newContextCompactionHeadroomAgent(t, 256)
@@ -762,7 +758,6 @@ func TestRunContextAppliesCompletedProactiveSummaryBeforeAddingPrompt(t *testing
 	}
 }
 
-
 func waitForProactiveWorkerTest(t *testing.T, a *Agent) {
 	t.Helper()
 	a.proactiveMu.Lock()
@@ -908,7 +903,6 @@ func TestClearPersistsUsageFromCompletedDiscardedProactiveWorker(t *testing.T) {
 	}
 }
 
-
 func TestClosePersistsUsageFromCompletedDiscardedProactiveWorker(t *testing.T) {
 	a, _, _ := newContextCompactionHeadroomAgent(t, 256)
 	candidate := proactiveTestCandidate(t, a)
@@ -941,7 +935,6 @@ func TestClosePersistsUsageFromCompletedDiscardedProactiveWorker(t *testing.T) {
 		t.Fatal("Close left completed worker registered")
 	}
 }
-
 
 func TestFailedProactiveResultStartsCooldown(t *testing.T) {
 	a, _, _ := newContextCompactionHeadroomAgent(t, 256)

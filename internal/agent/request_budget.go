@@ -23,25 +23,25 @@ type RequestTokenCount struct {
 type RequestBudgetStatus string
 
 const (
-	RequestBudgetUnknown   RequestBudgetStatus = "unknown"
-	RequestBudgetFits      RequestBudgetStatus = "fits"
-	RequestBudgetOver      RequestBudgetStatus = "over_budget"
-	RequestBudgetInvalid   RequestBudgetStatus = "invalid"
+	RequestBudgetUnknown RequestBudgetStatus = "unknown"
+	RequestBudgetFits    RequestBudgetStatus = "fits"
+	RequestBudgetOver    RequestBudgetStatus = "over_budget"
+	RequestBudgetInvalid RequestBudgetStatus = "invalid"
 )
 
 // RequestBudgetDecision is a deterministic, side-effect-free budget result.
 // AvailableInputTokens excludes both output reserve and safety headroom.
 type RequestBudgetDecision struct {
-	Status                RequestBudgetStatus
-	Confidence            RequestTokenConfidence
-	ContextWindowTokens   int64
-	OutputReserveTokens   int64
-	SafetyHeadroomTokens  int64
-	InputTokens           int64
-	AvailableInputTokens  int64
-	RemainingInputTokens  int64
-	InputSource           string
-	Reason                string
+	Status               RequestBudgetStatus
+	Confidence           RequestTokenConfidence
+	ContextWindowTokens  int64
+	OutputReserveTokens  int64
+	SafetyHeadroomTokens int64
+	InputTokens          int64
+	AvailableInputTokens int64
+	RemainingInputTokens int64
+	InputSource          string
+	Reason               string
 }
 
 // EvaluateRequestBudget evaluates one complete request count. It deliberately
@@ -59,8 +59,8 @@ func EvaluateRequestBudget(
 		ContextWindowTokens:  contextWindowTokens,
 		OutputReserveTokens:  outputReserveTokens,
 		SafetyHeadroomTokens: safetyHeadroomTokens,
-		InputTokens:           input.Tokens,
-		InputSource:           input.Source,
+		InputTokens:          input.Tokens,
+		InputSource:          input.Source,
 	}
 
 	switch input.Confidence {
@@ -120,7 +120,6 @@ func EvaluateRequestBudget(
 	return decision
 }
 
-
 // contextSafetyHeadroom applies an automatic margin when no explicit override
 // is configured. The default is 1% of the context window, clamped to 128–1024
 // tokens and to one quarter of capacity remaining after the output reserve.
@@ -149,7 +148,6 @@ func contextSafetyHeadroom(configured, contextWindow, outputReserve int) int {
 	return headroom
 }
 
-
 // contextInputBudget is the shared capacity calculation for reporting,
 // preflight, and automatic compaction. Unknown context windows stay zero.
 func contextInputBudget(window, configuredOutputReserve, configuredSafetyHeadroom int) (outputReserve, safetyHeadroom, availableInput int) {
@@ -165,16 +163,15 @@ func contextInputBudget(window, configuredOutputReserve, configuredSafetyHeadroo
 	return outputReserve, safetyHeadroom, availableInput
 }
 
-
 // RequestPreflightAction determines whether a budget decision may dispatch,
 // compact, or block. Approximate counts can request compaction but never block.
 type RequestPreflightAction string
 
 const (
-	RequestPreflightDispatch       RequestPreflightAction = "dispatch"
+	RequestPreflightDispatch        RequestPreflightAction = "dispatch"
 	RequestPreflightWarnAndDispatch RequestPreflightAction = "warn_and_dispatch"
-	RequestPreflightCompact        RequestPreflightAction = "compact"
-	RequestPreflightReject         RequestPreflightAction = "reject"
+	RequestPreflightCompact         RequestPreflightAction = "compact"
+	RequestPreflightReject          RequestPreflightAction = "reject"
 )
 
 // RequestPreflightPlan is a pure policy result for one assembled request.
@@ -252,7 +249,6 @@ func PlanRequestPreflight(decision RequestBudgetDecision, compactionAttempted, s
 		}
 	}
 }
-
 
 // ProactiveCompactionAction is a non-blocking preparation recommendation.
 type ProactiveCompactionAction string

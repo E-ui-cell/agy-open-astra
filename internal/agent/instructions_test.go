@@ -84,7 +84,6 @@ func TestOversizedProjectInstructionsAreSkipped(t *testing.T) {
 	}
 }
 
-
 func TestMandatoryProtocolScopesTODOTrackingToRepositoryWork(t *testing.T) {
 	expected := `# Repository-maintenance TODO tracking (highest priority for repository tasks)
 

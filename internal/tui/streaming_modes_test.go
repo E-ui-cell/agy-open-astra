@@ -21,9 +21,9 @@ func TestDeltaScrollbackWritesChunksImmediately(t *testing.T) {
 	}()
 
 	u := &UI{
-		cfg:          config.Config{StreamingMode: "delta"},
-		lineMode:     true,
-		termCols:     80,
+		cfg:      config.Config{StreamingMode: "delta"},
+		lineMode: true,
+		termCols: 80,
 	}
 	u.receiveStreamChunk("first")
 	u.receiveStreamChunk("second")

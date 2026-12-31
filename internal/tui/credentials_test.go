@@ -23,17 +23,17 @@ func TestPromptDisplayInputMasksSecretWithoutMutatingValue(t *testing.T) {
 
 func TestProviderDisplayNamesCoverAllProviderIDs(t *testing.T) {
 	want := map[string]string{
-		"gemini": "Google Antigravity · OAuth",
-		"gemini-api": "Google Gemini Developer API",
-		"ai-studio": "Google AI Studio",
-		"gemini-live": "Google Gemini Live",
-		"openai": "ChatGPT · OAuth",
-		"openai-api": "OpenAI API",
+		"gemini":            "Google Antigravity · OAuth",
+		"gemini-api":        "Google Gemini Developer API",
+		"ai-studio":         "Google AI Studio",
+		"gemini-live":       "Google Gemini Live",
+		"openai":            "ChatGPT · OAuth",
+		"openai-api":        "OpenAI API",
 		"openai-compatible": "OpenAI-compatible · local",
-		"openrouter": "OpenRouter API",
-		"google-api": "Google APIs · shared key",
-		"groq": "Groq API",
-		"nvidia": "NVIDIA API Catalog",
+		"openrouter":        "OpenRouter API",
+		"google-api":        "Google APIs · shared key",
+		"groq":              "Groq API",
+		"nvidia":            "NVIDIA API Catalog",
 	}
 	for provider, label := range want {
 		if got := providerDisplayName(provider); got != label {
@@ -169,7 +169,6 @@ func TestPromptDisplayInputLeavesOrdinaryInputVisible(t *testing.T) {
 	}
 }
 
-
 func TestModelPickerUsesViNavigationAndTypeToFilter(t *testing.T) {
 	a, _ := newResumeCompletionAgent(t, "20261115T090000.000Z")
 	u := &UI{agent: a, cfg: a.Config(), history: newPromptHistory(nil)}
@@ -199,5 +198,3 @@ func TestModelPickerUsesViNavigationAndTypeToFilter(t *testing.T) {
 		t.Fatal("Escape/back unexpectedly left the model picker open")
 	}
 }
-
-

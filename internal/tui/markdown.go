@@ -33,8 +33,8 @@ func renderMarkdownLines(markdown string, width int, col colors) []string {
 	return source
 }
 
- // sanitizeMarkdownSource removes terminal controls while retaining Markdown
- // whitespace. Tabs are source content here, not terminal padding.
+// sanitizeMarkdownSource removes terminal controls while retaining Markdown
+// whitespace. Tabs are source content here, not terminal padding.
 func sanitizeMarkdownSource(markdown string) string {
 	markdown = strings.ReplaceAll(markdown, "\r\n", "\n")
 	var b strings.Builder
@@ -137,10 +137,13 @@ func terminalANSIColor(tokenType chroma.TokenType) string {
 	case tokenType.InCategory(chroma.Keyword):
 		return "95" // slot 13: bright magenta.
 	case tokenType.InCategory(chroma.Name):
-		if tokenType.InSubCategory(chroma.NameFunction) {
+		// chroma's InSubCategory only has per-100 granularity, so every
+		// Name* token shares one subcategory; compare exact token types
+		// instead or classes resolve to the function color.
+		if tokenType == chroma.NameFunction || tokenType == chroma.NameFunctionMagic {
 			return "94" // slot 12: bright blue.
 		}
-		if tokenType.InSubCategory(chroma.NameClass) || tokenType.InSubCategory(chroma.NameBuiltin) {
+		if tokenType == chroma.NameClass || tokenType == chroma.NameBuiltin || tokenType == chroma.NameBuiltinPseudo {
 			return "96" // slot 14: bright cyan.
 		}
 	case tokenType.InSubCategory(chroma.LiteralString):

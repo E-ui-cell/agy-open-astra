@@ -42,7 +42,7 @@ func TestServerSupportsModernProtocol(t *testing.T) {
 	}
 	var discovery struct {
 		Result struct {
-			ResultType       string   `json:"resultType"`
+			ResultType        string   `json:"resultType"`
 			SupportedVersions []string `json:"supportedVersions"`
 		} `json:"result"`
 	}
@@ -127,7 +127,7 @@ func TestStdioManagerDiscoversAndCallsTools(t *testing.T) {
 	manager := NewManager(t.TempDir(), []config.MCPServerConfig{{
 		Name: "helper", Command: os.Args[0],
 		Args: []string{"-test.run=TestMCPHelperProcess"},
-		Env: map[string]string{"AGY_MCP_HELPER": "1"},
+		Env:  map[string]string{"AGY_MCP_HELPER": "1"},
 	}})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -152,7 +152,7 @@ func TestStdioManagerFallsBackToLegacyProtocol(t *testing.T) {
 	manager := NewManager(t.TempDir(), []config.MCPServerConfig{{
 		Name: "legacy", Command: os.Args[0],
 		Args: []string{"-test.run=TestMCPHelperProcess"},
-		Env: map[string]string{"AGY_MCP_HELPER": "1", "AGY_MCP_LEGACY": "1"},
+		Env:  map[string]string{"AGY_MCP_HELPER": "1", "AGY_MCP_LEGACY": "1"},
 	}})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -170,7 +170,7 @@ func TestStdioManagerLoadsMoreThanOneHundredToolPages(t *testing.T) {
 	manager := NewManager(t.TempDir(), []config.MCPServerConfig{{
 		Name: "pager", Command: os.Args[0],
 		Args: []string{"-test.run=TestMCPHelperProcess"},
-		Env: map[string]string{"AGY_MCP_HELPER": "1", "AGY_MCP_PAGE_COUNT": "101"},
+		Env:  map[string]string{"AGY_MCP_HELPER": "1", "AGY_MCP_PAGE_COUNT": "101"},
 	}})
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -245,7 +245,7 @@ func TestMCPHelperProcess(t *testing.T) {
 				result = map[string]any{
 					"resultType": "complete",
 					"tools": []any{map[string]any{
-						"name": fmt.Sprintf("tool_%03d", page),
+						"name":        fmt.Sprintf("tool_%03d", page),
 						"description": "paged test tool",
 						"inputSchema": map[string]any{"type": "object"},
 					}},
@@ -275,7 +275,6 @@ func TestMCPHelperProcess(t *testing.T) {
 	}
 	os.Exit(0)
 }
-
 
 func TestManagerNeedsRefreshAvoidsRepeatedFailedDiscovery(t *testing.T) {
 	manager := NewManager(t.TempDir(), []config.MCPServerConfig{{Name: "helper", Command: "unused"}})
@@ -328,13 +327,12 @@ func TestManagerCloseClearsStatusesAndCachedTools(t *testing.T) {
 	}
 }
 
-
 func TestManagerRefreshRestartsExitedConnectedServer(t *testing.T) {
 	manager := NewManager(t.TempDir(), []config.MCPServerConfig{{
-		Name: "helper",
+		Name:    "helper",
 		Command: os.Args[0],
-		Args: []string{"-test.run=TestMCPHelperProcess"},
-		Env: map[string]string{"AGY_MCP_HELPER": "1"},
+		Args:    []string{"-test.run=TestMCPHelperProcess"},
+		Env:     map[string]string{"AGY_MCP_HELPER": "1"},
 	}})
 	defer manager.Close()
 

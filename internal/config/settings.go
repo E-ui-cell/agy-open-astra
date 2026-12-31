@@ -117,6 +117,7 @@ func Settings() []Setting {
 		{Key: "verboseTools", Label: "Tool output", Description: "Show or hide tool results in the terminal. Hiding is display-only: complete results still reach the model and remain available in the active session.", Category: "verbose", Kind: "bool"},
 		{Key: "verboseNVIDIA", Label: "NVIDIA thought summaries", Description: "Show or hide NVIDIA reasoning summaries independently of Gemini and tool output. Does not change reasoning effort.", Category: "verbose", Kind: "bool"},
 		{Key: "verboseGemini", Label: "Gemini thought summaries", Description: "Show or hide Gemini thought summaries independently of NVIDIA and tool output. Does not change reasoning effort.", Category: "verbose", Kind: "bool"},
+		{Key: "verboseThoughts", Label: "OpenAI-compatible thought summaries", Description: "Show or hide reasoning summaries from OpenRouter, Groq, and local OpenAI-compatible endpoints, including <think> blocks. Does not change reasoning effort.", Category: "verbose", Kind: "bool"},
 		{Key: "showThoughts", Label: "Both provider thought summaries (legacy)", Description: "Compatibility setting that toggles Gemini and NVIDIA thought summaries together. Prefer the independent provider controls.", Category: "verbose", Kind: "bool"},
 		{Key: "systemPrompt", Label: "System prompt", Description: "Complete system instruction sent to the model. Enter saves; Shift+Enter inserts a newline.", Category: "system", Kind: "text-multiline"},
 		{Key: "shellBackend", Label: "Shell backend", Description: "Shell used for tool commands and interactive handoff. auto detects the launching shell: cmd from CMD or Explorer, PowerShell from PowerShell, Git Bash from Git Bash; cmd is the fallback.", Category: "shell", Kind: "enum", Options: []string{"auto", "cmd", "powershell", "pwsh", "bash"}, Default: "auto"},
@@ -136,6 +137,7 @@ func Settings() []Setting {
 			Category:    "safety",
 			Kind:        "enum",
 			Options:     []string{"BLOCK_NONE", "BLOCK_LOW_AND_ABOVE", "BLOCK_MEDIUM_AND_ABOVE", "BLOCK_HIGH_AND_ABOVE"},
+			Default:     "BLOCK_NONE",
 		})
 	}
 	return settings
@@ -284,6 +286,8 @@ func SettingValue(cfg Config, key string) (string, error) {
 		return strconv.FormatBool(cfg.VerboseNVIDIA), nil
 	case "verboseGemini":
 		return strconv.FormatBool(cfg.VerboseGemini), nil
+	case "verboseThoughts":
+		return strconv.FormatBool(cfg.VerboseThoughts), nil
 	case "showThoughts":
 		return strconv.FormatBool(cfg.ShowThoughts), nil
 	case "systemPrompt":
@@ -303,6 +307,20 @@ func SettingValue(cfg Config, key string) (string, error) {
 				return setting.Threshold, nil
 			}
 		}
+		// The catalog advertises all four safety categories, so a key
+		// that is merely absent from a sparse or zero-value config must
+		// still read as the app default (defaults() seeds BLOCK_NONE),
+		// not as an unknown setting. Unknown categories stay errors.
+		for _, known := range []string{
+			"HARM_CATEGORY_HARASSMENT",
+			"HARM_CATEGORY_HATE_SPEECH",
+			"HARM_CATEGORY_SEXUALLY_EXPLICIT",
+			"HARM_CATEGORY_DANGEROUS_CONTENT",
+		} {
+			if category == known {
+				return "BLOCK_NONE", nil
+			}
+		}
 		return "", fmt.Errorf("unknown safety category %q", category)
 	}
 	return "", fmt.Errorf("unknown setting %q", key)
@@ -317,7 +335,7 @@ func SetSetting(cfg *Config, key, value string) error {
 	}
 	switch key {
 	case "credentials":
-		return nil
+		return fmt.Errorf("credentials must be managed through the protected provider credential flow")
 	case "sessionCompression":
 		if !oneOf(value, "zstd", "gzip", "lzo", "none") {
 			return fmt.Errorf("session compression must be zstd, gzip, or none (legacy lzo aliases to zstd)")
@@ -667,6 +685,13 @@ func SetSetting(cfg *Config, key, value string) error {
 			return fmt.Errorf("verboseGemini must be true or false")
 		}
 		cfg.VerboseGemini = enabled
+		cfg.ShowThoughts = false
+	case "verboseThoughts":
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
+			return fmt.Errorf("verboseThoughts must be true or false")
+		}
+		cfg.VerboseThoughts = enabled
 		cfg.ShowThoughts = false
 	case "showThoughts":
 		enabled, err := strconv.ParseBool(value)

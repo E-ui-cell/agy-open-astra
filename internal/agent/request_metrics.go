@@ -12,22 +12,22 @@ import (
 // representation. It contains counts only; prompt text, tool arguments, and
 // tool output are never copied into this structure.
 type RequestMetrics struct {
-	Turn                         int    `json:"turn"`
-	RequestJSONBytes             int    `json:"requestJsonBytes"`
-	SystemInstructionJSONBytes   int    `json:"systemInstructionJsonBytes"`
-	ConversationJSONBytes        int    `json:"conversationJsonBytes"`
-	BuiltinToolSchemaBytes       int    `json:"builtinToolSchemaBytes"`
-	MCPToolSchemaBytes           int    `json:"mcpToolSchemaBytes"`
-	FunctionCallJSONBytes        int    `json:"functionCallJsonBytes"`
-	FunctionResponseJSONBytes    int    `json:"functionResponseJsonBytes"`
-	InitialPromptBytes           int    `json:"initialPromptBytes"`
-	BuiltinToolCount             int    `json:"builtinToolCount"`
-	MCPToolCount                 int    `json:"mcpToolCount"`
-	Complete                     bool   `json:"complete"`
-	Representation               string `json:"representation"`
-	ProviderPayloadBytes         int    `json:"providerPayloadBytes,omitempty"`
-	ProviderPayloadKind          string `json:"providerPayloadKind,omitempty"`
-	ProviderPayloadMeasured      bool   `json:"providerPayloadMeasured"`
+	Turn                       int    `json:"turn"`
+	RequestJSONBytes           int    `json:"requestJsonBytes"`
+	SystemInstructionJSONBytes int    `json:"systemInstructionJsonBytes"`
+	ConversationJSONBytes      int    `json:"conversationJsonBytes"`
+	BuiltinToolSchemaBytes     int    `json:"builtinToolSchemaBytes"`
+	MCPToolSchemaBytes         int    `json:"mcpToolSchemaBytes"`
+	FunctionCallJSONBytes      int    `json:"functionCallJsonBytes"`
+	FunctionResponseJSONBytes  int    `json:"functionResponseJsonBytes"`
+	InitialPromptBytes         int    `json:"initialPromptBytes"`
+	BuiltinToolCount           int    `json:"builtinToolCount"`
+	MCPToolCount               int    `json:"mcpToolCount"`
+	Complete                   bool   `json:"complete"`
+	Representation             string `json:"representation"`
+	ProviderPayloadBytes       int    `json:"providerPayloadBytes,omitempty"`
+	ProviderPayloadKind        string `json:"providerPayloadKind,omitempty"`
+	ProviderPayloadMeasured    bool   `json:"providerPayloadMeasured"`
 }
 
 const requestMetricsRepresentation = "gemini.Request JSON; provider wire payload may differ"
@@ -44,10 +44,10 @@ func jsonByteSize(value any) (int, bool) {
 // intentionally overlap the total request size and must not be summed together.
 func measureModelRequest(request gemini.Request, turn int, prompt string) RequestMetrics {
 	metrics := RequestMetrics{
-		Turn: turn,
+		Turn:               turn,
 		InitialPromptBytes: len(prompt),
-		Complete: true,
-		Representation: requestMetricsRepresentation,
+		Complete:           true,
+		Representation:     requestMetricsRepresentation,
 	}
 	var ok bool
 	if metrics.RequestJSONBytes, ok = jsonByteSize(request); !ok {
@@ -105,21 +105,20 @@ func measureModelRequest(request gemini.Request, turn int, prompt string) Reques
 	return metrics
 }
 
-
 // RequestSizeTotals aggregates provider-neutral serialized request sizes across
 // all model requests made while handling one user prompt.
 type RequestSizeTotals struct {
-	Requests int `json:"requests"`
-	Complete bool `json:"complete"`
-	RequestJSONBytes int `json:"requestJsonBytes"`
-	SystemInstructionJSONBytes int `json:"systemInstructionJsonBytes"`
-	ConversationJSONBytes int `json:"conversationJsonBytes"`
-	BuiltinToolSchemaBytes int `json:"builtinToolSchemaBytes"`
-	MCPToolSchemaBytes int `json:"mcpToolSchemaBytes"`
-	FunctionCallJSONBytes int `json:"functionCallJsonBytes"`
-	FunctionResponseJSONBytes int `json:"functionResponseJsonBytes"`
-	BuiltinToolCount int `json:"builtinToolCount"`
-	MCPToolCount int `json:"mcpToolCount"`
+	Requests                   int  `json:"requests"`
+	Complete                   bool `json:"complete"`
+	RequestJSONBytes           int  `json:"requestJsonBytes"`
+	SystemInstructionJSONBytes int  `json:"systemInstructionJsonBytes"`
+	ConversationJSONBytes      int  `json:"conversationJsonBytes"`
+	BuiltinToolSchemaBytes     int  `json:"builtinToolSchemaBytes"`
+	MCPToolSchemaBytes         int  `json:"mcpToolSchemaBytes"`
+	FunctionCallJSONBytes      int  `json:"functionCallJsonBytes"`
+	FunctionResponseJSONBytes  int  `json:"functionResponseJsonBytes"`
+	BuiltinToolCount           int  `json:"builtinToolCount"`
+	MCPToolCount               int  `json:"mcpToolCount"`
 }
 
 func (totals *RequestSizeTotals) Add(metrics RequestMetrics) {
@@ -145,27 +144,27 @@ func (totals *RequestSizeTotals) Add(metrics RequestMetrics) {
 // RequestAccounting is an in-memory snapshot for one non-empty RunContext
 // prompt. It stores measurements and counters only, never prompt or tool text.
 type RequestAccounting struct {
-	PromptBytes int `json:"promptBytes"`
-	ModelAdapterCalls int `json:"modelAdapterCalls"`
-	CompactionCalls int `json:"compactionCalls"`
-	GenerationRequests RequestSizeTotals `json:"generationRequests"`
-	CompactionRequests RequestSizeTotals `json:"compactionRequests"`
-	TransportAttempts int `json:"transportAttempts"`
-	TransportCallsMeasured int `json:"transportCallsMeasured"`
-	TransportCallsUnmeasured int `json:"transportCallsUnmeasured"`
-	ProviderPayloadBytes int `json:"providerPayloadBytes"`
-	ProviderPayloadSamples int `json:"providerPayloadSamples"`
-	WebSocketSessions int `json:"webSocketSessions"`
-	WebSocketSessionCallsMeasured int `json:"webSocketSessionCallsMeasured"`
-	ToolCallsRequested int `json:"toolCallsRequested"`
-	ToolExecutionAttempts int `json:"toolExecutionAttempts"`
-	ToolDenied int `json:"toolDenied"`
-	ToolSucceeded int `json:"toolSucceeded"`
-	ToolFailed int `json:"toolFailed"`
-	ToolResultBytes int `json:"toolResultBytes"`
-	FunctionResponseJSONBytes int `json:"functionResponseJsonBytes"`
-	GenerationUsage tokenusage.Totals `json:"generationUsage"`
-	CompactionUsage tokenusage.Totals `json:"compactionUsage"`
+	PromptBytes                   int               `json:"promptBytes"`
+	ModelAdapterCalls             int               `json:"modelAdapterCalls"`
+	CompactionCalls               int               `json:"compactionCalls"`
+	GenerationRequests            RequestSizeTotals `json:"generationRequests"`
+	CompactionRequests            RequestSizeTotals `json:"compactionRequests"`
+	TransportAttempts             int               `json:"transportAttempts"`
+	TransportCallsMeasured        int               `json:"transportCallsMeasured"`
+	TransportCallsUnmeasured      int               `json:"transportCallsUnmeasured"`
+	ProviderPayloadBytes          int               `json:"providerPayloadBytes"`
+	ProviderPayloadSamples        int               `json:"providerPayloadSamples"`
+	WebSocketSessions             int               `json:"webSocketSessions"`
+	WebSocketSessionCallsMeasured int               `json:"webSocketSessionCallsMeasured"`
+	ToolCallsRequested            int               `json:"toolCallsRequested"`
+	ToolExecutionAttempts         int               `json:"toolExecutionAttempts"`
+	ToolDenied                    int               `json:"toolDenied"`
+	ToolSucceeded                 int               `json:"toolSucceeded"`
+	ToolFailed                    int               `json:"toolFailed"`
+	ToolResultBytes               int               `json:"toolResultBytes"`
+	FunctionResponseJSONBytes     int               `json:"functionResponseJsonBytes"`
+	GenerationUsage               tokenusage.Totals `json:"generationUsage"`
+	CompactionUsage               tokenusage.Totals `json:"compactionUsage"`
 }
 
 func (a *Agent) beginRequestAccounting(prompt string) {
@@ -206,8 +205,8 @@ func (a *Agent) recordRequestUsage(record *tokenusage.TokenUsage, compaction boo
 	if record == nil {
 		record = &tokenusage.TokenUsage{
 			Provider: a.cfg.ModelProvider,
-			Model: a.cfg.Model,
-			Source: "provider response (usage not reported)",
+			Model:    a.cfg.Model,
+			Source:   "provider response (usage not reported)",
 		}
 	}
 	a.requestAccountingMu.Lock()

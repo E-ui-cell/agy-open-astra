@@ -148,9 +148,11 @@ func sniffVideoFormat(path string) string {
 	case len(data) >= 5 && string(data[:5]) == "OggS\x00":
 		return "ogg"
 	}
-	switch strings.ToLower(strings.TrimPrefix(filepath.Ext(path), ".")) {
+	switch ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(path), ".")); ext {
 	case "mp4", "m4v", "mov", "mkv", "webm", "avi", "wmv", "flv", "ts", "mpg", "mpeg", "3gp":
-		return "mp4"
+		// Return the normalized extension instead of always "mp4": callers use
+		// it to choose a decoder and to describe the attachment.
+		return ext
 	default:
 		return ""
 	}
@@ -174,8 +176,10 @@ func videoToolchain() (ffmpeg, ffprobe string, err error) {
 func videoDuration(ctx context.Context, ffprobe, path string) (float64, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, videoProbeTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(probeCtx, ffprobe,
-		"-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path).Output()
+	probeCmd := exec.CommandContext(probeCtx, ffprobe,
+		"-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path)
+	hideCommandLine(probeCmd)
+	out, err := probeCmd.Output()
 	if err != nil {
 		return 0, err
 	}
@@ -219,6 +223,7 @@ func extractVideoFrame(ctx context.Context, ffmpeg, path string, offset float64)
 	var stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	hideCommandLine(cmd)
 	if err := cmd.Run(); err != nil {
 		message := strings.TrimSpace(stderr.String())
 		if message == "" {

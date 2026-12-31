@@ -19,6 +19,10 @@ func platformExecutable(name string) (string, error) {
 	return restrictedExecutable(name)
 }
 
+// needsCmdWrapper is only meaningful on Windows; POSIX allowlisted commands
+// are real executables.
+func needsCmdWrapper(string) bool { return false }
+
 // platformCommandEnvironment keeps the POSIX restricted environment.
 func platformCommandEnvironment(restricted bool) []string {
 	return commandEnvironment(restricted)

@@ -14,35 +14,47 @@ func TestGoogleSearchGroundingProviderEligibilityAndToolSeparation(t *testing.T)
 	custom := []map[string]any{{"functionDeclarations": []gemini.FunctionDeclaration{{Name: "read_file"}}}}
 	tests := []struct {
 		name, provider, model, mode string
-		wantSearch bool
-		wantError bool
+		wantSearch                  bool
+		wantError                   bool
 	}{
-		{name:"off by default", provider:"gemini", model:"gemini-3.1-flash-lite", mode:config.SearchModeOff},
-		{name:"Antigravity 3.8 uses provider-level Search", provider:"gemini", model:"gemini-3.8-flash-medium", mode:config.SearchModeGoogle},
-		{name:"Antigravity 3.1 Flash-Lite uses separate Search preflight", provider:"gemini", model:"gemini-3.1-flash-lite", mode:config.SearchModeGoogle},
-		{name:"Antigravity 3.5 uses provider-level Search", provider:"gemini", model:"gemini-3.5-flash-lite", mode:config.SearchModeGoogle},
-		{name:"Antigravity custom model uses provider-level Search", provider:"gemini", model:"claude-sonnet-4-6", mode:config.SearchModeGoogle},
-		{name:"Gemini Developer API 3.8", provider:"gemini-api", model:"gemini-3.8-flash", mode:config.SearchModeGoogle, wantSearch:true},
-		{name:"Gemini Developer API 3.5 Flash-Lite", provider:"gemini-api", model:"gemini-3.5-flash-lite", mode:config.SearchModeGoogle, wantSearch:true},
-		{name:"Tavily mode does not add native Google Search", provider:"gemini", model:"gemini-3.5-flash-lite", mode:config.SearchModeTavily},
-		{name:"non-Gemini provider defaults to off", provider:"openai-api", model:"gpt-4.1", mode:config.SearchModeOff},
-		{name:"reject unknown Gemini API model", provider:"gemini-api", model:"unknown-gemini-model", mode:config.SearchModeGoogle, wantError:true},
+		{name: "off by default", provider: "gemini", model: "gemini-3.1-flash-lite", mode: config.SearchModeOff},
+		{name: "Antigravity 3.8 uses provider-level Search", provider: "gemini", model: "gemini-3.8-flash-medium", mode: config.SearchModeGoogle},
+		{name: "Antigravity 3.1 Flash-Lite uses separate Search preflight", provider: "gemini", model: "gemini-3.1-flash-lite", mode: config.SearchModeGoogle},
+		{name: "Antigravity 3.5 uses provider-level Search", provider: "gemini", model: "gemini-3.5-flash-lite", mode: config.SearchModeGoogle},
+		{name: "Antigravity custom model uses provider-level Search", provider: "gemini", model: "claude-sonnet-4-6", mode: config.SearchModeGoogle},
+		{name: "Gemini Developer API 3.8", provider: "gemini-api", model: "gemini-3.8-flash", mode: config.SearchModeGoogle, wantSearch: true},
+		{name: "Gemini Developer API 3.5 Flash-Lite", provider: "gemini-api", model: "gemini-3.5-flash-lite", mode: config.SearchModeGoogle, wantSearch: true},
+		{name: "Tavily mode does not add native Google Search", provider: "gemini", model: "gemini-3.5-flash-lite", mode: config.SearchModeTavily},
+		{name: "non-Gemini provider defaults to off", provider: "openai-api", model: "gpt-4.1", mode: config.SearchModeOff},
+		{name: "reject unknown Gemini API model", provider: "gemini-api", model: "unknown-gemini-model", mode: config.SearchModeGoogle, wantError: true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := config.Config{ModelProvider:tc.provider, Model:tc.model}
-			if err := cfg.SetModelSearchMode(tc.provider, tc.model, tc.mode); err != nil { t.Fatal(err) }
+			cfg := config.Config{ModelProvider: tc.provider, Model: tc.model}
+			if err := cfg.SetModelSearchMode(tc.provider, tc.model, tc.mode); err != nil {
+				t.Fatal(err)
+			}
 			a := &Agent{cfg: cfg}
 			err := a.validateGoogleSearchGrounding()
-			if (err != nil) != tc.wantError { t.Fatalf("validation error = %v, wantError=%v", err, tc.wantError) }
+			if (err != nil) != tc.wantError {
+				t.Fatalf("validation error = %v, wantError=%v", err, tc.wantError)
+			}
 			got := a.requestTools(custom)
 			found := false
 			for _, group := range got {
-				if _, ok := group["googleSearch"]; ok { found = true }
+				if _, ok := group["googleSearch"]; ok {
+					found = true
+				}
 			}
-			if found != tc.wantSearch { t.Fatalf("googleSearch present=%v, want %v; tools=%#v", found, tc.wantSearch, got) }
-			if len(custom) != 1 { t.Fatalf("requestTools mutated original tool groups: %#v", custom) }
-			if len(got) != 1+btoi(tc.wantSearch) { t.Fatalf("tool group count=%d, want %d", len(got), 1+btoi(tc.wantSearch)) }
+			if found != tc.wantSearch {
+				t.Fatalf("googleSearch present=%v, want %v; tools=%#v", found, tc.wantSearch, got)
+			}
+			if len(custom) != 1 {
+				t.Fatalf("requestTools mutated original tool groups: %#v", custom)
+			}
+			if len(got) != 1+btoi(tc.wantSearch) {
+				t.Fatalf("tool group count=%d, want %d", len(got), 1+btoi(tc.wantSearch))
+			}
 		})
 	}
 }
@@ -58,7 +70,6 @@ func TestSearchModesForModel(t *testing.T) {
 		t.Fatalf("Antigravity alternate-provider model search modes = %v", got)
 	}
 }
-
 
 type groundingPrefetchModelStub struct {
 	requests []gemini.Request
@@ -94,14 +105,14 @@ func TestAntigravityGoogleSearchPreflightUsesSearchOnlyRequest(t *testing.T) {
 	}
 	a := &Agent{
 		cfg: config.Config{
-			ModelProvider: "gemini",
-			Model: "gemini-3.1-flash-lite",
+			ModelProvider:    "gemini",
+			Model:            "gemini-3.1-flash-lite",
 			ModelSearchModes: map[string]string{"gemini/gemini-3.1-flash-lite": config.SearchModeGoogle},
 		},
-		model: model,
+		model:         model,
 		runGeneration: 7,
 		messages: []gemini.Content{{
-			Role: "user",
+			Role:  "user",
 			Parts: []gemini.Part{{Text: "Search for AGY."}},
 		}},
 	}
@@ -137,6 +148,8 @@ func TestAntigravityGoogleSearchPreflightUsesSearchOnlyRequest(t *testing.T) {
 }
 
 func btoi(value bool) int {
-	if value { return 1 }
+	if value {
+		return 1
+	}
 	return 0
 }

@@ -13,11 +13,11 @@ import (
 )
 
 const (
-	nvidiaRateWindow       = time.Minute
-	nvidiaQueueDepth       = 50
-	nvidiaMaxRetries       = 3
-	nvidiaCircuitPause     = time.Minute
-	nvidiaDefaultMaxOutput = 32768
+	nvidiaRateWindow        = time.Minute
+	nvidiaQueueDepth        = 50
+	nvidiaMaxRetries        = 3
+	nvidiaCircuitPause      = time.Minute
+	nvidiaDefaultMaxOutput  = 32768
 	nvidiaDefaultMaxBackoff = 30 * time.Second
 )
 
@@ -171,7 +171,10 @@ func (l *NVIDIARateLimiter) Wait(ctx context.Context, tokens int) error {
 		select {
 		case <-waiter.ready:
 			if !timer.Stop() {
-				select { case <-timer.C: default: }
+				select {
+				case <-timer.C:
+				default:
+				}
 			}
 			if err := ctx.Err(); err != nil {
 				l.cancelWaiter(waiter)
@@ -180,13 +183,19 @@ func (l *NVIDIARateLimiter) Wait(ctx context.Context, tokens int) error {
 			return waiter.err
 		case <-ctx.Done():
 			if !timer.Stop() {
-				select { case <-timer.C: default: }
+				select {
+				case <-timer.C:
+				default:
+				}
 			}
 			l.cancelWaiter(waiter)
 			return ctx.Err()
 		case <-changed:
 			if !timer.Stop() {
-				select { case <-timer.C: default: }
+				select {
+				case <-timer.C:
+				default:
+				}
 			}
 		case <-timer.C:
 		}
@@ -416,7 +425,6 @@ func nvidiaRetryDelay(attempt int, retryAfter string, now time.Time, maxBackoff 
 	}
 	return delay
 }
-
 
 func groqRetryDelay(attempt int, retryAfter, resetTokens, resetRequests string, body []byte, now time.Time, maxBackoff time.Duration) time.Duration {
 	var longest time.Duration

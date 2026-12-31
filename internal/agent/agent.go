@@ -92,6 +92,7 @@ type Agent struct {
 	runtimeInstruction           string
 	eventSink                    func(Event)
 	textSink                     func(string)
+	sinkMu                       sync.Mutex
 	steerMu                      sync.Mutex
 	steerQueue                   []string
 	toolDefs                     []map[string]any
@@ -1050,11 +1051,29 @@ func (a *Agent) syncPersistentApprovalRules() {
 }
 
 func (a *Agent) SetEventSink(fn func(Event)) {
+	a.sinkMu.Lock()
 	a.eventSink = fn
+	a.sinkMu.Unlock()
 }
 
 func (a *Agent) SetTextSink(fn func(string)) {
+	a.sinkMu.Lock()
 	a.textSink = fn
+	a.sinkMu.Unlock()
+}
+
+// currentEventSink snapshots the sink under the lock. The sinks are installed
+// from UI/server goroutines while RunContext reads them, which was a data race.
+func (a *Agent) currentEventSink() func(Event) {
+	a.sinkMu.Lock()
+	defer a.sinkMu.Unlock()
+	return a.eventSink
+}
+
+func (a *Agent) currentTextSink() func(string) {
+	a.sinkMu.Lock()
+	defer a.sinkMu.Unlock()
+	return a.textSink
 }
 
 func (a *Agent) ListModelOptions(ctx context.Context) ([]gemini.ModelOption, error) {
@@ -1116,6 +1135,9 @@ func (a *Agent) setModel(name string, selected *gemini.ModelOption) error {
 			a.cfg.Effort = effort
 		}
 	}
+	// A detached proactive-compaction job holds the previous model client;
+	// stop it before the swap so it cannot report against a retired model.
+	a.stopProactiveCompactionWorker(false)
 	a.cfg.Model = m.ModelName()
 	a.model = m
 	if selected != nil {
@@ -1240,6 +1262,11 @@ func (a *Agent) thoughtSummariesEnabled() bool {
 		return a.cfg.VerboseNVIDIA
 	case "gemini", "gemini-api", "ai-studio", "gemini-live":
 		return a.cfg.VerboseGemini
+	case "openrouter", "groq", "openai-compatible":
+		// These providers deliver reasoning as reasoning deltas or as <think>
+		// blocks inside message content; both are display-only and follow the
+		// same explicit preference as the provider-specific flags above.
+		return a.cfg.VerboseThoughts
 	default:
 		return false
 	}
@@ -1331,14 +1358,19 @@ func (a *Agent) SetVerboseThoughts(provider string, enabled bool) error {
 	case "gemini":
 		previous = a.cfg.VerboseGemini
 		a.cfg.VerboseGemini = enabled
+	case "thoughts":
+		previous = a.cfg.VerboseThoughts
+		a.cfg.VerboseThoughts = enabled
 	default:
-		return fmt.Errorf("verbose thought provider must be nvidia or gemini")
+		return fmt.Errorf("verbose thought provider must be nvidia, gemini, or thoughts")
 	}
 	legacy := a.cfg.ShowThoughts
 	a.cfg.ShowThoughts = false
 	if err := a.SaveConfig(); err != nil {
 		if provider == "nvidia" {
 			a.cfg.VerboseNVIDIA = previous
+		} else if provider == "thoughts" {
+			a.cfg.VerboseThoughts = previous
 		} else {
 			a.cfg.VerboseGemini = previous
 		}
@@ -1415,7 +1447,9 @@ func (a *Agent) SetApproval(mode string) error {
 }
 
 func (a *Agent) Config() config.Config {
-	return a.cfg
+	// Callers must not be able to mutate live agent state through shared map
+	// or slice backing storage, especially when a later save fails.
+	return a.cfg.Clone()
 }
 
 // UpdateMCPServers persists server definitions and replaces the active MCP clients.
@@ -1638,6 +1672,9 @@ func (a *Agent) UpdateConfig(cfg config.Config) error {
 		}
 	}
 	modelChanged := cfg.Model != a.cfg.Model || cfg.ModelProvider != a.cfg.ModelProvider || cfg.ModelBaseURL != a.cfg.ModelBaseURL
+	if modelChanged {
+		a.stopProactiveCompactionWorker(false)
+	}
 	a.model = nextModel
 	if !cfg.MCPEnabled && a.mcp != nil {
 		a.mcp.Close()
@@ -1877,11 +1914,18 @@ func (a *Agent) resumeEntry(entry session.Entry) error {
 			continue
 		}
 		if message.Kind == "tool_call" {
+			// Tool output is intentionally RAM-only, so a restarted session has
+			// no bytes to restore. Feeding an empty string silently tells the
+			// model the tool returned nothing; use an explicit placeholder.
+			output := message.Output
+			if strings.TrimSpace(output) == "" {
+				output = "[tool output was not persisted across restart; re-run the tool if the result is needed]"
+			}
 			response := &gemini.FunctionResponse{
 				ID:   message.CallID,
 				Name: message.Tool,
 				Response: toolResultResponse(tools.Result{
-					Output: message.Output, OK: message.OK, OutputRef: message.OutputRef,
+					Output: output, OK: message.OK, OutputRef: message.OutputRef,
 					OutputBytes: message.OutputBytes, OutputSHA256: message.OutputSHA256,
 				}),
 			}
@@ -2006,8 +2050,8 @@ func (a *Agent) notify(e Event) {
 			e.Target = e.Command
 		}
 	}
-	if a.eventSink != nil {
-		a.eventSink(e)
+	if sink := a.currentEventSink(); sink != nil {
+		sink(e)
 	}
 }
 
@@ -2108,14 +2152,14 @@ func (a *Agent) RunPrompt(ctx context.Context, prompt string, out io.Writer) err
 				return err
 			}
 			if len(recoveries) == 0 {
-				_, _ = io.WriteString(out, "No recoverable teamwork snapshots.\\n")
+				_, _ = io.WriteString(out, "No recoverable teamwork snapshots.\n")
 				return nil
 			}
 			for _, recovery := range recoveries {
 				if err := a.checkRunContext(runCtx); err != nil {
 					return err
 				}
-				_, _ = fmt.Fprintf(out, "%s · %s · %s · %s\\n", recovery.ID, recovery.Role, recovery.Status, recovery.Task)
+				_, _ = fmt.Fprintf(out, "%s · %s · %s · %s\n", recovery.ID, recovery.Role, recovery.Status, recovery.Task)
 			}
 			return nil
 		})
@@ -2326,7 +2370,7 @@ func (a *Agent) RunContext(ctx context.Context, prompt string, out io.Writer) er
 					a.cfg.Model, decision.Reason,
 				)
 				a.notifyForContext(ctx, Event{Kind: "stream_warning", Output: message, At: time.Now()})
-				if a.eventSink == nil && out != nil {
+				if a.currentEventSink() == nil && out != nil {
 					fmt.Fprintln(out, "[warning] "+message)
 				}
 			}
@@ -2363,7 +2407,7 @@ func (a *Agent) RunContext(ctx context.Context, prompt string, out io.Writer) er
 					a.cfg.Model, warning,
 				)
 				a.notifyForContext(ctx, Event{Kind: "stream_warning", Output: message, At: time.Now()})
-				if a.eventSink == nil && out != nil {
+				if a.currentEventSink() == nil && out != nil {
 					fmt.Fprintln(out, "[warning] "+message)
 				}
 			}
@@ -2459,6 +2503,8 @@ func (a *Agent) RunContext(ctx context.Context, prompt string, out io.Writer) er
 		var content gemini.Content
 		var err error
 		streamedThoughts := false
+		textSink := a.currentTextSink()
+		eventSink := a.currentEventSink()
 		a.recordModelAdapterCall(false)
 		if liveModel, ok := a.model.(interface {
 			GenerateWithTools(context.Context, gemini.Request, gemini.LiveToolExecutor, func(string)) (gemini.Content, error)
@@ -2488,13 +2534,13 @@ func (a *Agent) RunContext(ctx context.Context, prompt string, out io.Writer) er
 					}
 				}
 				return response, nil
-			}, a.textSink)
-		} else if a.textSink != nil {
-			streamSink := a.textSink
+			}, textSink)
+		} else if textSink != nil {
+			streamSink := textSink
 			// Streamed thought summaries are routed to the typed event sink
 			// so they never mix into the ordinary answer stream.
 			streamCtx := ctx
-			if a.thoughtSummariesEnabled() && a.eventSink != nil {
+			if a.thoughtSummariesEnabled() && eventSink != nil {
 				streamCtx = gemini.WithThoughtSink(ctx, func(text string) {
 					streamedThoughts = true
 					a.notifyForContext(ctx, Event{Kind: "thought", Output: text, At: time.Now()})
@@ -2522,7 +2568,7 @@ func (a *Agent) RunContext(ctx context.Context, prompt string, out io.Writer) er
 		if content.FinishReason == "MAX_TOKENS" {
 			message := "Response truncated due to token limits (MAX_TOKENS)."
 			a.notifyForContext(ctx, Event{Kind: "stream_warning", Output: message, At: time.Now()})
-			if a.eventSink == nil && out != nil {
+			if eventSink == nil && out != nil {
 				fmt.Fprintln(out, "[warning] "+message)
 			}
 		}
@@ -2535,7 +2581,7 @@ func (a *Agent) RunContext(ctx context.Context, prompt string, out io.Writer) er
 				if text == "" {
 					continue
 				}
-				if a.eventSink != nil {
+				if eventSink != nil {
 					// Typed thought events keep summaries out of the answer
 					// text so the TUI can render them as separate blocks. When
 					// the stream already delivered every thought delta through
@@ -2550,7 +2596,7 @@ func (a *Agent) RunContext(ctx context.Context, prompt string, out io.Writer) er
 						Output: text,
 						At:     time.Now(),
 					})
-				} else if a.textSink == nil && out != nil {
+				} else if textSink == nil && out != nil {
 					fmt.Fprintf(out, "[thought] %s\n", text)
 				}
 			}
@@ -2584,13 +2630,13 @@ func (a *Agent) RunContext(ctx context.Context, prompt string, out io.Writer) er
 		}
 		if len(calls) == 0 {
 			answer := strings.TrimSpace(strings.Join(textParts, "\n"))
-			if answer != "" && out != nil && a.textSink == nil {
+			if answer != "" && out != nil && textSink == nil {
 				fmt.Fprintln(out, answer)
 			}
 			if rendered := groundingMetadata.DisplayText(); rendered != "" {
 				rendered = "\n" + rendered + "\n"
-				if a.textSink != nil {
-					a.textSink(rendered)
+				if textSink != nil {
+					textSink(rendered)
 				} else if out != nil {
 					_, _ = io.WriteString(out, rendered)
 				}
@@ -2822,7 +2868,9 @@ func (a *Agent) Repl(in io.Reader, out io.Writer) error {
 			a.Clear()
 			fmt.Fprintln(out, "context cleared")
 		case raw == "/help":
-			fmt.Fprintln(out, "commands: /boost /clear /config /context /copy /diff /exit /fast /feedback /help /hooks /keybindings /logout /mcp /model /open /permissions /planning /resume /rewind /sandbox /shell /skills /statusline /tasks /teamwork-preview /title /usage")
+			// Advertise only commands this REPL actually handles. Listing TUI
+			// commands here sent the rest to the model as ordinary prompts.
+			fmt.Fprintln(out, "commands: /approve /ask /clear /exit /help /model <name> /new /quit")
 		case raw == "/ask":
 			_ = a.SetApproval("request-review")
 			fmt.Fprintln(out, "permissionMode=request-review")
@@ -2837,6 +2885,10 @@ func (a *Agent) Repl(in io.Reader, out io.Writer) error {
 			}
 			fmt.Fprintln(out, "model="+name)
 		default:
+			if strings.HasPrefix(raw, "/") {
+				fmt.Fprintln(out, "unknown command; type /help for the command list")
+				continue
+			}
 			if err := a.Run(raw, out); err != nil {
 				fmt.Fprintln(out, "error:", err)
 			}
@@ -2938,6 +2990,9 @@ func (a *Agent) ProviderUsageSummary() (*tokenusage.TokenUsage, tokenusage.Total
 func (a *Agent) ContextWindowTokens(ctx context.Context) (int, string) {
 	if a.cfg.ContextWindowTokens > 0 {
 		return a.cfg.ContextWindowTokens, "configured override"
+	}
+	if a.model == nil {
+		return 0, "unknown"
 	}
 	modelName := a.model.ModelName()
 	a.contextWindowMu.RLock()

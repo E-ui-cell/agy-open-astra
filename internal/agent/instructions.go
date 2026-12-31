@@ -10,8 +10,8 @@ import (
 
 const (
 	maxProjectInstructionFileBytes = 16 << 10
-	maxProjectInstructionsBytes   = 48 << 10
-	maxCustomSystemPromptBytes    = 16 << 10
+	maxProjectInstructionsBytes    = 48 << 10
+	maxCustomSystemPromptBytes     = 16 << 10
 )
 
 // mandatoryOperatingProtocol is always appended after project and user guidance.
@@ -46,7 +46,9 @@ func composeSystemInstructionForTask(workspaceRoot, customPrompt, task string, r
 
 func isExplicitNoToolsRequest(task string) bool {
 	lower := strings.ToLower(strings.TrimSpace(task))
-	if lower == "" { return false }
+	if lower == "" {
+		return false
+	}
 	noTools := []string{
 		"no tools", "without tools", "without using tools",
 		"don't use tools", "do not use tools", "don't use any tools", "do not use any tools",
@@ -55,14 +57,18 @@ func isExplicitNoToolsRequest(task string) bool {
 		"don't read files", "do not read files", "no repository access",
 	}
 	for _, phrase := range noTools {
-		if strings.Contains(lower, phrase) { return true }
+		if strings.Contains(lower, phrase) {
+			return true
+		}
 	}
 	return false
 }
 
 func isRepositoryMaintenanceTask(task string) bool {
 	lower := strings.ToLower(strings.TrimSpace(task))
-	if lower == "" || isExplicitNoToolsRequest(lower) { return false }
+	if lower == "" || isExplicitNoToolsRequest(lower) {
+		return false
+	}
 	maintenance := []string{
 		"repository", "repo ", "codebase", "git ", "github", "branch",
 		"commit", "merge", "pull request", "release", "ai.log",
@@ -71,7 +77,9 @@ func isRepositoryMaintenanceTask(task string) bool {
 		"build the project", "build the code", "ci workflow",
 	}
 	for _, phrase := range maintenance {
-		if strings.Contains(lower, phrase) { return true }
+		if strings.Contains(lower, phrase) {
+			return true
+		}
 	}
 	return false
 }

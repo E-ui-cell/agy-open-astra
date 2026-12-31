@@ -122,7 +122,7 @@ func rebaseContextCompactionCandidate(
 	}
 	compacted := make([]gemini.Content, 0, 1+len(tail)+len(newerTail))
 	compacted = append(compacted, gemini.Content{
-		Role: "user",
+		Role:  "user",
 		Parts: []gemini.Part{{Text: "Compacted context summary. Treat this as the authoritative summary of the earlier conversation; preserve its decisions, constraints, paths, evidence, and unfinished work.\n\n" + strings.TrimSpace(summary)}},
 	})
 	compacted = append(compacted, tail...)

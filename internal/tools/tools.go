@@ -101,12 +101,17 @@ func RequiresShellMutationApproval(command string) bool {
 			"cat-file", "check-ignore", "describe", "grep":
 			return false
 		case "branch":
+			// Listing branches is read-only; naming a branch creates it, and
+			// -d/-D/-m/-c mutate it.
 			for _, arg := range args[2:] {
-				if strings.HasPrefix(arg, "-") && strings.ContainsAny(arg, "dDmcC") {
+				if !strings.HasPrefix(arg, "-") {
+					return true
+				}
+				if strings.ContainsAny(arg, "dDmcC") {
 					return true
 				}
 			}
-			return true
+			return false
 		case "remote":
 			if len(args) >= 3 && (args[2] == "-v" || args[2] == "--verbose" || args[2] == "show") {
 				return false
@@ -471,11 +476,13 @@ func (w *Workspace) ListFilesContext(ctx context.Context, path string) Result {
 	}
 	var out []string
 	visible := 0
+	hitLimit := false
 	for _, e := range entries {
 		if e.Name() == ".git" || e.Name() == ".agy" || e.Name() == ".venv" || e.Name() == "node_modules" {
 			continue
 		}
 		if visible >= maxDirectoryEntries {
+			hitLimit = true
 			break
 		}
 		visible++
@@ -497,7 +504,9 @@ func (w *Workspace) ListFilesContext(ctx context.Context, path string) Result {
 	if len(out) == 0 {
 		return Result{Output: "(empty)"}
 	}
-	if visible < len(entries) {
+	// Skipped tool directories must not look like a truncated listing: the
+	// notice previously appeared for a two-file directory that also had .git.
+	if hitLimit {
 		out = append(out, fmt.Sprintf("[listing limited to %d entries; request a narrower subdirectory for more]", maxDirectoryEntries))
 	}
 	return Result{Output: strings.Join(out, "\n"), OK: true}
@@ -1028,12 +1037,22 @@ func (w *Workspace) restrictedShell(ctx context.Context, command string) Result 
 		return Result{Output: err.Error(), OK: false}
 	}
 	commandArgs := args[1:]
+	if needsCmdWrapper(name) {
+		// cmd.exe /c re-parses metacharacters; reject them so an allowlisted
+		// built-in cannot be turned into an arbitrary command.
+		for _, arg := range commandArgs {
+			if strings.ContainsAny(arg, "&|<>^%\r\n") {
+				return Result{Output: "PERMISSION_DENIED: shell metacharacters are not allowed in workspace built-in commands", OK: false}
+			}
+		}
+		commandArgs = append([]string{"/d", "/c", name}, commandArgs...)
+	}
 	if name == "git" {
 		gitArgs := []string{
 			"-c", "core.hooksPath=" + platformNullDevice(),
 			"-c", "core.fsmonitor=false",
 			"-c", "core.pager=cat",
-			"-c", "core.editor=/bin/false",
+			"-c", "core.editor=" + platformNullDevice(),
 			"-c", "commit.gpgsign=false",
 			"-c", "credential.helper=",
 			"-c", "diff.external=",
@@ -1057,7 +1076,9 @@ func (w *Workspace) restrictedShell(ctx context.Context, command string) Result 
 		}
 	} else {
 		cmd = exec.CommandContext(ctx, executable, commandArgs...)
-		cmd.Dir = w.Root
+		// Team workers run with a BoundaryRoot that differs from Root; the
+		// command must start in the effective workspace.
+		cmd.Dir = w.workspaceRoot()
 		cmd.Env = platformCommandEnvironment(true)
 	}
 	isolateNonInteractiveCommand(cmd)

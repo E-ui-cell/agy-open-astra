@@ -52,8 +52,8 @@ func TestModelOptionUsesExecutableIDWhenModelFieldIsDisplayText(t *testing.T) {
 	raw := map[string]any{
 		"models": []any{
 			map[string]any{
-				"model": "Gemini 3.8 Flash (Medium)",
-				"id": "gemini-3.8-flash-medium",
+				"model":       "Gemini 3.8 Flash (Medium)",
+				"id":          "gemini-3.8-flash-medium",
 				"displayName": "Gemini 3.8 Flash (Medium)",
 			},
 		},
@@ -75,15 +75,15 @@ func TestDecodeModelCatalogPreservesIDsWhenDisplayNamesAreWrongOrDuplicated(t *t
 	raw := map[string]any{
 		"models": []any{
 			map[string]any{
-				"id": "gemini-3.1-flash-image",
+				"id":          "gemini-3.1-flash-image",
 				"displayName": "Gemini 3.1 Pro",
 			},
 			map[string]any{
-				"id": "gemini-3.1-flash-lite",
+				"id":          "gemini-3.1-flash-lite",
 				"displayName": "Gemini 3.1 Flash Lite",
 			},
 			map[string]any{
-				"id": "gemini-3.5-flash-lite",
+				"id":          "gemini-3.5-flash-lite",
 				"displayName": "Gemini 3.1 Flash Lite",
 			},
 		},
@@ -162,20 +162,20 @@ func TestDecodeModelCatalogPreservesDisabledAndImageNamedModelIDs(t *testing.T) 
 	raw := map[string]any{
 		"models": []any{
 			map[string]any{
-				"id": "gemini-4-argon-disabled",
+				"id":          "gemini-4-argon-disabled",
 				"displayName": "Gemini 4 Argon",
 			},
 			map[string]any{
-				"id": "gemini-4-hydrogen",
+				"id":          "gemini-4-hydrogen",
 				"displayName": "Gemini 4 Hydrogen",
-				"disabled": true,
+				"disabled":    true,
 			},
 			map[string]any{
-				"id": "gemini-3.1-flash-image",
+				"id":          "gemini-3.1-flash-image",
 				"displayName": "Gemini 3.1 Flash Image",
 			},
 			map[string]any{
-				"id": "gemini-3.8-flash-medium",
+				"id":          "gemini-3.8-flash-medium",
 				"displayName": "Gemini 3.8 Flash (Medium)",
 			},
 		},
@@ -215,12 +215,11 @@ func hasModelFilterTerm(terms []string, want string) bool {
 	return false
 }
 
-
 func TestModelOptionReadsAntigravityInputTokenLimit(t *testing.T) {
 	option := modelOptionFromMap(map[string]any{
-		"id": "gemini-3.8-flash-medium",
-		"displayName": "Gemini 3.8 Flash",
-		"inputTokenLimit": float64(131072),
+		"id":               "gemini-3.8-flash-medium",
+		"displayName":      "Gemini 3.8 Flash",
+		"inputTokenLimit":  float64(131072),
 		"outputTokenLimit": float64(8192),
 	})
 	if option.ContextWindowTokens != 131072 {

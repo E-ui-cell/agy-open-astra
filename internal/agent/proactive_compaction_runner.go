@@ -45,7 +45,7 @@ func (a *Agent) runProactiveCompactionSummary(
 			Parts: []gemini.Part{{Text: candidate.summaryInput}},
 		}},
 		GenerationConfig: map[string]any{
-			"temperature":    0,
+			"temperature":     0,
 			"maxOutputTokens": compactionSummaryOutputTokens,
 		},
 		Tools: nil,
@@ -84,7 +84,6 @@ func (a *Agent) runProactiveCompactionSummary(
 	}
 }
 
-
 // maybeScheduleProactiveCompaction prepares a summary only after the caller
 // has appended a structurally complete assistant turn. It uses provider-
 // reported input tokens (not byte estimates) and a known context window.
@@ -111,9 +110,9 @@ func (a *Agent) maybeScheduleProactiveCompaction(
 		int64(reserve),
 		int64(headroom),
 		RequestTokenCount{
-			Tokens: *providerUsage.InputTokens,
+			Tokens:     *providerUsage.InputTokens,
 			Confidence: RequestTokenConfidenceExact,
-			Source: "provider-reported input usage",
+			Source:     "provider-reported input usage",
 		},
 	)
 	plan := PlanProactiveCompaction(decision)

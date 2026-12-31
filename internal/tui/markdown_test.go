@@ -79,7 +79,6 @@ func TestMarkdownStreamingPreservesUTF8AcrossChunkBoundaries(t *testing.T) {
 	}
 }
 
-
 func TestMarkdownStreamingHandlesLargeLineSequences(t *testing.T) {
 	state := &markdownStreamState{}
 	col := markdownTestColors()
@@ -101,17 +100,16 @@ func TestToolOutputIsNotMarkdownRenderedOrWrapped(t *testing.T) {
 	}
 }
 
-
 func TestTerminalThemeUsesConfiguredANSI16Palette(t *testing.T) {
 	col := colors{
-		on: true,
+		on:              true,
 		terminalPalette: true,
-		reset: "\x1b[0m",
+		reset:           "\x1b[0m",
 	}
 	tests := []struct {
-		name string
+		name  string
 		token chroma.TokenType
-		want string
+		want  string
 	}{
 		{name: "comment", token: chroma.CommentSingle, want: "90"},
 		{name: "keyword", token: chroma.Keyword, want: "95"},

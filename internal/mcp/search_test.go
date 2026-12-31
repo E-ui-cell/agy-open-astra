@@ -90,7 +90,7 @@ func TestSearchToolsValidatesPaginationAndClonesSchemas(t *testing.T) {
 		},
 	}}
 	for _, test := range []struct {
-		query string
+		query         string
 		offset, limit int
 	}{
 		{"", 0, 8},

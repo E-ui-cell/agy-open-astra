@@ -27,15 +27,15 @@ const (
 	OutputArtifactMemoryLimit = 16 << 20
 	// OutputArtifactSessionMemoryLimit bounds all retained outputs in one session.
 	OutputArtifactSessionMemoryLimit int64 = 64 << 20
-	artifactPreviewHeadBytes = 6 << 10
-	artifactPreviewTailBytes = 2 << 10
-	artifactSearchDefaultMatches = 20
-	artifactSearchMaxMatches = 40
+	artifactPreviewHeadBytes               = 6 << 10
+	artifactPreviewTailBytes               = 2 << 10
+	artifactSearchDefaultMatches           = 20
+	artifactSearchMaxMatches               = 40
 )
 
 var (
 	outputArtifactIDPattern = regexp.MustCompile("^out-[a-f0-9]{16}$")
-	ErrArtifactMemoryLimit = errors.New("output artifact exceeds the in-memory retention limit")
+	ErrArtifactMemoryLimit  = errors.New("output artifact exceeds the in-memory retention limit")
 )
 
 type Artifact struct {
@@ -107,13 +107,13 @@ func (s *Store) BeginArtifactCapture(tool string) (*ArtifactCapture, error) {
 		return nil, err
 	}
 	return &ArtifactCapture{
-		store: s,
-		id: id,
-		tool: strings.TrimSpace(tool),
-		data: make([]byte, 0, OutputArtifactInlineLimit),
+		store:  s,
+		id:     id,
+		tool:   strings.TrimSpace(tool),
+		data:   make([]byte, 0, OutputArtifactInlineLimit),
 		digest: sha256.New(),
-		head: make([]byte, 0, artifactPreviewHeadBytes),
-		tail: make([]byte, 0, artifactPreviewTailBytes),
+		head:   make([]byte, 0, artifactPreviewHeadBytes),
+		tail:   make([]byte, 0, artifactPreviewTailBytes),
 	}, nil
 }
 
@@ -200,10 +200,10 @@ func (c *ArtifactCapture) Finalize() (*Artifact, error) {
 	}
 
 	artifact := Artifact{
-		ID: c.id,
-		Tool: c.tool,
-		Size: c.size,
-		SHA256: hex.EncodeToString(c.digest.Sum(nil)),
+		ID:      c.id,
+		Tool:    c.tool,
+		Size:    c.size,
+		SHA256:  hex.EncodeToString(c.digest.Sum(nil)),
 		Preview: c.previewLocked(),
 	}
 	data := c.data
@@ -260,7 +260,9 @@ func (s *Store) ReserveInlineOutput(size int64) error {
 // ClearArtifacts discards complete tool outputs and all inline-output budget
 // reservations for the current session without touching its disk transcript.
 func (s *Store) ClearArtifacts() {
-	if s == nil { return }
+	if s == nil {
+		return
+	}
 	s.artifactMu.Lock()
 	s.artifacts = nil
 	s.artifactBytes = 0
@@ -376,12 +378,12 @@ func (s *Store) ReadArtifact(id string, offset int64, maxBytes int) (ArtifactChu
 	}
 	data := artifact.data[int(offset):int(end)]
 	return ArtifactChunk{
-		ID: id,
-		Offset: offset,
+		ID:         id,
+		Offset:     offset,
 		NextOffset: end,
-		Size: size,
-		Content: strings.ToValidUTF8(string(data), "�"),
-		Complete: end >= size,
+		Size:       size,
+		Content:    strings.ToValidUTF8(string(data), "�"),
+		Complete:   end >= size,
 	}, nil
 }
 
@@ -414,10 +416,10 @@ func (s *Store) SearchArtifact(id, query string, offset int64, maxMatches int) (
 	window := data[int(offset):int(windowEnd)]
 	needle := []byte(query)
 	search := ArtifactSearch{
-		ID: id,
-		Offset: offset,
-		Size: size,
-		Matches: make([]ArtifactMatch, 0, maxMatches),
+		ID:       id,
+		Offset:   offset,
+		Size:     size,
+		Matches:  make([]ArtifactMatch, 0, maxMatches),
 		Complete: windowEnd >= size,
 	}
 	position := 0
@@ -437,7 +439,7 @@ func (s *Store) SearchArtifact(id, query string, offset int64, maxMatches int) (
 		}
 		snippet := strings.ToValidUTF8(string(window[snippetStart:snippetEnd]), "�")
 		search.Matches = append(search.Matches, ArtifactMatch{
-			Offset: offset + int64(matchAt),
+			Offset:  offset + int64(matchAt),
 			Snippet: snippet,
 		})
 		position = matchAt + 1
