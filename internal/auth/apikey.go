@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/AmrUser-48/agy-open/internal/fsutil"
 )
 
 const maxAPIKeyBytes = 64 * 1024
@@ -260,36 +262,9 @@ func (s *APIKeyStore) writeLocked(path string, values map[string]string) error {
 	if err != nil {
 		return err
 	}
-	file, err := os.CreateTemp(dir, ".api-keys-*")
-	if err != nil {
-		return fmt.Errorf("create API-key store temporary file: %w", err)
-	}
-	tmp := file.Name()
-	ok := false
-	defer func() {
-		if !ok {
-			_ = os.Remove(tmp)
-		}
-	}()
-	if err := file.Chmod(0600); err != nil {
-		_ = file.Close()
-		return err
-	}
-	if _, err := file.Write(append(raw, '\n')); err != nil {
-		_ = file.Close()
+	if err := fsutil.WriteFileAtomic(path, append(raw, '\n'), 0600, 0700); err != nil {
 		return fmt.Errorf("write API-key store: %w", err)
 	}
-	if err := file.Sync(); err != nil {
-		_ = file.Close()
-		return fmt.Errorf("sync API-key store: %w", err)
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return fmt.Errorf("replace API-key store: %w", err)
-	}
-	ok = true
 	return nil
 }
 

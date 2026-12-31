@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/AmrUser-48/agy-open/internal/fsutil"
 )
 
 func IsSupportedModelProvider(provider string) bool {
@@ -457,61 +459,22 @@ func Load() (Config, error) {
 	return cfg, nil
 }
 
-// Save persists the settings file atomically: the serialized bytes go to a
-// temporary file in the settings directory, are flushed to disk, and then
-// replace the previous settings via rename. A crash or power loss mid-write
-// leaves either the old complete file or the new complete file on disk instead
-// of a truncated settings.json (the corruption reported after running a
-// modified build). Windows rename over an existing file uses
-// MoveFileEx(REPLACE_EXISTING), which Go has applied since Go 1.5, so the
-// same code path is safe on Windows 7.
+// Save persists the settings file atomically via fsutil.WriteFileAtomic:
+// the serialized bytes go to a temporary file in the settings directory,
+// are flushed to disk, and then replace the previous settings via rename.
+// A crash or power loss mid-write leaves either the old complete file or
+// the new complete file on disk instead of a truncated settings.json (the
+// corruption reported after running a modified build). On Windows the
+// replace step uses MoveFileEx(REPLACE_EXISTING) with retry/backoff (see
+// internal/fsutil), safe on Windows 7.
 func Save(cfg Config) error {
 	p := path()
-	dir := filepath.Dir(p)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
 	b, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
 	}
 	b = append(b, '\n')
-	tmp, err := os.CreateTemp(dir, ".settings-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	cleanup := func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-	}
-	if _, err := tmp.Write(b); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := os.Chmod(tmpName, 0600); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := os.Rename(tmpName, p); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	// Best-effort directory sync so the rename itself survives power loss on
-	// POSIX systems; Windows does not support opening directories this way.
-	if d, derr := os.Open(dir); derr == nil {
-		_ = d.Sync()
-		_ = d.Close()
-	}
-	return nil
+	return fsutil.WriteFileAtomic(p, b, 0600, 0700)
 }
 
 // ToolGroup maps a tool name to its switchboard group. Group names are the

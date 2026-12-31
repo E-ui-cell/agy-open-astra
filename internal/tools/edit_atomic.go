@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/AmrUser-48/agy-open/internal/fsutil"
 )
 
 var utf8BOM = []byte{0xef, 0xbb, 0xbf}
@@ -36,40 +38,15 @@ func normalizeTextForMatch(s string, targetEOL string) string {
 }
 
 // writeFileAtomically writes to a sibling temp file, fsyncs, preserves mode,
-// and renames over the target. Works on Linux and Windows 7+ NTFS, so a
-// failed or partial write never destroys the previous file content.
+// and renames over the target via internal/fsutil (which also adds a
+// directory sync and Windows replace-retry). Works on Linux and Windows 7+
+// NTFS, so a failed or partial write never destroys the previous content.
+// The target directory must already exist (workspace file); dirPerm is then
+// irrelevant because MkdirAll is a no-op.
 func writeFileAtomically(target string, data []byte, perm os.FileMode) error {
-	dir := filepath.Dir(target)
-	tmp, err := os.CreateTemp(dir, ".agy-edit-*.tmp")
-	if err != nil {
-		return fmt.Errorf("create temp file: %w", err)
-	}
-	tmpName := tmp.Name()
-	ok := false
-	defer func() {
-		if !ok {
-			_ = os.Remove(tmpName)
-		}
-	}()
-	if err := tmp.Chmod(perm); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("set temp file permissions: %w", err)
-	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("write temp file: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("sync temp file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close temp file: %w", err)
-	}
-	if err := os.Rename(tmpName, target); err != nil {
+	if err := fsutil.WriteFileAtomic(target, data, perm, 0755); err != nil {
 		return fmt.Errorf("replace %s: %w", filepath.Base(target), err)
 	}
-	ok = true
 	return nil
 }
 

@@ -51,8 +51,9 @@ func TestWebSettingsCatalogExposesValidatedSettingsWithoutSecrets(t *testing.T) 
 
 func TestWebSlashCommandCatalogUsesTerminalCommands(t *testing.T) {
 	commands := terminalui.SlashCommandCatalog()
-	if len(commands) != 52 {
-		t.Fatalf("slash command catalog has %d entries, want 52", len(commands))
+	// 52 baseline + /thoughts + /tools (experiment-branch grafts).
+	if len(commands) != 54 {
+		t.Fatalf("slash command catalog has %d entries, want 54", len(commands))
 	}
 	previous := ""
 	for _, command := range commands {
