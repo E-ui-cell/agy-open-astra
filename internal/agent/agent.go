@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -566,6 +567,41 @@ func (a *Agent) WorkspaceRoot() string {
 		return a.tools.BoundaryRoot
 	}
 	return a.tools.Root
+}
+
+// SetWorkspaceRoot changes the session workspace directory (the /cd
+// command): file tools re-root immediately and the persistent shell
+// session is restarted in the new directory. MCP servers keep the
+// directory they were started from. The change is session-only; it is
+// not written to the settings file.
+func (a *Agent) SetWorkspaceRoot(dir string) error {
+	if a == nil || a.tools == nil {
+		return fmt.Errorf("agent workspace is not available")
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	abs = filepath.Clean(abs)
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = resolved
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s is not a directory", abs)
+	}
+	if boundary := strings.TrimSpace(a.tools.BoundaryRoot); boundary != "" && boundary != abs {
+		return fmt.Errorf("workspace boundary is enforced for this agent (%s)", boundary)
+	}
+	a.tools.Root = abs
+	a.tools.CloseShellSession()
+	// Best-effort: keep the process cwd in step so relative paths outside
+	// the workspace tools (editor temp files, downloads) follow along.
+	_ = os.Chdir(abs)
+	return nil
 }
 func (a *Agent) RoleName() string { return a.activeRole.Name }
 
