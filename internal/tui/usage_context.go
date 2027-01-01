@@ -134,3 +134,44 @@ func formatContextSummary(status agent.ContextStatus, metrics agent.RequestMetri
 	}
 	return items
 }
+
+// tokenStatusSegment renders the compact token summary shown in the status
+// line: last measured input against the model context window when the
+// provider reports it, else session totals. Empty when nothing is known
+// yet. Kept short so it survives narrow (phone) terminals.
+func (u *UI) tokenStatusSegment() string {
+	if u.agent == nil {
+		return ""
+	}
+	status := u.agent.ContextStatus()
+	switch {
+	case status.LastInputTokens != nil && status.WindowTokens > 0:
+		pct := int(*status.LastInputTokens * 100 / int64(status.WindowTokens))
+		return fmt.Sprintf("ctx %s/%s · %d%%",
+			compactTokenCount(*status.LastInputTokens),
+			compactTokenCount(int64(status.WindowTokens)), pct)
+	case status.LastInputTokens != nil:
+		return "in " + compactTokenCount(*status.LastInputTokens) + " tok"
+	case status.WindowTokens > 0:
+		return "ctx " + compactTokenCount(int64(status.WindowTokens))
+	}
+	_, totals := u.agent.ProviderUsageSummary()
+	if totals.TotalSamples > 0 && totals.TotalTokens > 0 {
+		return "tok " + compactTokenCount(totals.TotalTokens)
+	}
+	return ""
+}
+
+func compactTokenCount(n int64) string {
+	if n < 0 {
+		return "0"
+	}
+	switch {
+	case n >= 1_000_000:
+		return strings.TrimSuffix(strconv.FormatFloat(float64(n)/1e6, 'f', 1, 64), ".0") + "M"
+	case n >= 1_000:
+		return strings.TrimSuffix(strconv.FormatFloat(float64(n)/1e3, 'f', 1, 64), ".0") + "k"
+	default:
+		return strconv.FormatInt(n, 10)
+	}
+}

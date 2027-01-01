@@ -141,7 +141,7 @@ type colors struct {
 }
 
 var commandNames = []string{
-	"/agent", "/approve", "/ask", "/boost", "/clear", "/codesearch",
+	"/agent", "/approve", "/ask", "/boost", "/cd", "/clear", "/codesearch",
 	"/config", "/context", "/conversation", "/copy", "/diff", "/effort",
 	"/exit", "/fast", "/feedback", "/goal", "/grill-me", "/help", "/hooks",
 	"/keybindings", "/learn", "/login", "/logout", "/mcp", "/model", "/new", "/open",
@@ -158,6 +158,7 @@ var commandDescription = map[string]string{
 	"/ask":     "Enable approval for tool operations",
 
 	"/boost": "Run a deep-reasoning task",
+	"/cd":    "Change the workspace directory for this session",
 
 	"/clear":        "Clear terminal and conversation context",
 	"/codesearch":   "Search code with the agent",
@@ -2432,6 +2433,9 @@ func (u *UI) printSpinner() {
 		return
 	}
 	status := u.status
+	if seg := u.tokenStatusSegment(); seg != "" {
+		status += " · " + seg
+	}
 	width := u.termCols - 4
 	if width < 24 {
 		width = 72
@@ -2900,6 +2904,36 @@ func (u *UI) mcpCommand(argument string, ctx context.Context) {
 	}
 }
 
+// changeDirectory implements /cd: re-root the session workspace (file
+// tools + persistent shell) at another directory. Bare /cd reports the
+// current workspace. Relative paths resolve against the current workspace;
+// ~ expands to the home directory. Session-only — not persisted.
+func (u *UI) changeDirectory(arg string) {
+	target := strings.TrimSpace(arg)
+	if target == "" {
+		u.notifyMessage("info", "Workspace: "+u.agent.WorkspaceRoot()+" · usage: /cd <directory>")
+		return
+	}
+	if target == "~" || strings.HasPrefix(target, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			if target == "~" {
+				target = home
+			} else {
+				target = filepath.Join(home, strings.TrimPrefix(target, "~/"))
+			}
+		}
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(u.agent.WorkspaceRoot(), target)
+	}
+	if err := u.agent.SetWorkspaceRoot(target); err != nil {
+		u.notifyMessage("error", "cd: "+err.Error())
+		return
+	}
+	u.cfg = u.agent.Config()
+	u.notifyMessage("success", "Workspace: "+u.agent.WorkspaceRoot())
+}
+
 func (u *UI) command(raw string, ctx context.Context) {
 	parts := strings.Fields(raw)
 	if len(parts) == 0 {
@@ -2925,6 +2959,8 @@ func (u *UI) command(raw string, ctx context.Context) {
 			u.clearPrompt()
 			u.renderLineOverlay()
 		}
+	case "/cd":
+		u.changeDirectory(arg)
 	case "/exit", "/quit":
 		u.exit = true
 	case "/keybindings":
@@ -6233,6 +6269,9 @@ func (u *UI) workingStatusDetail() string {
 	parts := make([]string, 0, 3)
 	if u.agent != nil {
 		parts = append(parts, "model "+u.agent.Model())
+		if seg := u.tokenStatusSegment(); seg != "" {
+			parts = append(parts, seg)
+		}
 		parts = append(parts, permissionLabel(u.agent.ApprovalMode()))
 	}
 	parts = append(parts, authLabel(u.cfg.ModelProvider))
@@ -6349,6 +6388,14 @@ func (u *UI) render() {
 		hint = "↑/↓ select · PgUp/PgDn page · Home/End first/last · Enter/Tab accept · Esc close"
 	} else if maxScroll > 0 {
 		hint += fmt.Sprintf(" · output %d%%", (u.scrollTop*100)/maxScroll)
+	}
+	// Idle status line leads with the token segment (when enabled) so the
+	// context fill stays visible even on narrow phone terminals, where the
+	// trailing keybinding hints clip away first.
+	if u.showStatus && !u.working && u.approval == nil && !u.completionActive {
+		if seg := u.tokenStatusSegment(); seg != "" {
+			hint = seg + " · " + hint
+		}
 	}
 	addRow(u.paint("hint", clipCellsANSI(hint, cols)))
 
