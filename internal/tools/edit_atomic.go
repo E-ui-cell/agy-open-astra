@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/AmrUser-48/agy-open/internal/fsutil"
@@ -44,10 +43,10 @@ func normalizeTextForMatch(s string, targetEOL string) string {
 // The target directory must already exist (workspace file); dirPerm is then
 // irrelevant because MkdirAll is a no-op.
 func writeFileAtomically(target string, data []byte, perm os.FileMode) error {
-	if err := fsutil.WriteFileAtomic(target, data, perm, 0755); err != nil {
-		return fmt.Errorf("replace %s: %w", filepath.Base(target), err)
-	}
-	return nil
+	// fsutil wraps each step ("create temp file", "sync temp file",
+	// "replace <name>", …), preserving the per-step context the previous
+	// inline implementation reported.
+	return fsutil.WriteFileAtomic(target, data, perm, 0755)
 }
 
 // EditFileChecked performs the exact-string edit with an optional

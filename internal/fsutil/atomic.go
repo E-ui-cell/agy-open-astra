@@ -13,6 +13,7 @@
 package fsutil
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -26,11 +27,11 @@ import (
 func WriteFileAtomic(dst string, data []byte, perm, dirPerm os.FileMode) error {
 	dir := filepath.Dir(dst)
 	if err := os.MkdirAll(dir, dirPerm); err != nil {
-		return err
+		return fmt.Errorf("create directory: %w", err)
 	}
 	tmp, err := os.CreateTemp(dir, ".agy-*.tmp")
 	if err != nil {
-		return err
+		return fmt.Errorf("create temp file: %w", err)
 	}
 	tmpName := tmp.Name()
 	replaced := false
@@ -42,19 +43,19 @@ func WriteFileAtomic(dst string, data []byte, perm, dirPerm os.FileMode) error {
 	}()
 
 	if _, err := tmp.Write(data); err != nil {
-		return err
+		return fmt.Errorf("write temp file: %w", err)
 	}
 	if err := tmp.Sync(); err != nil {
-		return err
+		return fmt.Errorf("sync temp file: %w", err)
 	}
 	if err := tmp.Chmod(perm); err != nil && runtime.GOOS != "windows" {
-		return err
+		return fmt.Errorf("set temp file permissions: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		return err
+		return fmt.Errorf("close temp file: %w", err)
 	}
 	if err := AtomicReplaceFile(tmpName, dst); err != nil {
-		return err
+		return fmt.Errorf("replace %s: %w", filepath.Base(dst), err)
 	}
 	replaced = true
 
