@@ -23,7 +23,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v6
         with:
-          go-version: "1.23"
+          go-version: "1.20.14"
           cache: true
           cache-dependency-path: go.sum
 
@@ -69,7 +69,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v6
         with:
-          go-version: "1.23"
+          go-version: "1.20.14"
           cache: true
           cache-dependency-path: go.sum
 
@@ -114,7 +114,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v6
         with:
-          go-version: "1.23"
+          go-version: "1.20.14"
           cache: true
           cache-dependency-path: go.sum
 
@@ -152,7 +152,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v6
         with:
-          go-version: "1.23"
+          go-version: "1.20.14"
           cache: true
           cache-dependency-path: go.sum
 
@@ -191,18 +191,21 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v6
         with:
-          go-version: "1.23"
+          go-version: "1.20.14"
           cache: true
           cache-dependency-path: go.sum
 
-      - name: Build Windows x64 executable
+      # Primary Windows target is Windows 7: Go 1.20.14 + the Win7
+      # compatibility module file (same as release.yml's legacy builds).
+      # Go 1.21+ targets Windows 10 and newer.
+      - name: Build Windows 7 x64 executable
         env:
           GOOS: windows
           GOARCH: amd64
           CGO_ENABLED: "0"
         run: |
           mkdir -p dist
-          go build -mod=readonly -trimpath -ldflags="-s -w" \
+          go build -mod=readonly -modfile=go.windows7.mod -trimpath -ldflags="-s -w" \
             -o dist/agy-windows-amd64.exe ./cmd/agy
           file dist/agy-windows-amd64.exe
           sha256sum dist/agy-windows-amd64.exe > dist/agy-windows-amd64.exe.sha256
